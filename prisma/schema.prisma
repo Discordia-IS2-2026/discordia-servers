@@ -16,6 +16,8 @@ model Server {
 
   memberships Membership[]
   invitations Invitation[]
+  channels    Channel[]
+  categories  Category[]
 }
 
 model Membership {
@@ -44,4 +46,33 @@ model Invitation {
   server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
 
   @@index([serverId])
+}
+
+model Channel {
+  id         String      @id @default(uuid())
+  serverId   String
+  name       String
+  type       ChannelType
+  categoryId String?
+  position   Int
+  createdAt  DateTime    @default(now())
+
+  server   Server    @relation(fields: [serverId], references: [id])
+  category Category? @relation(fields: [categoryId], references: [id])
+}
+
+model Category {
+  id        String   @id @default(uuid())
+  serverId  String
+  name      String
+  position  Int
+  createdAt DateTime @default(now())
+
+  server   Server    @relation(fields: [serverId], references: [id])
+  channels Channel[]
+}
+
+enum ChannelType {
+  TEXT
+  VOICE
 }
