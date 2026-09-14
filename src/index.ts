@@ -1,13 +1,37 @@
 import http from 'node:http';
 
 import { config } from './config/index.js';
+import { disconnectPrisma } from './infra/database/prisma.js';
 import { loggerFor } from './logging/logger.js';
+import { prisma } from './infra/database/prisma.js';
 
 const logger = loggerFor('bootstrap');
 
-const bootstrapServer = http.createServer((_req, res) => {
-  res.writeHead(200, { 'content-type': 'text/plain' });
-  res.end('ok');
+const bootstrapServer = http.createServer(async (req, res) => {
+  if (req.method === 'GET' && req.url === '/livez') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ status: 'ok' }));
+    return;
+  }
+
+  if (req.method === 'GET' && req.url === '/readyz') {
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ status: 'ready' }));
+    } catch (error) {
+      logger.error({ error }, 'readiness check failed');
+
+      res.writeHead(503, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ status: 'not ready' }));
+    }
+
+    return;
+  }
+
+  res.writeHead(404, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({ error: 'not found' }));
 });
 
 bootstrapServer.listen(config.port, () => {
@@ -16,7 +40,6 @@ bootstrapServer.listen(config.port, () => {
       nodeEnv: config.nodeEnv,
       port: config.port,
       healthPort: config.healthPort,
-      keepalive: 'temporary placeholder until api skeleton',
     },
     'discordia-servers listening',
   );
@@ -25,7 +48,10 @@ bootstrapServer.listen(config.port, () => {
 const shutdown = (signal: NodeJS.Signals): void => {
   logger.info({ signal }, 'shutting down');
 
-  bootstrapServer.close(() => process.exit(0));
+  bootstrapServer.close(async () => {
+    await disconnectPrisma();
+    process.exit(0);
+  });
 };
 
 process.on('SIGINT', shutdown);
