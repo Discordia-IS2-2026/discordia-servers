@@ -16,9 +16,13 @@ prisma/schema.prisma      # Modelos y relaciones
 ```
 
 Los módulos reutilizan los tipos generados por Prisma para evitar duplicar
-los modelos. Todavía no hay controladores, servicios, consultas ni endpoints
-de canales o categorías. Los únicos endpoints existentes son los de salud
-`GET /livez` y `GET /readyz`; las demás solicitudes reciben un 404.
+los modelos. El módulo de canales incluye validación y creación transaccional
+en `create-channel.ts`. `app.ts` conecta el endpoint con los helpers de JSON,
+errores e identidad temporal de `src/http/`.
+
+Además de `GET /livez` y `GET /readyz`, está implementado
+`POST /servers/:serverId/channels`. Su contrato y ejemplos están en
+[channels-api.md](contracts/channels-api.md).
 
 Cuando se implementen los casos de uso, cada módulo podrá incorporar sus
 controladores, servicios y acceso a datos. La validación deberá comprobar
@@ -37,6 +41,6 @@ npm run build
 npm run dev
 ```
 
-El esquema incluye Channel y Category, pero este esqueleto no crea ni aplica
-migraciones a la base de datos. Antes de implementar su persistencia será
-necesario crear y revisar la migración correspondiente.
+El esquema incluye Channel y Category y su migración está versionada.
+Antes de usar el endpoint, aplicar las migraciones con
+`npx prisma migrate deploy --config prisma7.config.ts`.
