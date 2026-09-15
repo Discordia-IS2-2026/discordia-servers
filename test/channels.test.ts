@@ -18,12 +18,14 @@ test('POST channels HTTP contract', async (t) => {
   let categoryServerId = serverId;
   let writes = 0;
   let failure = false;
-  const channels: Array<{ serverId: string; categoryId: string | null; position: number }> = [];
+  const channels: Array<{ name: string; serverId: string; categoryId: string | null; position: number }> = [];
   const tx = {
     $queryRaw: async () => [],
     server: { findUnique: async () => exists ? { id: serverId, ownerId } : null },
     category: { findUnique: async () => ({ id: categoryId, serverId: categoryServerId }) },
     channel: {
+      findFirst: async ({ where }: { where: { serverId: string; categoryId: string | null; name: { equals: string } } }) =>
+        channels.find((channel) => channel.serverId === where.serverId && channel.categoryId === where.categoryId && channel.name === where.name.equals) ?? null,
       aggregate: async ({ where }: { where: { serverId: string; categoryId: string | null } }) => {
         const positions = channels.filter((channel) => channel.serverId === where.serverId && channel.categoryId === where.categoryId).map((channel) => channel.position);
         return { _max: { position: positions.length ? Math.max(...positions) : null } };
@@ -33,7 +35,7 @@ test('POST channels HTTP contract', async (t) => {
           if (channel.serverId === where.serverId && channel.categoryId === where.categoryId && channel.position >= where.position.gte) channel.position++;
         }
       },
-      create: async ({ data }: { data: { serverId: string; categoryId: string | null; position: number } }) => {
+      create: async ({ data }: { data: { name: string; serverId: string; categoryId: string | null; position: number } }) => {
       if (failure) throw new Error('private database details');
       writes++;
       channels.push({ ...data });
@@ -76,8 +78,8 @@ test('POST channels HTTP contract', async (t) => {
     assert.equal((await response.json()).position, 1);
   });
   await t.test('inserts and shifts only channels in the same group', async () => {
-    channels.push({ serverId: userId, categoryId: null, position: 0 });
-    const response = await request({ ...valid, position: 1 });
+    channels.push({ name: 'other', serverId: userId, categoryId: null, position: 0 });
+    const response = await request({ ...valid, name: 'middle', position: 1 });
     assert.equal(response.status, 201);
     assert.equal((await response.json()).position, 1);
     assert.deepEqual(channels.filter((channel) => channel.serverId === serverId && channel.categoryId === null).map((channel) => channel.position), [0, 2, 1]);
@@ -85,7 +87,7 @@ test('POST channels HTTP contract', async (t) => {
     assert.equal(channels.find((channel) => channel.serverId === userId)?.position, 0);
   });
   await t.test('inserts at the beginning of a category and appends to it', async () => {
-    assert.equal((await request({ ...valid, categoryId })).status, 201);
+    assert.equal((await request({ ...valid, name: 'category-first', categoryId })).status, 201);
     assert.deepEqual(channels.filter((channel) => channel.categoryId === categoryId).map((channel) => channel.position), [1, 0]);
     const response = await request({ name: 'last', type: 'VOICE', categoryId });
     assert.equal(response.status, 201);
@@ -93,7 +95,7 @@ test('POST channels HTTP contract', async (t) => {
   });
   await t.test('rejects positions beyond the end without moving channels', async () => {
     const before = structuredClone(channels);
-    assert.equal((await request({ ...valid, position: 100 })).status, 400);
+    assert.equal((await request({ ...valid, name: 'out-of-range', position: 100 })).status, 400);
     assert.deepEqual(channels, before);
   });
   await t.test('rejects invalid inputs without writing', async () => {
@@ -108,6 +110,26 @@ test('POST channels HTTP contract', async (t) => {
     ownerId = categoryId;
     assert.equal((await request(valid)).status, 403);
     ownerId = userId;
+  });
+  await t.test('rejects exact duplicate names regardless of surrounding whitespace or channel type', async () => {
+    const before = structuredClone(channels);
+    for (const category of [null, categoryId]) {
+      for (const name of ['General', ' General ']) {
+        const response = await request({ name, type: 'VOICE', categoryId: category, position: 0 });
+        assert.equal(response.status, 409);
+        assert.deepEqual(await response.json(), { error: 'a channel with this name already exists in this category' });
+      }
+    }
+    assert.deepEqual(channels, before);
+  });
+  await t.test('allows names that differ only in case', async () => {
+    for (const category of [null, categoryId]) {
+      for (const name of ['general', 'GENERAL']) {
+        const response = await request({ name, type: 'TEXT', categoryId: category });
+        assert.equal(response.status, 201);
+        assert.equal((await response.json()).name, name);
+      }
+    }
   });
   await t.test('rejects missing server and category from another server', async () => {
     exists = false;
@@ -128,7 +150,7 @@ test('POST channels HTTP contract', async (t) => {
   await t.test('does not expose unexpected database errors', async () => {
     const before = structuredClone(channels);
     failure = true;
-    const response = await request(valid);
+    const response = await request({ ...valid, name: 'database-failure' });
     assert.equal(response.status, 500);
     assert.deepEqual(await response.json(), { error: 'internal server error' });
     assert.deepEqual(channels, before);
