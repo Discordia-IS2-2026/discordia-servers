@@ -52,6 +52,12 @@ export const createChannel = async (
     }
   }
   const group = { serverId, categoryId: input.categoryId };
+  // Check under the server lock, before shifting any positions.
+  const duplicate = await tx.channel.findFirst({
+    where: { ...group, name: { equals: input.name } },
+    select: { id: true },
+  });
+  if (duplicate) throw new HttpError(409, 'a channel with this name already exists in this category');
   const { _max } = await tx.channel.aggregate({ where: group, _max: { position: true } });
   const endPosition = (_max.position ?? -1) + 1;
   if (endPosition > 2147483647) throw new HttpError(409, 'channel positions are exhausted');
