@@ -29,17 +29,17 @@ Responde **201** con el canal creado: `id`, `serverId`, `name`, `type`,
 
 Los errores tienen formato `{ "error": "mensaje" }`:
 
-| Estado | Motivo |
-| --- | --- |
-| 400 | JSON, campos o UUID inválidos; categoría inexistente o de otro servidor |
-| 401 | Falta `X-User-Id` o no es un UUID |
-| 403 | El usuario no es el dueño |
-| 404 | No existe el servidor |
-| 405 | Método distinto de POST para esta ruta |
-| 409 | Una referencia desapareció durante la creación |
-| 413 | Cuerpo demasiado grande |
-| 415 | Content-Type distinto de application/json |
-| 500 | Error interno |
+| Estado | Motivo                                                                  |
+| ------ | ----------------------------------------------------------------------- |
+| 400    | JSON, campos o UUID inválidos; categoría inexistente o de otro servidor |
+| 401    | Falta `X-User-Id` o no es un UUID                                       |
+| 403    | El usuario no es el dueño                                               |
+| 404    | No existe el servidor                                                   |
+| 405    | Método distinto de POST para esta ruta                                  |
+| 409    | Una referencia desapareció durante la creación                          |
+| 413    | Cuerpo demasiado grande                                                 |
+| 415    | Content-Type distinto de application/json                               |
+| 500    | Error interno                                                           |
 
 ## Preparación y ejemplo desde WSL
 
