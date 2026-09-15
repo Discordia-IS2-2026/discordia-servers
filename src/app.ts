@@ -6,11 +6,13 @@ import { HttpError } from './http/errors.js';
 import { getUserId, isUuid } from './http/identity.js';
 import { readJson, sendJson } from './http/json.js';
 import { createChannel, parseCreateChannel } from './modules/channels/create-channel.js';
+import { serveDocs } from './docs/routes.js';
 
 const logger = loggerFor('http');
 
 export const createApp = (db = prisma): http.Server => http.createServer(async (req, res) => {
   const pathname = (req.url ?? '/').split('?')[0] ?? '/';
+  if (await serveDocs(req, res, pathname)) return;
   const channelRoute = /^\/servers\/([^/]+)\/channels\/?$/.exec(pathname);
   if (channelRoute) {
     if (req.method !== 'POST') {
