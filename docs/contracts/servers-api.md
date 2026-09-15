@@ -34,6 +34,10 @@ Request:
 }
 ```
 
+Requiere `Content-Type: application/json` y el header temporal `X-User-Id`.
+El nombre debe ser un string no vacío y se guarda sin espacios externos. No se
+aceptan campos desconocidos.
+
 Comportamiento:
 
 - crea el servidor;
@@ -42,6 +46,23 @@ Comportamiento:
 - crea los canales por defecto acordados con el responsable de canales.
 
 La operación debe ser atómica.
+
+Los canales iniciales, ambos sin categoría, son:
+
+- `general`, de tipo `TEXT`, en la posición 0;
+- `general-voice`, de tipo `VOICE`, en la posición 1.
+
+Responde **201** con un DTO independiente de Prisma:
+
+```json
+{
+  "id": "uuid",
+  "name": "Mi servidor",
+  "ownerId": "uuid",
+  "createdAt": "2026-09-15T12:00:00.000Z",
+  "updatedAt": "2026-09-15T12:00:00.000Z"
+}
+```
 
 ---
 

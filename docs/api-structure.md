@@ -12,6 +12,7 @@ src/
   modules/
     channels/index.ts     # Tipo Channel y enum ChannelType de Prisma
     categories/index.ts   # Tipo Category de Prisma
+    servers/              # Routes, service, repository y DTOs de servidores
 prisma/schema.prisma      # Modelos y relaciones
 ```
 
@@ -20,9 +21,9 @@ los modelos. El módulo de canales incluye validación y creación transaccional
 en `create-channel.ts`. `app.ts` conecta el endpoint con los helpers de JSON,
 errores e identidad temporal de `src/http/`.
 
-Además de `GET /livez` y `GET /readyz`, está implementado
-`POST /servers/:serverId/channels`. Su contrato y ejemplos están en
-[channels-api.md](contracts/channels-api.md).
+Además de `GET /livez` y `GET /readyz`, están implementados `POST /servers` y
+`POST /servers/:serverId/channels`. Sus contratos están documentados en
+[servers-api.md](contracts/servers-api.md) y [channels-api.md](contracts/channels-api.md).
 
 Cuando se implementen los casos de uso, cada módulo podrá incorporar sus
 controladores, servicios y acceso a datos. La validación deberá comprobar
