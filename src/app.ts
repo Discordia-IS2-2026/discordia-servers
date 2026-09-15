@@ -1,0 +1,34 @@
+import http from 'node:http';
+
+import { prisma } from './infra/database/prisma.js';
+import { loggerFor } from './logging/logger.js';
+
+const logger = loggerFor('http');
+
+export const createApp = (): http.Server => http.createServer(async (req, res) => {
+  if (req.method === 'GET' && req.url === '/livez') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ status: 'ok' }));
+    return;
+  }
+
+  if (req.method === 'GET' && req.url === '/readyz') {
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ status: 'ready' }));
+    } catch (error) {
+      logger.error({ error }, 'readiness check failed');
+
+      res.writeHead(503, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ status: 'not ready' }));
+    }
+
+    return;
+  }
+
+  res.writeHead(404, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({ error: 'not found' }));
+});
+

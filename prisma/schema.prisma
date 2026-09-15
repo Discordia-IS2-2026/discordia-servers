@@ -16,6 +16,37 @@ model Server {
 
   memberships Membership[]
   invitations Invitation[]
+  channels    Channel[]
+  categories  Category[]
+}
+
+model Channel {
+  id         String      @id @default(uuid())
+  serverId   String
+  name       String
+  type       ChannelType
+  categoryId String?
+  position   Int
+  createdAt  DateTime    @default(now())
+
+  server     Server      @relation(fields: [serverId], references: [id])
+  category   Category?   @relation(fields: [categoryId], references: [id])
+}
+
+enum ChannelType {
+  TEXT
+  VOICE
+}
+
+model Category {
+  id        String    @id @default(uuid())
+  serverId  String
+  name      String
+  position  Int
+  createdAt DateTime  @default(now())
+
+  server    Server    @relation(fields: [serverId], references: [id])
+  channels  Channel[]
 }
 
 model Membership {
