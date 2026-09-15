@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import test from 'node:test';
+import { createApp } from '../../src/app.js';
+import { prisma } from '../../src/infra/database/prisma.js';
+
+// Explicitly run against DATABASE_URL; fixtures are isolated by random UUIDs.
+test('channel creation against PostgreSQL', async (t) => {
+  const serverId = randomUUID();
+  const otherServerId = randomUUID();
+  const ownerId = randomUUID();
+  const categoryId = randomUUID();
+  const otherCategoryId = randomUUID();
+  const concurrentCategoryId = randomUUID();
+  const app = createApp();
+  t.after(async () => {
+    try {
+      if (app.listening) {
+        await new Promise<void>((resolve, reject) => app.close((error) => error ? reject(error) : resolve()));
+      }
+      await prisma.$transaction(async (tx) => {
+        const where = { serverId: { in: [serverId, otherServerId] } };
+        await tx.channel.deleteMany({ where });
+        await tx.category.deleteMany({ where });
+        await tx.server.deleteMany({ where: { id: { in: [serverId, otherServerId] } } });
+      });
+      assert.equal(await prisma.server.count({ where: { id: { in: [serverId, otherServerId] } } }), 0);
+    } finally {
+      await prisma.$disconnect();
+    }
+  });
+  await prisma.server.createMany({ data: [
+    { id: serverId, name: 'API integration fixture', ownerId },
+    { id: otherServerId, name: 'API integration fixture other', ownerId },
+  ] });
+  await prisma.category.createMany({ data: [
+    { id: categoryId, serverId, name: 'Mixed channels', position: 0 },
+    { id: concurrentCategoryId, serverId, name: 'Concurrent channels', position: 1 },
+    { id: otherCategoryId, serverId: otherServerId, name: 'Other server', position: 0 },
+  ] });
+  await prisma.channel.create({ data: { serverId: otherServerId, name: 'untouched', type: 'TEXT', position: 0 } });
+  app.listen(0, '127.0.0.1');
+  await once(app, 'listening');
+  const baseUrl = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
+  const request = (body: unknown, user: string | null = ownerId, targetServer = serverId) => fetch(`${baseUrl}/servers/${targetServer}/channels`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(user ? { 'x-user-id': user } : {}) },
+    body: JSON.stringify(body),
+  });
+  const create = async (body: unknown) => {
+    const response = await request(body);
+    const result = await response.json();
+    assert.equal(response.status, 201, JSON.stringify(result));
+    return result;
+  };
+  const group = (category: string | null) => prisma.channel.findMany({
+    where: { serverId, categoryId: category }, orderBy: { position: 'asc' },
+  });
+
+  await t.test('health endpoint sees the real database', async () => {
+    const response = await fetch(`${baseUrl}/readyz`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { status: 'ready' });
+  });
+  await t.test('persists TEXT and VOICE in the same category', async () => {
+    const text = await create({ name: ' announcements ', type: 'TEXT', categoryId });
+    const voice = await create({ name: 'Meetings', type: 'VOICE', categoryId });
+    assert.equal(text.position, 0);
+    assert.equal(text.name, 'announcements');
+    assert.equal(voice.position, 1);
+    const rows = await group(categoryId);
+    assert.deepEqual(rows.map((row) => row.type), ['TEXT', 'VOICE']);
+    assert.deepEqual(rows.map((row) => row.id), [text.id, voice.id]);
+  });
+  await t.test('appends and inserts without category without moving other groups', async () => {
+    await create({ name: 'first', type: 'TEXT' });
+    await create({ name: 'last', type: 'VOICE' });
+    await create({ name: 'middle', type: 'TEXT', position: 1 });
+    assert.deepEqual((await group(null)).map((row) => [row.name, row.position]), [['first', 0], ['middle', 1], ['last', 2]]);
+    assert.deepEqual((await group(categoryId)).map((row) => row.position), [0, 1]);
+    assert.equal((await prisma.channel.findFirstOrThrow({ where: { serverId: otherServerId } })).position, 0);
+  });
+  await t.test('inserts at the beginning inside a category', async () => {
+    await create({ name: 'welcome', type: 'TEXT', categoryId, position: 0 });
+    assert.deepEqual((await group(categoryId)).map((row) => [row.name, row.position]), [['welcome', 0], ['announcements', 1], ['Meetings', 2]]);
+  });
+  await t.test('simultaneous appends and insertions keep distinct consecutive positions', async () => {
+    await Promise.all(Array.from({ length: 6 }, (_, i) => create({ name: `concurrent-${i}`, type: 'TEXT', categoryId: concurrentCategoryId })));
+    assert.deepEqual((await group(concurrentCategoryId)).map((row) => row.position), [0, 1, 2, 3, 4, 5]);
+    await Promise.all(Array.from({ length: 3 }, (_, i) => create({ name: `insert-${i}`, type: 'VOICE', categoryId: concurrentCategoryId, position: 0 })));
+    const rows = await group(concurrentCategoryId);
+    assert.deepEqual(rows.map((row) => row.position), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    assert.ok(rows.slice(0, 3).every((row) => row.name.startsWith('insert-')));
+  });
+  await t.test('invalid requests do not change persisted channels', async () => {
+    const before = await prisma.channel.findMany({ where: { serverId }, orderBy: { id: 'asc' } });
+    const valid = { name: 'invalid request fixture', type: 'TEXT' };
+    for (const body of [{ ...valid, name: '' }, { ...valid, type: 'VIDEO' }, { ...valid, position: -1 }, { ...valid, position: 100 }, { ...valid, categoryId: otherCategoryId }, { ...valid, categoryId: randomUUID() }]) {
+      assert.equal((await request(body)).status, 400);
+    }
+    assert.equal((await request(valid, null)).status, 401);
+    assert.equal((await request(valid, randomUUID())).status, 403);
+    assert.equal((await request(valid, ownerId, randomUUID())).status, 404);
+    assert.deepEqual(await prisma.channel.findMany({ where: { serverId }, orderBy: { id: 'asc' } }), before);
+  });
+});
