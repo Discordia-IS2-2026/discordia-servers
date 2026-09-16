@@ -195,9 +195,10 @@ dependa de ellos.
 }
 ```
 
-La columna `OutboxEvent.id` corresponde a `eventId`, y `createdAt` corresponde
-a `occurredAt`. Los timestamps incluidos en el payload se serializan como
-strings ISO 8601.
+La columna `OutboxEvent.id` corresponde a `eventId`. `occurredAt` conserva el
+momento del evento de dominio y `createdAt` registra cuándo se insertó la fila
+en la outbox. Los timestamps incluidos en el payload se serializan como strings
+ISO 8601.
 
 Otros eventos previstos, aún sin implementar, incluyen
 `membership.revoked`, `ownership.transferred`, `channel.deleted` y

@@ -48,6 +48,9 @@ Outbox**: el cambio de negocio y el registro del evento se persisten en la
 misma transacción PostgreSQL. Una única tabla `OutboxEvent` almacena los
 eventos de todos los agregados del servicio.
 
+Cada registro distingue `occurredAt`, el momento del evento de dominio, de
+`createdAt`, el momento en que PostgreSQL insertó la fila en la outbox.
+
 En esta etapa solo se implementa la persistencia transaccional. La conexión a
 RabbitMQ, el worker, los retries, la DLQ y los publisher confirms quedan fuera
 de alcance.
