@@ -16,7 +16,7 @@ src/
       index.ts            # Tipo Channel y enum ChannelType de Prisma
       create-channel.ts   # Validación y creación transaccional
     categories/index.ts   # Tipo Category de Prisma
-    servers/              # Routes, service, repository y DTOs de servidores
+    servers/              # Controller, service, repository, DTOs y composition root
 prisma/
   schema.prisma           # Modelos y relaciones
   migrations/             # Cambios versionados de PostgreSQL

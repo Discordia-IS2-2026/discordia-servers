@@ -4,17 +4,22 @@ import { serveDocs } from './docs/routes.js';
 import { prisma } from './infra/database/prisma.js';
 import { loggerFor } from './logging/logger.js';
 import { createChannelsController } from './modules/channels/index.js';
-import { handleServerRoutes } from './modules/servers/server.routes.js';
+import { createServersController } from './modules/servers/index.js';
 
 const logger = loggerFor('http');
 
 export const createApp = (db = prisma): http.Server => {
   const channelsController = createChannelsController(db);
+  const serversController = createServersController(db);
 
   return http.createServer(async (req, res) => {
     const pathname = (req.url ?? '/').split('?')[0] ?? '/';
     if (await serveDocs(req, res, pathname)) return;
-    if (await handleServerRoutes(req, res, pathname, db)) return;
+
+    if (/^\/servers\/?$/.test(pathname)) {
+      await serversController.create(req, res);
+      return;
+    }
 
     const channelRoute = /^\/servers\/([^/]+)\/channels\/?$/.exec(pathname);
     if (channelRoute) {

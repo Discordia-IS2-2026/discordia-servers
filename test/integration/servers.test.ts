@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import { createApp } from '../../src/app.js';
 import { prisma } from '../../src/infra/database/prisma.js';
-import { createServerWithOwnerAndChannels } from '../../src/modules/servers/server.repository.js';
+import { ServersRepository } from '../../src/modules/servers/servers.repository.js';
 
 test('server creation against PostgreSQL', async (t) => {
   const ownerId = randomUUID();
@@ -62,8 +62,9 @@ test('server creation against PostgreSQL', async (t) => {
   );
 
   const rollbackOwnerId = randomUUID();
+  const repository = new ServersRepository(prisma);
   await assert.rejects(
-    createServerWithOwnerAndChannels(prisma, {
+    repository.createWithOwnerAndChannels({
       name: 'Atomic rollback fixture',
       ownerId: rollbackOwnerId,
       channels: [
