@@ -13,9 +13,9 @@ src/
   logging/                # Logger
   modules/
     channels/
-      index.ts            # Tipo Channel y enum ChannelType de Prisma
-      create-channel.ts   # Validación y creación transaccional
+      index.ts            # Composition root de canales
     categories/index.ts   # Tipo Category de Prisma
+    outbox/               # Eventos, repositorio transaccional y contrato de publisher
     servers/              # Controller, service, repository, DTOs y composition root
 prisma/
   schema.prisma           # Modelos y relaciones
@@ -65,3 +65,7 @@ npm run dev
 El esquema incluye `Channel` y `Category`, y su migración está versionada.
 PostgreSQL debe estar disponible antes de aplicar las migraciones y ejecutar
 los endpoints que consultan la base de datos.
+
+La tabla única `OutboxEvent` conserva eventos de dominio en la misma
+transacción que los cambios de negocio. Todavía no existe un worker ni una
+integración con RabbitMQ.

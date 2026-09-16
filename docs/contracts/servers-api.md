@@ -44,8 +44,9 @@ Comportamiento:
 - agrega al creador como miembro;
 - lo asigna como owner;
 - crea los canales por defecto acordados con el responsable de canales.
+- persiste `server.created` y `membership.added` en la outbox.
 
-La operación debe ser atómica.
+La operación completa, incluida la outbox, es atómica.
 
 Los canales iniciales, ambos sin categoría, son:
 
@@ -155,34 +156,57 @@ Este endpoint será consumido por `discordia-messaging` para validar acceso al c
 
 La llamada es síncrona porque se necesita una respuesta inmediata antes de habilitar la conexión realtime.
 
-## Eventos publicados
+## Eventos de dominio iniciales
 
-Contrato inicial:
+La creación de servidor persiste estos eventos en `OutboxEvent`. Todavía no se
+publican a RabbitMQ y no se asume que existan consumidores externos. Los
+contratos deberán pinnearse en `discordia-docs` antes de que otro servicio
+dependa de ellos.
 
-```text
-server.created
-membership.added
-membership.revoked
-ownership.transferred
-channel.deleted
-server.deleted
-```
-
-Todos los eventos deberán contener al menos:
+### `server.created`
 
 ```json
 {
   "eventId": "uuid",
-  "type": "membership.revoked",
-  "occurredAt": "2026-09-14T12:00:00Z"
+  "type": "server.created",
+  "occurredAt": "2026-09-16T12:00:00.000Z",
+  "payload": {
+    "serverId": "uuid",
+    "name": "Mi servidor",
+    "ownerId": "uuid",
+    "createdAt": "2026-09-16T12:00:00.000Z"
+  }
 }
 ```
 
-Los nombres y payloads definitivos deberán pinnearse en `discordia-docs` antes de que otros servicios dependan de ellos.
+### `membership.added`
+
+```json
+{
+  "eventId": "uuid",
+  "type": "membership.added",
+  "occurredAt": "2026-09-16T12:00:00.000Z",
+  "payload": {
+    "membershipId": "uuid",
+    "serverId": "uuid",
+    "userId": "uuid",
+    "joinedAt": "2026-09-16T12:00:00.000Z"
+  }
+}
+```
+
+La columna `OutboxEvent.id` corresponde a `eventId`, y `createdAt` corresponde
+a `occurredAt`. Los timestamps incluidos en el payload se serializan como
+strings ISO 8601.
+
+Otros eventos previstos, aún sin implementar, incluyen
+`membership.revoked`, `ownership.transferred`, `channel.deleted` y
+`server.deleted`.
 
 ## Consistencia e idempotencia
 
 - joins duplicados no deben crear memberships duplicadas;
 - el límite de usos de una invitación debe actualizarse atómicamente;
-- los eventos serán publicados mediante Transactional Outbox;
+- los eventos se persisten mediante Transactional Outbox y serán publicados
+  por un worker futuro;
 - los consumidores deben tolerar duplicados y eventos fuera de orden.
