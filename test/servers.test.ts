@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import type { PrismaClient } from '../src/generated/prisma/client.js';
+import { SERVER_NAME_MAX_LENGTH } from '../src/modules/servers/servers.constants.js';
 
 process.env.DATABASE_URL ??= 'postgresql://test:test@localhost:5432/test';
 process.env.RABBITMQ_URL ??= 'amqp://localhost';
@@ -28,7 +29,7 @@ test('POST servers HTTP contract', async (t) => {
   let transactionCalls = 0;
   let failChannelCreation = false;
   let failOutboxCreation = false;
-  const servers: Array<{ id: string; name: string; ownerId: string }> = [];
+  const servers: Array<{ id: string; name: string; ownerId: string; iconUrl: string | null }> = [];
   const memberships: Array<{ serverId: string; userId: string }> = [];
   const channels: Array<{
     serverId: string;
@@ -40,7 +41,11 @@ test('POST servers HTTP contract', async (t) => {
   const outboxEvents: OutboxEventRecord[] = [];
   const tx = {
     server: {
-      create: async ({ data }: { data: { name: string; ownerId: string } }) => {
+      create: async ({
+        data,
+      }: {
+        data: { name: string; ownerId: string; iconUrl: string | null };
+      }) => {
         sequence++;
         const server = {
           id: `11111111-1111-4111-8111-${sequence.toString().padStart(12, '0')}`,
@@ -48,7 +53,12 @@ test('POST servers HTTP contract', async (t) => {
           createdAt,
           updatedAt: createdAt,
         };
-        servers.push({ id: server.id, name: server.name, ownerId: server.ownerId });
+        servers.push({
+          id: server.id,
+          name: server.name,
+          ownerId: server.ownerId,
+          iconUrl: server.iconUrl,
+        });
         return server;
       },
     },
@@ -119,6 +129,7 @@ test('POST servers HTTP contract', async (t) => {
     assert.deepEqual(body, {
       id: servers[0]?.id,
       name: 'Engineering',
+      iconUrl: null,
       ownerId: userId,
       createdAt: createdAt.toISOString(),
       updatedAt: createdAt.toISOString(),
@@ -151,6 +162,7 @@ test('POST servers HTTP contract', async (t) => {
     assert.deepEqual(serverCreated.payload, {
       serverId: body.id,
       name: 'Engineering',
+      iconUrl: null,
       ownerId: userId,
       createdAt: createdAt.toISOString(),
     });
@@ -170,11 +182,27 @@ test('POST servers HTTP contract', async (t) => {
     assert.equal(transactionCalls, 1);
   });
 
-  await t.test('does not impose an undocumented name length limit', async () => {
-    const name = 's'.repeat(256);
-    const response = await request({ name });
+  await t.test('accepts the maximum name length and rejects one additional character', async () => {
+    const maximumName = 's'.repeat(SERVER_NAME_MAX_LENGTH);
+    const validResponse = await request({ name: maximumName });
+    assert.equal(validResponse.status, 201);
+    assert.equal((await validResponse.json()).name, maximumName);
+
+    const before = transactionCalls;
+    const invalidResponse = await request({ name: `${maximumName}x` });
+    assert.equal(invalidResponse.status, 400);
+    assert.equal(transactionCalls, before);
+  });
+
+  await t.test('persists, returns and emits an optional icon URL', async () => {
+    const iconUrl = 'https://media.discordia.test/server-icon.png';
+    const response = await request({ name: 'Icon server', iconUrl: ` ${iconUrl} ` });
     assert.equal(response.status, 201);
-    assert.equal((await response.json()).name, name);
+    assert.equal((await response.json()).iconUrl, iconUrl);
+    assert.equal(servers.at(-1)?.iconUrl, iconUrl);
+    const event = outboxEvents.findLast((entry) => entry.type === 'server.created');
+    assert.ok(event);
+    assert.equal(event.payload.iconUrl, iconUrl);
   });
 
   await t.test('rejects invalid bodies without opening a transaction', async () => {
@@ -186,6 +214,9 @@ test('POST servers HTTP contract', async (t) => {
       { name: '' },
       { name: '   ' },
       { name: 1 },
+      { name: 'ok', iconUrl: '' },
+      { name: 'ok', iconUrl: '   ' },
+      { name: 'ok', iconUrl: 1 },
       { name: 'ok', id: 'x' },
     ]) {
       assert.equal((await request(body)).status, 400);

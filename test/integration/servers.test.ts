@@ -5,11 +5,15 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import { createApp } from '../../src/app.js';
 import { prisma } from '../../src/infra/database/prisma.js';
+import { SERVER_NAME_MAX_LENGTH } from '../../src/modules/servers/servers.constants.js';
 import { ServersRepository } from '../../src/modules/servers/servers.repository.js';
 
 test('server creation against PostgreSQL', async (t) => {
   const ownerId = randomUUID();
-  const fixture: { serverId?: string; outboxEventIds: string[] } = { outboxEventIds: [] };
+  const fixture: { serverId?: string; serverIds: string[]; outboxEventIds: string[] } = {
+    serverIds: [],
+    outboxEventIds: [],
+  };
   const app = createApp();
   t.after(async () => {
     try {
@@ -21,9 +25,9 @@ test('server creation against PostgreSQL', async (t) => {
       if (fixture.outboxEventIds.length) {
         await prisma.outboxEvent.deleteMany({ where: { id: { in: fixture.outboxEventIds } } });
       }
-      if (fixture.serverId) {
-        await prisma.channel.deleteMany({ where: { serverId: fixture.serverId } });
-        await prisma.server.delete({ where: { id: fixture.serverId } });
+      if (fixture.serverIds.length) {
+        await prisma.channel.deleteMany({ where: { serverId: { in: fixture.serverIds } } });
+        await prisma.server.deleteMany({ where: { id: { in: fixture.serverIds } } });
       }
     } finally {
       await prisma.$disconnect();
@@ -33,17 +37,22 @@ test('server creation against PostgreSQL', async (t) => {
   app.listen(0, '127.0.0.1');
   await once(app, 'listening');
   const baseUrl = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
-  const response = await fetch(`${baseUrl}/servers`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-user-id': ownerId },
-    body: JSON.stringify({ name: ' Integration server ' }),
-  });
+  const request = (body: unknown, userId = ownerId) =>
+    fetch(`${baseUrl}/servers`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-user-id': userId },
+      body: JSON.stringify(body),
+    });
+  const response = await request({ name: ' Integration server ' });
   const body = await response.json();
   assert.equal(response.status, 201, JSON.stringify(body));
   fixture.serverId = body.id;
+  fixture.serverIds.push(body.id);
+  assert.equal(body.iconUrl, null);
 
   const server = await prisma.server.findUniqueOrThrow({ where: { id: fixture.serverId } });
   assert.equal(server.name, 'Integration server');
+  assert.equal(server.iconUrl, null);
   assert.equal(server.ownerId, ownerId);
   const memberships = await prisma.membership.findMany({
     where: { serverId: fixture.serverId },
@@ -87,6 +96,7 @@ test('server creation against PostgreSQL', async (t) => {
   assert.deepEqual(serverCreated.payload, {
     serverId: fixture.serverId,
     name: 'Integration server',
+    iconUrl: null,
     ownerId,
     createdAt: server.createdAt.toISOString(),
   });
@@ -101,6 +111,39 @@ test('server creation against PostgreSQL', async (t) => {
   assert.ok(serverCreated.createdAt instanceof Date);
   assert.ok(membershipAdded.createdAt instanceof Date);
 
+  const iconUrl = 'https://media.discordia.test/integration-icon.png';
+  const iconResponse = await request({ name: 'Server with icon', iconUrl });
+  const iconBody = await iconResponse.json();
+  assert.equal(iconResponse.status, 201, JSON.stringify(iconBody));
+  fixture.serverIds.push(iconBody.id);
+  assert.equal(iconBody.iconUrl, iconUrl);
+  assert.equal(
+    (await prisma.server.findUniqueOrThrow({ where: { id: iconBody.id } })).iconUrl,
+    iconUrl,
+  );
+  const iconEvents = await prisma.outboxEvent.findMany({
+    where: { payload: { path: ['serverId'], equals: iconBody.id } },
+  });
+  fixture.outboxEventIds.push(...iconEvents.map((event) => event.id));
+  const iconServerCreated = iconEvents.find((event) => event.type === 'server.created');
+  assert.ok(iconServerCreated);
+  assert.equal((iconServerCreated.payload as { iconUrl?: unknown }).iconUrl, iconUrl);
+
+  const maximumName = 'm'.repeat(SERVER_NAME_MAX_LENGTH);
+  const maximumResponse = await request({ name: maximumName });
+  const maximumBody = await maximumResponse.json();
+  assert.equal(maximumResponse.status, 201, JSON.stringify(maximumBody));
+  fixture.serverIds.push(maximumBody.id);
+  const maximumEvents = await prisma.outboxEvent.findMany({
+    where: { payload: { path: ['serverId'], equals: maximumBody.id } },
+  });
+  fixture.outboxEventIds.push(...maximumEvents.map((event) => event.id));
+
+  const invalidOwnerId = randomUUID();
+  const tooLongResponse = await request({ name: `${maximumName}x` }, invalidOwnerId);
+  assert.equal(tooLongResponse.status, 400);
+  assert.equal(await prisma.server.count({ where: { ownerId: invalidOwnerId } }), 0);
+
   const rollbackOwnerId = randomUUID();
   const rollbackEventId = randomUUID();
   const repository = new ServersRepository(prisma);
@@ -109,6 +152,7 @@ test('server creation against PostgreSQL', async (t) => {
       const rollbackServer = await transaction.createServer(
         'Atomic rollback fixture',
         rollbackOwnerId,
+        null,
       );
       await transaction.createMembership(rollbackServer.id, rollbackOwnerId);
       await outbox.append([
@@ -119,6 +163,7 @@ test('server creation against PostgreSQL', async (t) => {
           payload: {
             serverId: rollbackServer.id,
             name: rollbackServer.name,
+            iconUrl: rollbackServer.iconUrl,
             ownerId: rollbackServer.ownerId,
             createdAt: rollbackServer.createdAt.toISOString(),
           },

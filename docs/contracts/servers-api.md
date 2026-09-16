@@ -30,13 +30,22 @@ Request:
 
 ```json
 {
-  "name": "Mi servidor"
+  "name": "Mi servidor",
+  "iconUrl": "https://media.discordia.test/server-icon.png"
 }
 ```
 
 Requiere `Content-Type: application/json` y el header temporal `X-User-Id`.
-El nombre debe ser un string no vacío y se guarda sin espacios externos. No se
-aceptan campos desconocidos.
+El nombre debe contener entre 1 y 100 caracteres luego de quitar los espacios
+externos. El máximo de 100 es una decisión del equipo para US 6; no estaba
+definido numéricamente en el enunciado original. No se aceptan campos
+desconocidos.
+
+`iconUrl` es opcional y admite un string no vacío o `null`. Este servicio solo
+persiste la referencia. El upload y la validación real de formato MIME, tamaño
+y contenido corresponden a `discordia-media` mediante presigned upload cuando
+esa integración esté disponible. Por ahora no se presupone un formato URL más
+específico.
 
 Comportamiento:
 
@@ -59,11 +68,22 @@ Responde **201** con un DTO independiente de Prisma:
 {
   "id": "uuid",
   "name": "Mi servidor",
+  "iconUrl": "https://media.discordia.test/server-icon.png",
   "ownerId": "uuid",
   "createdAt": "2026-09-15T12:00:00.000Z",
   "updatedAt": "2026-09-15T12:00:00.000Z"
 }
 ```
+
+Si se omite el ícono, `iconUrl` se devuelve como `null`.
+
+## Modelo `Server`
+
+- `id`: UUID generado por el servicio;
+- `name`: `VARCHAR(100)`, obligatorio;
+- `iconUrl`: `TEXT NULL`, referencia opcional a media;
+- `ownerId`: referencia externa al usuario owner;
+- `createdAt` y `updatedAt`: timestamps administrados por persistencia.
 
 ---
 
@@ -173,11 +193,15 @@ dependa de ellos.
   "payload": {
     "serverId": "uuid",
     "name": "Mi servidor",
+    "iconUrl": "https://media.discordia.test/server-icon.png",
     "ownerId": "uuid",
     "createdAt": "2026-09-16T12:00:00.000Z"
   }
 }
 ```
+
+En `server.created`, `iconUrl` también se incluye como `null` cuando el
+servidor se crea sin ícono.
 
 ### `membership.added`
 
