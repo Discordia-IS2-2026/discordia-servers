@@ -12,6 +12,7 @@ export interface DomainEvent<TPayload extends JsonObject = JsonObject> {
 export type ServerCreatedPayload = {
   serverId: string;
   name: string;
+  iconUrl: string | null;
   ownerId: string;
   createdAt: string;
 };

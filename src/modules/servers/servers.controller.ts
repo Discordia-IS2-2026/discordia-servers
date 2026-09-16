@@ -4,6 +4,7 @@ import { getUserId } from '../../http/identity.js';
 import { readJson, sendJson } from '../../http/json.js';
 import { loggerFor } from '../../logging/logger.js';
 import type { CreateServerDto } from './dtos/create-server.dto.js';
+import { SERVER_NAME_MAX_LENGTH } from './servers.constants.js';
 import type { ServersService } from './servers.service.js';
 
 const logger = loggerFor('servers');
@@ -14,14 +15,31 @@ const parseCreateServer = (body: unknown): CreateServerDto => {
   }
 
   const data = body as Record<string, unknown>;
-  if (Object.keys(data).some((key) => key !== 'name')) {
+  const allowed = new Set(['name', 'iconUrl']);
+  if (Object.keys(data).some((key) => !allowed.has(key))) {
     throw new HttpError(400, 'body contains unknown fields');
   }
-  if (typeof data.name !== 'string' || !data.name.trim()) {
-    throw new HttpError(400, 'name must be a non-empty string');
+  if (
+    typeof data.name !== 'string' ||
+    !data.name.trim() ||
+    data.name.trim().length > SERVER_NAME_MAX_LENGTH
+  ) {
+    throw new HttpError(
+      400,
+      `name must contain between 1 and ${SERVER_NAME_MAX_LENGTH} characters`,
+    );
+  }
+  if (
+    data.iconUrl !== undefined &&
+    data.iconUrl !== null &&
+    (typeof data.iconUrl !== 'string' || !data.iconUrl.trim())
+  ) {
+    throw new HttpError(400, 'iconUrl must be a non-empty string or null');
   }
 
-  return { name: data.name.trim() };
+  const iconUrl = typeof data.iconUrl === 'string' ? data.iconUrl.trim() : null;
+
+  return { name: data.name.trim(), iconUrl: iconUrl ?? null };
 };
 
 export class ServersController {

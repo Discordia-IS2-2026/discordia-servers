@@ -14,7 +14,7 @@ export class ServersService {
 
   create(userId: string, input: CreateServerDto): Promise<ServerResponseDto> {
     return this.repository.transaction(async (repository, outbox) => {
-      const server = await repository.createServer(input.name, userId);
+      const server = await repository.createServer(input.name, userId, input.iconUrl ?? null);
       const membership = await repository.createMembership(server.id, userId);
       await repository.createChannels(server.id, DEFAULT_CHANNELS);
 
@@ -26,6 +26,7 @@ export class ServersService {
           payload: {
             serverId: server.id,
             name: server.name,
+            iconUrl: server.iconUrl,
             ownerId: server.ownerId,
             createdAt: server.createdAt.toISOString(),
           },
@@ -47,6 +48,7 @@ export class ServersService {
       return {
         id: server.id,
         name: server.name,
+        iconUrl: server.iconUrl,
         ownerId: server.ownerId,
         createdAt: server.createdAt.toISOString(),
         updatedAt: server.updatedAt.toISOString(),

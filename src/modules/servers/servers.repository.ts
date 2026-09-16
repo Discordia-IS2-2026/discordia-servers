@@ -12,8 +12,8 @@ export interface DefaultChannelData {
 export class ServersTransactionRepository {
   constructor(private readonly tx: Prisma.TransactionClient) {}
 
-  createServer(name: string, ownerId: string) {
-    return this.tx.server.create({ data: { name, ownerId } });
+  createServer(name: string, ownerId: string, iconUrl: string | null) {
+    return this.tx.server.create({ data: { name, ownerId, iconUrl } });
   }
 
   createMembership(serverId: string, userId: string) {

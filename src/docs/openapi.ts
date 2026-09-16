@@ -1,3 +1,5 @@
+import { SERVER_NAME_MAX_LENGTH } from '../modules/servers/servers.constants.js';
+
 const errorResponse = (description: string) => ({
   description,
   content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } },
@@ -48,15 +50,22 @@ export const openapi = {
         tags: ['Servidores'],
         operationId: 'createServer',
         summary: 'Crear un servidor',
-        description:
-          'Crea atómicamente el servidor, la membresía del owner y los canales iniciales general (TEXT) y general-voice (VOICE). El nombre se guarda sin espacios externos. El cuerpo admite hasta 16 KiB.',
+        description: `Crea atómicamente el servidor, la membresía del owner y los canales iniciales general (TEXT) y general-voice (VOICE). El nombre se guarda sin espacios externos y admite hasta ${SERVER_NAME_MAX_LENGTH} caracteres por decisión del equipo. iconUrl es solo una referencia opcional ya obtenida desde el servicio de media. El cuerpo admite hasta 16 KiB.`,
         security: [{ MockUserId: [] }],
         requestBody: {
           required: true,
           content: {
             'application/json': {
               schema: { $ref: '#/components/schemas/CreateServer' },
-              examples: { default: { value: { name: 'Mi servidor' } } },
+              examples: {
+                withoutIcon: { value: { name: 'Mi servidor' } },
+                withIcon: {
+                  value: {
+                    name: 'Mi servidor',
+                    iconUrl: 'https://media.discordia.test/server-icon.png',
+                  },
+                },
+              },
             },
           },
         },
@@ -65,7 +74,9 @@ export const openapi = {
             description: 'Servidor creado',
             content: { 'application/json': { schema: { $ref: '#/components/schemas/Server' } } },
           },
-          '400': errorResponse('JSON o campos inválidos; el nombre debe ser un string no vacío'),
+          '400': errorResponse(
+            `JSON o campos inválidos; el nombre debe contener entre 1 y ${SERVER_NAME_MAX_LENGTH} caracteres e iconUrl debe ser un string no vacío o null`,
+          ),
           '401': errorResponse('X-User-Id ausente o inválido'),
           '405': {
             ...errorResponse('Método no permitido'),
@@ -160,15 +171,29 @@ export const openapi = {
         additionalProperties: false,
         required: ['name'],
         properties: {
-          name: { type: 'string', minLength: 1, description: 'Se quitan los espacios externos.' },
+          name: {
+            type: 'string',
+            minLength: 1,
+            maxLength: SERVER_NAME_MAX_LENGTH,
+            description:
+              'Se quitan los espacios externos. El máximo es una decisión del equipo para US 6.',
+          },
+          iconUrl: {
+            type: 'string',
+            minLength: 1,
+            nullable: true,
+            description:
+              'Referencia opcional persistida sin validar MIME, tamaño ni contenido del archivo.',
+          },
         },
       },
       Server: {
         type: 'object',
-        required: ['id', 'name', 'ownerId', 'createdAt', 'updatedAt'],
+        required: ['id', 'name', 'iconUrl', 'ownerId', 'createdAt', 'updatedAt'],
         properties: {
           id: { type: 'string', format: 'uuid' },
           name: { type: 'string' },
+          iconUrl: { type: 'string', nullable: true },
           ownerId: { type: 'string', format: 'uuid' },
           createdAt: { type: 'string', format: 'date-time' },
           updatedAt: { type: 'string', format: 'date-time' },

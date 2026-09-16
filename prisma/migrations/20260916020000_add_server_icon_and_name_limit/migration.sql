@@ -1,0 +1,5 @@
+ALTER TABLE "Server"
+ALTER COLUMN "name" TYPE VARCHAR(100);
+
+ALTER TABLE "Server"
+ADD COLUMN "iconUrl" TEXT;
