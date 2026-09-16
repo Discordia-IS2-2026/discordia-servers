@@ -72,6 +72,18 @@ model Category {
   channels Channel[]
 }
 
+model OutboxEvent {
+  id          String    @id @default(uuid())
+  type        String
+  payload     Json
+  createdAt   DateTime  @default(now())
+  publishedAt DateTime?
+  attempts    Int       @default(0)
+  nextRetryAt DateTime?
+
+  @@index([publishedAt, nextRetryAt, createdAt])
+}
+
 enum ChannelType {
   TEXT
   VOICE

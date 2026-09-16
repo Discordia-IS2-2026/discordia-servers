@@ -1,4 +1,6 @@
-import type { PrismaClient } from '../../generated/prisma/client.js';
+import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
+import type { OutboxEventRepository } from '../outbox/outbox-event.repository.js';
+import { PrismaOutboxEventRepository } from '../outbox/prisma-outbox-event.repository.js';
 
 export interface DefaultChannelData {
   name: string;
@@ -7,47 +9,32 @@ export interface DefaultChannelData {
   categoryId: null;
 }
 
-export interface CreateServerData {
-  name: string;
-  ownerId: string;
-  channels: readonly DefaultChannelData[];
-}
+export class ServersTransactionRepository {
+  constructor(private readonly tx: Prisma.TransactionClient) {}
 
-export interface CreatedServerRecord {
-  id: string;
-  name: string;
-  ownerId: string;
-  createdAt: Date;
-  updatedAt: Date;
+  createServer(name: string, ownerId: string) {
+    return this.tx.server.create({ data: { name, ownerId } });
+  }
+
+  createMembership(serverId: string, userId: string) {
+    return this.tx.membership.create({ data: { serverId, userId } });
+  }
+
+  createChannels(serverId: string, channels: readonly DefaultChannelData[]) {
+    return this.tx.channel.createMany({
+      data: channels.map((channel) => ({ serverId, ...channel })),
+    });
+  }
 }
 
 export class ServersRepository {
   constructor(private readonly db: PrismaClient) {}
 
-  createWithOwnerAndChannels(data: CreateServerData): Promise<CreatedServerRecord> {
-    return this.db.$transaction(async (tx) => {
-      const server = await tx.server.create({
-        data: {
-          name: data.name,
-          ownerId: data.ownerId,
-        },
-      });
-
-      await tx.membership.create({
-        data: {
-          serverId: server.id,
-          userId: data.ownerId,
-        },
-      });
-
-      await tx.channel.createMany({
-        data: data.channels.map((channel) => ({
-          serverId: server.id,
-          ...channel,
-        })),
-      });
-
-      return server;
-    });
+  transaction<T>(
+    work: (repository: ServersTransactionRepository, outbox: OutboxEventRepository) => Promise<T>,
+  ): Promise<T> {
+    return this.db.$transaction((tx) =>
+      work(new ServersTransactionRepository(tx), new PrismaOutboxEventRepository(tx)),
+    );
   }
 }
