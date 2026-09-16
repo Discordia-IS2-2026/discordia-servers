@@ -1,0 +1,55 @@
+import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
+import type { CreateChannelInput } from './dtos/create-channel.dto.js';
+
+interface ChannelGroup {
+  serverId: string;
+  categoryId: string | null;
+}
+
+export class ChannelsTransactionRepository {
+  constructor(private readonly tx: Prisma.TransactionClient) {}
+
+  async lockServer(serverId: string) {
+    // Serialize insertions even when the channel group is empty.
+    await this.tx.$queryRaw`SELECT "id" FROM "Server" WHERE "id" = ${serverId} FOR UPDATE`;
+  }
+
+  findServer(serverId: string) {
+    return this.tx.server.findUnique({ where: { id: serverId } });
+  }
+
+  findCategory(categoryId: string) {
+    return this.tx.category.findUnique({ where: { id: categoryId } });
+  }
+
+  findByName(group: ChannelGroup, name: string) {
+    return this.tx.channel.findFirst({
+      where: { ...group, name: { equals: name } },
+      select: { id: true },
+    });
+  }
+
+  async maxPosition(group: ChannelGroup) {
+    const { _max } = await this.tx.channel.aggregate({ where: group, _max: { position: true } });
+    return _max.position;
+  }
+
+  shiftPositions(group: ChannelGroup, position: number) {
+    return this.tx.channel.updateMany({
+      where: { ...group, position: { gte: position } },
+      data: { position: { increment: 1 } },
+    });
+  }
+
+  create(serverId: string, input: CreateChannelInput, position: number) {
+    return this.tx.channel.create({ data: { serverId, ...input, position } });
+  }
+}
+
+export class ChannelsRepository {
+  constructor(private readonly db: PrismaClient) {}
+
+  transaction<T>(work: (repository: ChannelsTransactionRepository) => Promise<T>): Promise<T> {
+    return this.db.$transaction((tx) => work(new ChannelsTransactionRepository(tx)));
+  }
+}
