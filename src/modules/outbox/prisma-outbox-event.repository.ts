@@ -11,7 +11,7 @@ export class PrismaOutboxEventRepository implements OutboxEventRepository {
         id: event.eventId,
         type: event.type,
         payload: event.payload as Prisma.InputJsonValue,
-        createdAt: event.occurredAt,
+        occurredAt: event.occurredAt,
         publishedAt: null,
         attempts: 0,
         nextRetryAt: null,

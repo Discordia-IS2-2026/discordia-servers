@@ -76,6 +76,7 @@ model OutboxEvent {
   id          String    @id @default(uuid())
   type        String
   payload     Json
+  occurredAt  DateTime
   createdAt   DateTime  @default(now())
   publishedAt DateTime?
   attempts    Int       @default(0)

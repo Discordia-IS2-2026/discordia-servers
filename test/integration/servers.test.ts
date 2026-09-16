@@ -96,8 +96,10 @@ test('server creation against PostgreSQL', async (t) => {
     userId: ownerId,
     joinedAt: memberships[0]?.joinedAt.toISOString(),
   });
-  assert.equal(serverCreated.createdAt.toISOString(), server.createdAt.toISOString());
-  assert.equal(membershipAdded.createdAt.toISOString(), memberships[0]?.joinedAt.toISOString());
+  assert.equal(serverCreated.occurredAt.toISOString(), server.createdAt.toISOString());
+  assert.equal(membershipAdded.occurredAt.toISOString(), memberships[0]?.joinedAt.toISOString());
+  assert.ok(serverCreated.createdAt instanceof Date);
+  assert.ok(membershipAdded.createdAt instanceof Date);
 
   const rollbackOwnerId = randomUUID();
   const rollbackEventId = randomUUID();

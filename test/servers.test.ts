@@ -10,6 +10,18 @@ const { createApp } = await import('../src/app.js');
 
 const userId = '22222222-2222-4222-8222-222222222222';
 const createdAt = new Date('2026-09-15T12:00:00.000Z');
+const outboxCreatedAt = new Date('2026-09-15T12:00:01.000Z');
+
+interface OutboxEventRecord {
+  id: string;
+  type: string;
+  payload: Record<string, unknown>;
+  occurredAt: Date;
+  createdAt: Date;
+  publishedAt: null;
+  attempts: number;
+  nextRetryAt: null;
+}
 
 test('POST servers HTTP contract', async (t) => {
   let sequence = 0;
@@ -25,15 +37,7 @@ test('POST servers HTTP contract', async (t) => {
     position: number;
     categoryId: null;
   }> = [];
-  const outboxEvents: Array<{
-    id: string;
-    type: string;
-    payload: Record<string, unknown>;
-    createdAt: Date;
-    publishedAt: null;
-    attempts: number;
-    nextRetryAt: null;
-  }> = [];
+  const outboxEvents: OutboxEventRecord[] = [];
   const tx = {
     server: {
       create: async ({ data }: { data: { name: string; ownerId: string } }) => {
@@ -62,9 +66,9 @@ test('POST servers HTTP contract', async (t) => {
       },
     },
     outboxEvent: {
-      createMany: async ({ data }: { data: typeof outboxEvents }) => {
+      createMany: async ({ data }: { data: Array<Omit<OutboxEventRecord, 'createdAt'>> }) => {
         if (failOutboxCreation) throw new Error('private outbox details');
-        outboxEvents.push(...data);
+        outboxEvents.push(...data.map((event) => ({ ...event, createdAt: outboxCreatedAt })));
         return { count: data.length };
       },
     },
@@ -157,7 +161,8 @@ test('POST servers HTTP contract', async (t) => {
       joinedAt: createdAt.toISOString(),
     });
     for (const event of outboxEvents) {
-      assert.deepEqual(event.createdAt, createdAt);
+      assert.deepEqual(event.occurredAt, createdAt);
+      assert.deepEqual(event.createdAt, outboxCreatedAt);
       assert.equal(event.publishedAt, null);
       assert.equal(event.attempts, 0);
       assert.equal(event.nextRetryAt, null);
