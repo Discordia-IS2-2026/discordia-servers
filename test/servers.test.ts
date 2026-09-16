@@ -15,6 +15,7 @@ test('POST servers HTTP contract', async (t) => {
   let sequence = 0;
   let transactionCalls = 0;
   let failChannelCreation = false;
+  let failOutboxCreation = false;
   const servers: Array<{ id: string; name: string; ownerId: string }> = [];
   const memberships: Array<{ serverId: string; userId: string }> = [];
   const channels: Array<{
@@ -23,6 +24,15 @@ test('POST servers HTTP contract', async (t) => {
     type: 'TEXT' | 'VOICE';
     position: number;
     categoryId: null;
+  }> = [];
+  const outboxEvents: Array<{
+    id: string;
+    type: string;
+    payload: Record<string, unknown>;
+    createdAt: Date;
+    publishedAt: null;
+    attempts: number;
+    nextRetryAt: null;
   }> = [];
   const tx = {
     server: {
@@ -51,6 +61,13 @@ test('POST servers HTTP contract', async (t) => {
         return { count: data.length };
       },
     },
+    outboxEvent: {
+      createMany: async ({ data }: { data: typeof outboxEvents }) => {
+        if (failOutboxCreation) throw new Error('private outbox details');
+        outboxEvents.push(...data);
+        return { count: data.length };
+      },
+    },
   };
   const db = {
     $transaction: async (fn: (value: typeof tx) => unknown) => {
@@ -58,12 +75,14 @@ test('POST servers HTTP contract', async (t) => {
       const serverSnapshot = structuredClone(servers);
       const membershipSnapshot = structuredClone(memberships);
       const channelSnapshot = structuredClone(channels);
+      const outboxSnapshot = structuredClone(outboxEvents);
       try {
         return await fn(tx);
       } catch (error) {
         servers.splice(0, servers.length, ...serverSnapshot);
         memberships.splice(0, memberships.length, ...membershipSnapshot);
         channels.splice(0, channels.length, ...channelSnapshot);
+        outboxEvents.splice(0, outboxEvents.length, ...outboxSnapshot);
         throw error;
       }
     },
@@ -89,7 +108,7 @@ test('POST servers HTTP contract', async (t) => {
       body: JSON.stringify(body),
     });
 
-  await t.test('creates the server, owner membership and default channels atomically', async () => {
+  await t.test('creates business data and outbox events atomically', async () => {
     const response = await request({ name: ' Engineering ' });
     assert.equal(response.status, 201);
     const body = await response.json();
@@ -117,6 +136,32 @@ test('POST servers HTTP contract', async (t) => {
         categoryId: null,
       },
     ]);
+    assert.equal(outboxEvents.length, 2);
+    const serverCreated = outboxEvents.find((event) => event.type === 'server.created');
+    const membershipAdded = outboxEvents.find((event) => event.type === 'membership.added');
+    assert.ok(serverCreated);
+    assert.ok(membershipAdded);
+    assert.match(serverCreated.id, /^[0-9a-f-]{36}$/);
+    assert.match(membershipAdded.id, /^[0-9a-f-]{36}$/);
+    assert.notEqual(serverCreated.id, membershipAdded.id);
+    assert.deepEqual(serverCreated.payload, {
+      serverId: body.id,
+      name: 'Engineering',
+      ownerId: userId,
+      createdAt: createdAt.toISOString(),
+    });
+    assert.deepEqual(membershipAdded.payload, {
+      membershipId: '33333333-3333-4333-8333-333333333333',
+      serverId: body.id,
+      userId,
+      joinedAt: createdAt.toISOString(),
+    });
+    for (const event of outboxEvents) {
+      assert.deepEqual(event.createdAt, createdAt);
+      assert.equal(event.publishedAt, null);
+      assert.equal(event.attempts, 0);
+      assert.equal(event.nextRetryAt, null);
+    }
     assert.equal(transactionCalls, 1);
   });
 
@@ -180,6 +225,7 @@ test('POST servers HTTP contract', async (t) => {
       servers: structuredClone(servers),
       memberships: structuredClone(memberships),
       channels: structuredClone(channels),
+      outboxEvents: structuredClone(outboxEvents),
     };
     failChannelCreation = true;
     const response = await request({ name: 'Must roll back' });
@@ -189,5 +235,24 @@ test('POST servers HTTP contract', async (t) => {
     assert.deepEqual(servers, before.servers);
     assert.deepEqual(memberships, before.memberships);
     assert.deepEqual(channels, before.channels);
+    assert.deepEqual(outboxEvents, before.outboxEvents);
+  });
+
+  await t.test('rolls back business data when persisting the outbox fails', async () => {
+    const before = {
+      servers: structuredClone(servers),
+      memberships: structuredClone(memberships),
+      channels: structuredClone(channels),
+      outboxEvents: structuredClone(outboxEvents),
+    };
+    failOutboxCreation = true;
+    const response = await request({ name: 'Outbox must be atomic' });
+    failOutboxCreation = false;
+    assert.equal(response.status, 500);
+    assert.deepEqual(await response.json(), { error: 'internal server error' });
+    assert.deepEqual(servers, before.servers);
+    assert.deepEqual(memberships, before.memberships);
+    assert.deepEqual(channels, before.channels);
+    assert.deepEqual(outboxEvents, before.outboxEvents);
   });
 });
