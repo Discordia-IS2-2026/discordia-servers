@@ -7,27 +7,46 @@ src/
   index.ts                # Arranque, escucha y cierre del servidor
   app.ts                  # Creación del servidor HTTP, sin abrir el puerto
   config/                 # Configuración de entorno
+  docs/                   # Contrato OpenAPI y rutas de Swagger UI
+  http/                   # JSON, errores HTTP e identidad temporal
   infra/database/         # Cliente Prisma compartido
   logging/                # Logger
   modules/
-    channels/index.ts     # Tipo Channel y enum ChannelType de Prisma
+    channels/
+      index.ts            # Tipo Channel y enum ChannelType de Prisma
+      create-channel.ts   # Validación y creación transaccional
     categories/index.ts   # Tipo Category de Prisma
     servers/              # Routes, service, repository y DTOs de servidores
-prisma/schema.prisma      # Modelos y relaciones
+prisma/
+  schema.prisma           # Modelos y relaciones
+  migrations/             # Cambios versionados de PostgreSQL
+test/
+  channels.test.ts        # Contrato HTTP con base simulada
+  docs.test.ts            # Disponibilidad de OpenAPI y Swagger
+  integration/            # Pruebas con PostgreSQL real
 ```
 
 Los módulos reutilizan los tipos generados por Prisma para evitar duplicar
-los modelos. El módulo de canales incluye validación y creación transaccional
-en `create-channel.ts`. `app.ts` conecta el endpoint con los helpers de JSON,
-errores e identidad temporal de `src/http/`.
+los modelos. `app.ts` conecta las rutas HTTP con los casos de uso, los helpers
+de `src/http/` y el cliente compartido de Prisma.
 
 Además de `GET /livez` y `GET /readyz`, están implementados `POST /servers` y
 `POST /servers/:serverId/channels`. Sus contratos están documentados en
 [servers-api.md](contracts/servers-api.md) y [channels-api.md](contracts/channels-api.md).
 
-Cuando se implementen los casos de uso, cada módulo podrá incorporar sus
-controladores, servicios y acceso a datos. La validación deberá comprobar
-que la categoría de un canal pertenezca al mismo servidor.
+La creación de canales valida el nombre, tipo, categoría y posición. Solo el
+owner puede crear canales. Los nombres son únicos dentro del mismo servidor y
+categoría, distinguiendo mayúsculas y minúsculas. La creación y el
+desplazamiento de posiciones se realizan en una transacción.
+
+## Documentación de la API
+
+- Contrato de servidores: [servers-api.md](contracts/servers-api.md)
+- Contrato de canales: [channels-api.md](contracts/channels-api.md)
+- Swagger UI: [swagger.md](swagger.md)
+
+Con la aplicación ejecutándose, la interfaz está disponible en `/docs` y el
+documento OpenAPI en `/openapi.json`.
 
 ## Preparación
 
@@ -37,11 +56,12 @@ Con Node 24 activo y las variables de `.env.example` configuradas:
 nvm use
 npm install
 npx prisma generate --config prisma7.config.ts
+npx prisma migrate deploy --config prisma7.config.ts
 npm run typecheck
 npm run build
 npm run dev
 ```
 
-El esquema incluye Channel y Category y su migración está versionada.
-Antes de usar el endpoint, aplicar las migraciones con
-`npx prisma migrate deploy --config prisma7.config.ts`.
+El esquema incluye `Channel` y `Category`, y su migración está versionada.
+PostgreSQL debe estar disponible antes de aplicar las migraciones y ejecutar
+los endpoints que consultan la base de datos.

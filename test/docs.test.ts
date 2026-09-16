@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import test from 'node:test';
+
+process.env.DATABASE_URL ??= 'postgresql://test:test@localhost:5432/test';
+process.env.RABBITMQ_URL ??= 'amqp://localhost';
+const { createApp } = await import('../src/app.js');
+
+test('Swagger documentation is available without database access', async (t) => {
+  const app = createApp();
+  app.listen(0, '127.0.0.1');
+  await once(app, 'listening');
+  t.after(
+    () =>
+      new Promise<void>((resolve, reject) =>
+        app.close((error) => (error ? reject(error) : resolve())),
+      ),
+  );
+  const base = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
+  for (const path of ['/docs', '/docs/']) {
+    const response = await fetch(base + path);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type') ?? '', /text\/html/);
+    assert.match(await response.text(), /SwaggerUIBundle/);
+  }
+  const response = await fetch(`${base}/openapi.json`);
+  assert.equal(response.status, 200);
+  const spec = await response.json();
+  assert.equal(spec.openapi, '3.0.3');
+  assert.deepEqual(Object.keys(spec.paths).sort(), [
+    '/livez',
+    '/readyz',
+    '/servers',
+    '/servers/{serverId}/channels',
+  ]);
+  assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
+  assert.equal(spec.components.schemas.CreateServer.properties.name.maxLength, undefined);
+  assert.deepEqual(spec.components.schemas.CreateChannel.required, ['name', 'type']);
+  assert.equal(spec.components.securitySchemes.MockUserId.name, 'X-User-Id');
+  assert.ok(spec.paths['/servers'].post.responses['201']);
+  assert.ok(spec.paths['/servers/{serverId}/channels'].post.responses['201']);
+  for (const [path, contentType] of [
+    ['swagger-ui.css', 'text/css'],
+    ['swagger-ui-bundle.js', 'text/javascript'],
+  ]) {
+    const asset = await fetch(`${base}/docs/${path}`);
+    assert.equal(asset.status, 200);
+    assert.ok(asset.headers.get('content-type')?.startsWith(contentType!));
+    assert.ok((await asset.text()).length > 1000);
+  }
+  const head = await fetch(`${base}/docs`, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), '');
+  assert.equal((await fetch(`${base}/docs/package.json`)).status, 404);
+  const invalid = await fetch(`${base}/openapi.json`, { method: 'POST' });
+  assert.equal(invalid.status, 405);
+  assert.equal(invalid.headers.get('allow'), 'GET, HEAD');
+});

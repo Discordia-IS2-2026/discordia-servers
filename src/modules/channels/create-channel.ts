@@ -56,15 +56,26 @@ export const createChannel = async (
     await tx.$queryRaw`SELECT "id" FROM "Server" WHERE "id" = ${serverId} FOR UPDATE`;
     const server = await tx.server.findUnique({ where: { id: serverId } });
     if (!server) throw new HttpError(404, 'server not found');
-    if (server.ownerId !== userId)
+    if (server.ownerId !== userId) {
       throw new HttpError(403, 'only the server owner can create channels');
+    }
     if (input.categoryId !== null) {
       const category = await tx.category.findUnique({ where: { id: input.categoryId } });
       if (!category || category.serverId !== serverId) {
         throw new HttpError(400, 'category must belong to this server');
       }
     }
+
     const group = { serverId, categoryId: input.categoryId };
+    // Check under the server lock, before shifting any positions.
+    const duplicate = await tx.channel.findFirst({
+      where: { ...group, name: { equals: input.name } },
+      select: { id: true },
+    });
+    if (duplicate) {
+      throw new HttpError(409, 'a channel with this name already exists in this category');
+    }
+
     const { _max } = await tx.channel.aggregate({ where: group, _max: { position: true } });
     const endPosition = (_max.position ?? -1) + 1;
     if (endPosition > 2147483647) throw new HttpError(409, 'channel positions are exhausted');

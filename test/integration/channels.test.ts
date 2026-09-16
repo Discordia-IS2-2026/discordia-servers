@@ -156,6 +156,65 @@ test('channel creation against PostgreSQL', async (t) => {
       assert.ok(rows.slice(0, 3).every((row) => row.name.startsWith('insert-')));
     },
   );
+  await t.test('duplicates return 409 without shifting existing channels', async () => {
+    const before = await prisma.channel.findMany({ where: { serverId }, orderBy: { id: 'asc' } });
+    for (const body of [
+      { name: 'first', type: 'TEXT' },
+      { name: ' first ', type: 'VOICE', categoryId: null, position: 0 },
+      { name: ' announcements ', type: 'VOICE', categoryId, position: 0 },
+    ]) {
+      const response = await request(body);
+      assert.equal(response.status, 409);
+      assert.deepEqual(await response.json(), {
+        error: 'a channel with this name already exists in this category',
+      });
+    }
+    assert.deepEqual(
+      await prisma.channel.findMany({ where: { serverId }, orderBy: { id: 'asc' } }),
+      before,
+    );
+  });
+  await t.test('same name is allowed in another category or server', async () => {
+    assert.equal((await create({ name: 'first', type: 'TEXT', categoryId })).name, 'first');
+    assert.equal(
+      (await create({ name: 'first', type: 'TEXT', categoryId: concurrentCategoryId })).name,
+      'first',
+    );
+    assert.equal(
+      (await request({ name: 'first', type: 'VOICE' }, ownerId, otherServerId)).status,
+      201,
+    );
+  });
+  await t.test('simultaneous duplicates create exactly one channel in each group', async () => {
+    for (const category of [null, categoryId]) {
+      const before = await group(category);
+      const responses = await Promise.all(
+        ['duplicate-race', 'duplicate-race', ' duplicate-race '].map((name) =>
+          request({ name, type: 'TEXT', categoryId: category, position: 0 }),
+        ),
+      );
+      assert.deepEqual(responses.map((response) => response.status).sort(), [201, 409, 409]);
+      const after = await group(category);
+      assert.equal(after.length, before.length + 1);
+      assert.equal(after.filter((row) => row.name === 'duplicate-race').length, 1);
+      for (const row of before)
+        assert.equal(after.find((current) => current.id === row.id)?.position, row.position + 1);
+    }
+  });
+  await t.test('case variants can be created simultaneously in the same group', async () => {
+    for (const category of [null, categoryId]) {
+      const names = ['CaseVariant', 'casevariant', 'CASEVARIANT'];
+      const responses = await Promise.all(
+        names.map((name) => request({ name, type: 'TEXT', categoryId: category })),
+      );
+      assert.deepEqual(
+        responses.map((response) => response.status),
+        [201, 201, 201],
+      );
+      const rows = await group(category);
+      for (const name of names) assert.equal(rows.filter((row) => row.name === name).length, 1);
+    }
+  });
   await t.test('invalid requests do not change persisted channels', async () => {
     const before = await prisma.channel.findMany({ where: { serverId }, orderBy: { id: 'asc' } });
     const valid = { name: 'invalid request fixture', type: 'TEXT' };

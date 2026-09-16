@@ -1,63 +1,136 @@
-# Crear un canal
+# Contrato inicial — canales
 
-`POST /servers/{serverId}/channels`
+- Servicio: `discordia-servers`
+- Stack: Node.js + TypeScript + PostgreSQL
+- Auth actual: mock temporal
+- Auth futura: identidad validada por API Gateway
 
-Requiere `Content-Type: application/json` y `X-User-Id` con el UUID del dueño
-del servidor. La identidad por header es el mock temporal del proyecto, no
-autenticación verificada. Por ahora solo el owner puede crear canales.
+## Identificadores
+
+Los IDs se representan como `uuid` serializados como string.
+
+Mientras `discordia-users` no esté integrado, el usuario autenticado puede identificarse temporalmente mediante:
+
+```http
+X-User-Id: <uuid>
+```
+
+La lectura de esta identidad está encapsulada para poder reemplazarla posteriormente por la identidad proveniente del Gateway/JWT.
+
+## Endpoints implementados
+
+### Crear canal
+
+```http
+POST /servers/{serverId}/channels
+```
+
+Requiere el header:
+
+```http
+Content-Type: application/json
+```
+
+Request inicial:
 
 ```json
 {
   "name": "general",
   "type": "TEXT",
-  "position": 0,
-  "categoryId": null
+  "categoryId": null,
+  "position": 0
 }
 ```
 
-- `serverId`: UUID del servidor existente, en la URL.
-- `name`: obligatorio; entre 1 y 100 caracteres tras quitar espacios externos.
-- `type`: obligatorio; `TEXT` o `VOICE`.
-- `position`: opcional; entero no negativo, con posiciones desde 0. Si se omite,
-  se agrega al final. Si se indica, desplaza una posición a los canales desde ese lugar. El orden es por servidor y categoría (null forma un grupo propio). No se aceptan posiciones posteriores al final del grupo. La inserción y los desplazamientos son atómicos; las creaciones concurrentes se serializan mediante un bloqueo del servidor.
-- `categoryId`: opcional o null; si se envía, debe ser un UUID de una categoría
-  existente del mismo servidor.
-- No se aceptan otros campos. El límite del cuerpo es de 16 KiB.
+Campos:
 
-Responde **201** con el canal creado: `id`, `serverId`, `name`, `type`,
-`position`, `categoryId` y `createdAt` (fecha ISO 8601).
+- `name`: obligatorio; debe contener entre 1 y 100 caracteres luego de quitar los espacios externos;
+- `type`: obligatorio; admite `TEXT` o `VOICE`;
+- `categoryId`: opcional; debe identificar una categoría del mismo servidor. El valor `null` crea un canal sin categoría;
+- `position`: opcional; debe ser un entero no negativo. Si se omite, el canal se agrega al final de su grupo.
 
-Los errores tienen formato `{ "error": "mensaje" }`:
+No se aceptan campos adicionales. El cuerpo de la solicitud admite hasta 16 KiB.
 
-| Estado | Motivo                                                                  |
-| ------ | ----------------------------------------------------------------------- |
-| 400    | JSON, campos o UUID inválidos; categoría inexistente o de otro servidor |
-| 401    | Falta `X-User-Id` o no es un UUID                                       |
-| 403    | El usuario no es el dueño                                               |
-| 404    | No existe el servidor                                                   |
-| 405    | Método distinto de POST para esta ruta                                  |
-| 409    | Una referencia desapareció durante la creación                          |
-| 413    | Cuerpo demasiado grande                                                 |
-| 415    | Content-Type distinto de application/json                               |
-| 500    | Error interno                                                           |
+Comportamiento:
 
-## Preparación y ejemplo desde WSL
+- valida la identidad temporal del usuario;
+- valida que el servidor exista;
+- permite la operación únicamente al owner del servidor;
+- valida que la categoría pertenezca al mismo servidor;
+- rechaza nombres duplicados dentro del mismo servidor y categoría;
+- crea el canal en la posición solicitada o al final del grupo;
+- desplaza una posición los canales posteriores cuando corresponde.
 
-Con `.env` configurado y PostgreSQL disponible:
+Los canales sin categoría forman un grupo propio. La comparación de nombres distingue mayúsculas y minúsculas, por lo que `General` y `general` son nombres diferentes. Los espacios externos se eliminan antes de comparar y guardar el nombre.
 
-```bash
-nvm use
-npx prisma generate --config prisma7.config.ts
-npx prisma migrate deploy --config prisma7.config.ts
-npm run dev
+La creación y el desplazamiento de posiciones se ejecutan dentro de una transacción. Las creaciones del mismo servidor se serializan para evitar posiciones o nombres duplicados ante solicitudes concurrentes.
+
+Respuesta exitosa:
+
+```http
+HTTP/1.1 201 Created
 ```
 
-En otra terminal, reemplazar los UUID por los de un servidor y su owner
-existentes (todavía no hay endpoint para crear servidores):
-
-```bash
-curl -i -X POST http://localhost:4020/servers/11111111-1111-4111-8111-111111111111/channels \
-  -H 'Content-Type: application/json' \
-  -H 'X-User-Id: 22222222-2222-4222-8222-222222222222' \
-  -d '{"name":"general","type":"TEXT"}'
+```json
+{
+  "id": "44444444-4444-4444-8444-444444444444",
+  "serverId": "11111111-1111-4111-8111-111111111111",
+  "name": "general",
+  "type": "TEXT",
+  "categoryId": null,
+  "position": 0,
+  "createdAt": "2026-09-15T00:00:00.000Z"
+}
 ```
+
+Errores:
+
+- `400 Bad Request`: JSON, campos, UUID o posición inválidos; categoría inexistente o perteneciente a otro servidor;
+- `401 Unauthorized`: falta `X-User-Id` o no contiene un UUID válido;
+- `403 Forbidden`: el usuario no es el owner del servidor;
+- `404 Not Found`: el servidor no existe;
+- `405 Method Not Allowed`: se utiliza un método distinto de `POST`;
+- `409 Conflict`: ya existe un canal con el mismo nombre en el grupo, una referencia cambió durante la operación o no quedan posiciones disponibles;
+- `413 Payload Too Large`: el cuerpo supera los 16 KiB;
+- `415 Unsupported Media Type`: el contenido no utiliza `application/json`;
+- `500 Internal Server Error`: ocurre un error interno no controlado.
+
+Todos los errores tienen el siguiente formato:
+
+```json
+{
+  "error": "mensaje descriptivo"
+}
+```
+
+## Reglas de nombres y categorías
+
+- el nombre debe ser único dentro de la combinación de servidor y categoría;
+- la unicidad aplica entre canales `TEXT` y `VOICE`;
+- los canales sin categoría comparten su propio espacio de nombres;
+- el mismo nombre puede utilizarse en otra categoría o en otro servidor;
+- una categoría puede contener canales de texto y de voz.
+
+## Consistencia y concurrencia
+
+- un nombre duplicado no debe crear un canal ni modificar posiciones;
+- insertar un canal en una posición debe desplazar únicamente los canales del mismo servidor y categoría;
+- una operación fallida debe revertir todos sus cambios;
+- las solicitudes concurrentes con el mismo nombre deben crear como máximo un canal;
+- las posiciones de un grupo deben permanecer consecutivas después de crear un canal.
+
+## Documentación interactiva
+
+El contrato OpenAPI puede consultarse en:
+
+```http
+GET /openapi.json
+```
+
+Swagger UI está disponible en:
+
+```http
+GET /docs
+```
+
+La guía para ejecutar y utilizar Swagger se encuentra en `docs/swagger.md`.
