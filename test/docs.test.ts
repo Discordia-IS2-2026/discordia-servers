@@ -23,7 +23,9 @@ test('Swagger documentation is available without database access', async (t) => 
   assert.equal(response.status, 200);
   const spec = await response.json();
   assert.equal(spec.openapi, '3.0.3');
-  assert.deepEqual(Object.keys(spec.paths).sort(), ['/livez', '/readyz', '/servers/{serverId}/channels']);
+  assert.deepEqual(Object.keys(spec.paths).sort(), ['/livez', '/readyz', '/servers/{serverId}/channels', '/servers/{serverId}/channels/{channelId}']);
+  assert.ok(spec.paths['/servers/{serverId}/channels/{channelId}'].patch.responses['403']);
+  assert.equal(spec.components.schemas.UpdateChannel.minProperties, 1);
   assert.deepEqual(spec.components.schemas.CreateChannel.required, ['name', 'type']);
   assert.equal(spec.components.securitySchemes.MockUserId.name, 'X-User-Id');
   assert.ok(spec.paths['/servers/{serverId}/channels'].post.responses['201']);
