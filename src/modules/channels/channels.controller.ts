@@ -5,11 +5,35 @@ import { readJson, sendJson } from '../../http/json.js';
 import { loggerFor } from '../../logging/logger.js';
 import type { ChannelsService } from './channels.service.js';
 import { parseCreateChannel } from './dtos/create-channel.dto.js';
+import { parseUpdateChannel } from './dtos/update-channel.dto.js';
 
 const logger = loggerFor('channels');
 
 export class ChannelsController {
   constructor(private readonly service: ChannelsService) {}
+
+  async update(req: IncomingMessage, res: ServerResponse, serverId: string | undefined, channelId: string | undefined) {
+    if (req.method !== 'PATCH') {
+      res.setHeader('allow', 'PATCH');
+      sendJson(res, 405, { error: 'method not allowed' });
+      return;
+    }
+    try {
+      if (!isUuid(serverId)) throw new HttpError(400, 'serverId must be a UUID');
+      if (!isUuid(channelId)) throw new HttpError(400, 'channelId must be a UUID');
+      const userId = getUserId(req.headers);
+      const input = parseUpdateChannel(await readJson(req));
+      const channel = await this.service.update(serverId, channelId, userId, input);
+      sendJson(res, 200, channel);
+    } catch (error) {
+      if (error instanceof HttpError) {
+        sendJson(res, error.status, { error: error.message });
+      } else {
+        logger.error({ error }, 'channel update failed');
+        sendJson(res, 500, { error: 'internal server error' });
+      }
+    }
+  }
 
   async create(req: IncomingMessage, res: ServerResponse, serverId: string | undefined) {
     if (req.method !== 'POST') {

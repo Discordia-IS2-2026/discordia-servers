@@ -12,6 +12,11 @@ export const createApp = (db = prisma): http.Server => {
   return http.createServer(async (req, res) => {
     const pathname = (req.url ?? '/').split('?')[0] ?? '/';
     if (await serveDocs(req, res, pathname)) return;
+    const channelDetailRoute = /^\/servers\/([^/]+)\/channels\/([^/]+)\/?$/.exec(pathname);
+    if (channelDetailRoute) {
+      await channelsController.update(req, res, channelDetailRoute[1], channelDetailRoute[2]);
+      return;
+    }
     const channelRoute = /^\/servers\/([^/]+)\/channels\/?$/.exec(pathname);
     if (channelRoute) {
       await channelsController.create(req, res, channelRoute[1]);

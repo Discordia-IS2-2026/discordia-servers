@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
 import type { CreateChannelInput } from './dtos/create-channel.dto.js';
+import type { UpdateChannelInput } from './dtos/update-channel.dto.js';
 
 interface ChannelGroup {
   serverId: string;
@@ -20,6 +21,14 @@ export class ChannelsTransactionRepository {
 
   findCategory(categoryId: string) {
     return this.tx.category.findUnique({ where: { id: categoryId } });
+  }
+
+  findChannel(channelId: string) {
+    return this.tx.channel.findUnique({ where: { id: channelId } });
+  }
+
+  update(channelId: string, input: UpdateChannelInput) {
+    return this.tx.channel.update({ where: { id: channelId }, data: input });
   }
 
   findByName(group: ChannelGroup, name: string) {

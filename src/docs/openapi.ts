@@ -19,6 +19,25 @@ export const openapi = {
   servers: [{ url: '/', description: 'Servidor actual' }],
   tags: [{ name: 'Canales' }, { name: 'Salud' }],
   paths: {
+    '/servers/{serverId}/channels/{channelId}': { patch: {
+      tags: ['Canales'], operationId: 'updateChannel', summary: 'Editar nombre y tema de un canal',
+      description: 'Solo el propietario del servidor puede editar el canal mientras no existan roles. Los campos omitidos se conservan. topic admite null o texto vacío para quitar el tema. Los nombres son únicos por servidor y categoría y distinguen mayúsculas.',
+      security: [{ MockUserId: [] }],
+      parameters: ['serverId', 'channelId'].map((name) => ({ name, in: 'path', required: true, schema: { type: 'string', format: 'uuid' } })),
+      requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/UpdateChannel' } } } },
+      responses: {
+        '200': { description: 'Canal actualizado', content: { 'application/json': { schema: { $ref: '#/components/schemas/Channel' } } } },
+        '400': errorResponse('UUID, JSON o campos inválidos'),
+        '401': errorResponse('Identidad ausente o inválida'),
+        '403': errorResponse('Se requieren permisos de administración del servidor'),
+        '404': errorResponse('Servidor o canal inexistente en ese servidor'),
+        '405': { ...errorResponse('Método no permitido'), headers: { Allow: { schema: { type: 'string', enum: ['PATCH'] } } } },
+        '409': errorResponse('Nombre duplicado en la categoría'),
+        '413': errorResponse('Cuerpo mayor a 16 KiB'),
+        '415': errorResponse('Content-Type debe ser application/json'),
+        '500': errorResponse('Error interno'),
+      },
+    } },
     '/livez': { get: {
       tags: ['Salud'], operationId: 'liveness', summary: 'Comprobar que la API está activa',
       responses: { '200': statusResponse('ok') },
@@ -62,6 +81,13 @@ export const openapi = {
       MockUserId: { type: 'apiKey', in: 'header', name: 'X-User-Id', description: 'Ingresar el UUID del owner del servidor. Identidad mock temporal.' },
     },
     schemas: {
+      UpdateChannel: {
+        type: 'object', additionalProperties: false, minProperties: 1,
+        properties: {
+          name: { type: 'string', minLength: 1, maxLength: 100 },
+          topic: { type: 'string', nullable: true, maxLength: 1024 },
+        },
+      },
       CreateChannel: {
         type: 'object', additionalProperties: false, required: ['name', 'type'],
         properties: {
@@ -76,6 +102,7 @@ export const openapi = {
         properties: {
           id: { type: 'string', format: 'uuid' }, serverId: { type: 'string', format: 'uuid' },
           name: { type: 'string' }, type: { type: 'string', enum: ['TEXT', 'VOICE'] },
+          topic: { type: 'string', nullable: true, maxLength: 1024 },
           categoryId: { type: 'string', format: 'uuid', nullable: true },
           position: { type: 'integer', minimum: 0 }, createdAt: { type: 'string', format: 'date-time' },
         },
