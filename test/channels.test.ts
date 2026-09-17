@@ -12,6 +12,7 @@ const { createApp } = await import('../src/app.js');
 const serverId = '11111111-1111-4111-8111-111111111111';
 const userId = '22222222-2222-4222-8222-222222222222';
 const categoryId = '33333333-3333-4333-8333-333333333333';
+const memberId = '55555555-5555-4555-8555-555555555555';
 
 test('POST channels HTTP contract', async (t) => {
   let ownerId = userId;
@@ -19,6 +20,7 @@ test('POST channels HTTP contract', async (t) => {
   let categoryServerId = serverId;
   let writes = 0;
   let failure: 'none' | 'unexpected' | 'foreign-key' = 'none';
+  let readFailure = false;
   const channels: Array<{
     name: string;
     serverId: string;
@@ -28,8 +30,34 @@ test('POST channels HTTP contract', async (t) => {
   const tx = {
     $queryRaw: async () => [],
     server: { findUnique: async () => (exists ? { id: serverId, ownerId } : null) },
+    membership: {
+      findUnique: async ({
+        where,
+      }: {
+        where: { serverId_userId: { serverId: string; userId: string } };
+      }) =>
+        where.serverId_userId.serverId === serverId && where.serverId_userId.userId === memberId
+          ? { serverId, userId: memberId }
+          : null,
+    },
     category: { findUnique: async () => ({ id: categoryId, serverId: categoryServerId }) },
     channel: {
+      findMany: async ({ where }: { where: { serverId: string } }) => {
+        if (readFailure) throw new Error('private database details');
+        return channels
+          .filter((channel) => channel.serverId === where.serverId)
+          .map((channel) => ({
+            ...channel,
+            id: '44444444-4444-4444-8444-444444444444',
+            topic: null,
+            createdAt: new Date('2026-09-15T00:00:00Z'),
+            internalField: 'must not be exposed',
+          }));
+      },
+      findUnique: async ({ where }: { where: { id: string } }) => {
+        if (readFailure) throw new Error('private database details');
+        return where.id === categoryId ? { id: categoryId, serverId: memberId } : null;
+      },
       findFirst: async ({
         where,
       }: {
@@ -76,6 +104,7 @@ test('POST channels HTTP contract', async (t) => {
         return {
           id: '44444444-4444-4444-8444-444444444444',
           ...data,
+          topic: null,
           createdAt: new Date('2026-09-15T00:00:00Z'),
         };
       },
@@ -128,6 +157,94 @@ test('POST channels HTTP contract', async (t) => {
     assert.equal(response.status, 201);
     assert.equal((await response.json()).categoryId, categoryId);
   });
+  await t.test('owner and members can list created text and voice channels', async () => {
+    for (const user of [userId, memberId]) {
+      const response = await fetch(url, { headers: { 'x-user-id': user } });
+      assert.equal(response.status, 200);
+      const rows = await response.json();
+      assert.deepEqual(
+        rows.map((row: { type: string }) => row.type),
+        ['TEXT', 'VOICE'],
+      );
+      assert.ok(rows.every((row: { serverId: string }) => row.serverId === serverId));
+      for (const row of rows) {
+        assert.deepEqual(Object.keys(row).sort(), [
+          'categoryId',
+          'createdAt',
+          'id',
+          'name',
+          'position',
+          'serverId',
+          'topic',
+          'type',
+        ]);
+        assert.equal(row.createdAt, '2026-09-15T00:00:00.000Z');
+        assert.equal(row.topic, null);
+      }
+      assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    }
+    assert.equal(
+      (await request({ name: 'member-create', type: 'TEXT' }, { 'x-user-id': memberId })).status,
+      403,
+    );
+  });
+  await t.test('read access validates identity, membership and resource boundaries', async () => {
+    const get = (suffix: string, user?: string) =>
+      fetch(url + suffix, { headers: user ? { 'x-user-id': user } : {} });
+    for (const suffix of ['', `/${categoryId}`]) {
+      const instance = `/servers/${serverId}/channels${suffix}`;
+      await assertProblemDetails(await get(suffix), {
+        status: 401,
+        detail: 'a valid x-user-id is required',
+        instance,
+      });
+      await assertProblemDetails(await get(suffix, categoryId), {
+        status: 403,
+        detail: 'only server members can view channels',
+        instance,
+      });
+    }
+    for (const id of [categoryId, userId]) {
+      await assertProblemDetails(await get(`/${id}`, memberId), {
+        status: 404,
+        detail: 'channel not found',
+        instance: `/servers/${serverId}/channels/${id}`,
+      });
+    }
+    await assertProblemDetails(await get('/invalid', memberId), {
+      status: 400,
+      detail: 'channelId must be a UUID',
+      instance: `/servers/${serverId}/channels/invalid`,
+    });
+    exists = false;
+    await assertProblemDetails(await get('', memberId), {
+      status: 404,
+      detail: 'server not found',
+      instance: `/servers/${serverId}/channels`,
+    });
+    exists = true;
+  });
+  await t.test(
+    'read failures use shared Problem Details without leaking internal data or query strings',
+    async () => {
+      readFailure = true;
+      try {
+        for (const suffix of ['', `/${categoryId}`]) {
+          const response = await fetch(`${url}${suffix}?token=private`, {
+            headers: { 'x-user-id': memberId },
+          });
+          const problem = await assertProblemDetails(response, {
+            status: 500,
+            detail: 'internal server error',
+            instance: `/servers/${serverId}/channels${suffix}`,
+          });
+          assert.equal(JSON.stringify(problem).includes('private'), false);
+        }
+      } finally {
+        readFailure = false;
+      }
+    },
+  );
   await t.test('appends when position is omitted', async () => {
     const response = await request({ name: 'second', type: 'TEXT' });
     assert.equal(response.status, 201);
@@ -258,13 +375,13 @@ test('POST channels HTTP contract', async (t) => {
       detail: 'request body is too large',
       instance: `/servers/${serverId}/channels`,
     });
-    const response = await fetch(url);
+    const response = await fetch(url, { method: 'PUT' });
     await assertProblemDetails(response, {
       status: 405,
       detail: 'method not allowed',
       instance: `/servers/${serverId}/channels`,
     });
-    assert.equal(response.headers.get('allow'), 'POST');
+    assert.equal(response.headers.get('allow'), 'GET, POST');
   });
   await t.test('translates a Prisma foreign-key race to conflict', async () => {
     failure = 'foreign-key';

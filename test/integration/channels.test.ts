@@ -95,6 +95,34 @@ test('channel creation against PostgreSQL', async (t) => {
       [text.id, voice.id],
     );
   });
+  await t.test(
+    'members can list and consult persisted channels but cannot create them',
+    async () => {
+      const memberId = randomUUID();
+      await prisma.membership.create({ data: { serverId, userId: memberId } });
+      const headers = { 'x-user-id': memberId };
+      const url = `${baseUrl}/servers/${serverId}/channels`;
+      const response = await fetch(url, { headers });
+      assert.equal(response.status, 200);
+      const rows = await response.json();
+      assert.deepEqual(
+        rows.map((row: { type: string }) => row.type),
+        ['TEXT', 'VOICE'],
+      );
+      for (const row of rows) {
+        const detail = await fetch(`${url}/${row.id}`, { headers });
+        assert.equal(detail.status, 200);
+        assert.deepEqual(await detail.json(), row);
+      }
+      assert.equal((await request({ name: 'forbidden', type: 'TEXT' }, memberId)).status, 403);
+      const other = await prisma.channel.findFirstOrThrow({ where: { serverId: otherServerId } });
+      assert.equal((await fetch(`${url}/${other.id}`, { headers })).status, 404);
+      await prisma.membership.delete({
+        where: { serverId_userId: { serverId, userId: memberId } },
+      });
+      assert.equal((await fetch(url, { headers })).status, 403);
+    },
+  );
   await t.test('appends and inserts without category without moving other groups', async () => {
     await create({ name: 'first', type: 'TEXT' });
     await create({ name: 'last', type: 'VOICE' });
