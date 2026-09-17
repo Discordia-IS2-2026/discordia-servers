@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Invitation } from '../../generated/prisma/client.js';
-import { HttpError } from '../../http/errors.js';
+import { BadRequestError, ForbiddenError, NotFoundError } from '../../http/errors.js';
 import type { InvitationCreatedEvent, InvitationRevokedEvent } from '../outbox/domain-event.js';
 import type { CreateInvitationDto } from './dtos/create-invitation.dto.js';
 import type { InvitationResponseDto } from './dtos/invitation-response.dto.js';
@@ -46,12 +46,12 @@ export class InvitationsService {
   ): Promise<InvitationResponseDto> {
     const now = this.now();
     if (input.expiresAt !== null && input.expiresAt.getTime() <= now.getTime()) {
-      throw new HttpError(400, 'expiresAt must be in the future');
+      throw new BadRequestError('expiresAt must be in the future');
     }
     if (!(await this.repository.serverExists(serverId)))
-      throw new HttpError(404, 'server not found');
+      throw new NotFoundError('server not found');
     if (!(await this.permissionChecker.canGenerateInvite(userId, serverId))) {
-      throw new HttpError(403, 'user cannot generate invitations for this server');
+      throw new ForbiddenError('user cannot generate invitations for this server');
     }
 
     for (let retry = 0; retry <= MAX_CODE_COLLISION_RETRIES; retry++) {
@@ -90,16 +90,16 @@ export class InvitationsService {
     userId: string,
   ): Promise<InvitationResponseDto> {
     if (!(await this.repository.serverExists(serverId)))
-      throw new HttpError(404, 'server not found');
+      throw new NotFoundError('server not found');
     if (!(await this.permissionChecker.canRevokeInvite(userId, serverId))) {
-      throw new HttpError(403, 'user cannot revoke invitations for this server');
+      throw new ForbiddenError('user cannot revoke invitations for this server');
     }
 
     return this.repository.transaction(async (repository, outbox) => {
       const revokedAt = this.now();
       const result = await repository.revokeIfActive(invitationId, serverId, revokedAt);
       const invitation = await repository.findByServer(invitationId, serverId);
-      if (!invitation) throw new HttpError(404, 'invitation not found');
+      if (!invitation) throw new NotFoundError('invitation not found');
 
       if (result.count === 1) {
         const event: InvitationRevokedEvent = {

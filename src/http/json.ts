@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { HttpError } from './errors.js';
+import { BadRequestError, PayloadTooLargeError, UnsupportedMediaTypeError } from './errors.js';
 
 export const sendJson = (res: ServerResponse, status: number, body: unknown): void => {
   res.writeHead(status, { 'content-type': 'application/json' });
@@ -8,7 +8,7 @@ export const sendJson = (res: ServerResponse, status: number, body: unknown): vo
 
 export const readJson = async (req: IncomingMessage): Promise<unknown> => {
   if (req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
-    throw new HttpError(415, 'content-type must be application/json');
+    throw new UnsupportedMediaTypeError('content-type must be application/json');
   }
   const chunks: Buffer[] = [];
   let size = 0;
@@ -18,13 +18,13 @@ export const readJson = async (req: IncomingMessage): Promise<unknown> => {
     size += buffer.length;
     if (size > 16 * 1024) {
       req.resume();
-      throw new HttpError(413, 'request body is too large');
+      throw new PayloadTooLargeError('request body is too large');
     }
     chunks.push(buffer);
   }
   try {
     return JSON.parse(Buffer.concat(chunks).toString('utf8'));
   } catch {
-    throw new HttpError(400, 'invalid JSON body');
+    throw new BadRequestError('invalid JSON body');
   }
 };

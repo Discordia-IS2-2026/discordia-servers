@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { MethodNotAllowedError } from '../http/errors.js';
 import { sendJson } from '../http/json.js';
 import { openapi } from './openapi.js';
 
@@ -29,21 +30,15 @@ export const serveDocs = async (
   if (pathname !== '/docs' && pathname !== '/docs/' && pathname !== '/openapi.json' && !asset)
     return false;
   if (req.method !== 'GET' && req.method !== 'HEAD') {
-    res.setHeader('allow', 'GET, HEAD');
-    sendJson(res, 405, { error: 'method not allowed' });
-    return true;
+    throw new MethodNotAllowedError(['GET', 'HEAD']);
   }
   if (pathname === '/openapi.json') {
     sendJson(res, 200, openapi);
   } else if (asset) {
     // Only serve explicitly allowed package assets, never paths from the request.
-    try {
-      const content = await readFile(require.resolve(`swagger-ui-dist/${asset.file}`));
-      res.writeHead(200, { 'content-type': asset.type });
-      res.end(content);
-    } catch {
-      sendJson(res, 500, { error: 'documentation asset unavailable' });
-    }
+    const content = await readFile(require.resolve(`swagger-ui-dist/${asset.file}`));
+    res.writeHead(200, { 'content-type': asset.type });
+    res.end(content);
   } else {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     res.end(html);

@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import type { PrismaClient } from '../src/generated/prisma/client.js';
 import { SERVER_NAME_MAX_LENGTH } from '../src/modules/servers/servers.constants.js';
+import { assertProblemDetails } from './helpers/problem-details.js';
 
 process.env.DATABASE_URL ??= 'postgresql://test:test@localhost:5432/test';
 process.env.RABBITMQ_URL ??= 'amqp://localhost';
@@ -226,7 +227,10 @@ test('POST servers HTTP contract', async (t) => {
 
   await t.test('requires the temporary user identity', async () => {
     const before = transactionCalls;
-    assert.equal((await request({ name: 'No identity' }, {})).status, 401);
+    await assertProblemDetails(await request({ name: 'No identity' }, {}), {
+      status: 401,
+      instance: '/servers',
+    });
     assert.equal(transactionCalls, before);
   });
 
@@ -252,7 +256,11 @@ test('POST servers HTTP contract', async (t) => {
     );
     assert.equal((await request({ name: 'x'.repeat(17_000) })).status, 413);
     const response = await fetch(url);
-    assert.equal(response.status, 405);
+    await assertProblemDetails(response, {
+      status: 405,
+      detail: 'method not allowed',
+      instance: '/servers',
+    });
     assert.equal(response.headers.get('allow'), 'POST');
   });
 
@@ -266,8 +274,11 @@ test('POST servers HTTP contract', async (t) => {
     failChannelCreation = true;
     const response = await request({ name: 'Must roll back' });
     failChannelCreation = false;
-    assert.equal(response.status, 500);
-    assert.deepEqual(await response.json(), { error: 'internal server error' });
+    await assertProblemDetails(response, {
+      status: 500,
+      detail: 'internal server error',
+      instance: '/servers',
+    });
     assert.deepEqual(servers, before.servers);
     assert.deepEqual(memberships, before.memberships);
     assert.deepEqual(channels, before.channels);
@@ -284,8 +295,11 @@ test('POST servers HTTP contract', async (t) => {
     failOutboxCreation = true;
     const response = await request({ name: 'Outbox must be atomic' });
     failOutboxCreation = false;
-    assert.equal(response.status, 500);
-    assert.deepEqual(await response.json(), { error: 'internal server error' });
+    await assertProblemDetails(response, {
+      status: 500,
+      detail: 'internal server error',
+      instance: '/servers',
+    });
     assert.deepEqual(servers, before.servers);
     assert.deepEqual(memberships, before.memberships);
     assert.deepEqual(channels, before.channels);

@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import { createApp } from '../../src/app.js';
 import { prisma } from '../../src/infra/database/prisma.js';
+import { assertProblemDetails } from '../helpers/problem-details.js';
 
 // Explicitly run against DATABASE_URL; fixtures are isolated by random UUIDs.
 test('channel creation against PostgreSQL', async (t) => {
@@ -164,9 +165,10 @@ test('channel creation against PostgreSQL', async (t) => {
       { name: ' announcements ', type: 'VOICE', categoryId, position: 0 },
     ]) {
       const response = await request(body);
-      assert.equal(response.status, 409);
-      assert.deepEqual(await response.json(), {
-        error: 'a channel with this name already exists in this category',
+      await assertProblemDetails(response, {
+        status: 409,
+        detail: 'a channel with this name already exists in this category',
+        instance: `/servers/${serverId}/channels`,
       });
     }
     assert.deepEqual(

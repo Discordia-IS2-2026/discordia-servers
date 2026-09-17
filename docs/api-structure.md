@@ -71,3 +71,11 @@ los endpoints que consultan la base de datos.
 La tabla única `OutboxEvent` conserva eventos de dominio en la misma
 transacción que los cambios de negocio. Todavía no existe un worker ni una
 integración con RabbitMQ.
+
+## Errores y logging HTTP
+
+Un wrapper transversal convierte los errores controlados e inesperados a
+Problem Details, traduce conflictos conocidos de persistencia y registra la
+finalización de cada request. Los controllers solo validan, invocan el caso de
+uso y escriben respuestas exitosas. El contrato se detalla en
+[error-handling.md](error-handling.md).

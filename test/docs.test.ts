@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
+import { assertProblemDetails } from './helpers/problem-details.js';
 
 process.env.DATABASE_URL ??= 'postgresql://test:test@localhost:5432/test';
 process.env.RABBITMQ_URL ??= 'amqp://localhost';
@@ -49,6 +50,15 @@ test('Swagger documentation is available without database access', async (t) => 
   assert.ok(spec.paths['/servers/{serverId}/invites/{invitationId}'].delete.responses['200']);
   assert.equal(spec.components.schemas.CreateInvitation.properties.maxUses.minimum, 1);
   assert.equal(spec.components.schemas.Invitation.properties.code.minLength, 32);
+  assert.deepEqual(spec.components.schemas.ProblemDetails.required, [
+    'type',
+    'title',
+    'status',
+    'detail',
+    'instance',
+  ]);
+  assert.ok(spec.paths['/servers'].post.responses['400'].content['application/problem+json']);
+  assert.equal(spec.components.schemas.Error, undefined);
   for (const [path, contentType] of [
     ['swagger-ui.css', 'text/css'],
     ['swagger-ui-bundle.js', 'text/javascript'],
@@ -61,8 +71,16 @@ test('Swagger documentation is available without database access', async (t) => 
   const head = await fetch(`${base}/docs`, { method: 'HEAD' });
   assert.equal(head.status, 200);
   assert.equal(await head.text(), '');
-  assert.equal((await fetch(`${base}/docs/package.json`)).status, 404);
+  await assertProblemDetails(await fetch(`${base}/docs/package.json?token=must-not-appear`), {
+    status: 404,
+    detail: 'route not found',
+    instance: '/docs/package.json',
+  });
   const invalid = await fetch(`${base}/openapi.json`, { method: 'POST' });
-  assert.equal(invalid.status, 405);
+  await assertProblemDetails(invalid, {
+    status: 405,
+    detail: 'method not allowed',
+    instance: '/openapi.json',
+  });
   assert.equal(invalid.headers.get('allow'), 'GET, HEAD');
 });

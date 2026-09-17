@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import type { PrismaClient } from '../src/generated/prisma/client.js';
+import { assertProblemDetails } from './helpers/problem-details.js';
 
 process.env.DATABASE_URL ??= 'postgresql://test:test@localhost:5432/test';
 process.env.RABBITMQ_URL ??= 'amqp://localhost';
@@ -17,7 +18,7 @@ test('POST channels HTTP contract', async (t) => {
   let exists = true;
   let categoryServerId = serverId;
   let writes = 0;
-  let failure = false;
+  let failure: 'none' | 'unexpected' | 'foreign-key' = 'none';
   const channels: Array<{
     name: string;
     serverId: string;
@@ -68,7 +69,8 @@ test('POST channels HTTP contract', async (t) => {
       }: {
         data: { name: string; serverId: string; categoryId: string | null; position: number };
       }) => {
-        if (failure) throw new Error('private database details');
+        if (failure === 'unexpected') throw new Error('private database details');
+        if (failure === 'foreign-key') throw { code: 'P2003' };
         writes++;
         channels.push({ ...data });
         return {
@@ -181,9 +183,15 @@ test('POST channels HTTP contract', async (t) => {
     assert.equal(writes, before);
   });
   await t.test('requires identity and server ownership', async () => {
-    assert.equal((await request(valid, {})).status, 401);
+    await assertProblemDetails(await request(valid, {}), {
+      status: 401,
+      instance: `/servers/${serverId}/channels`,
+    });
     ownerId = categoryId;
-    assert.equal((await request(valid)).status, 403);
+    await assertProblemDetails(await request(valid), {
+      status: 403,
+      instance: `/servers/${serverId}/channels`,
+    });
     ownerId = userId;
   });
   await t.test(
@@ -198,9 +206,10 @@ test('POST channels HTTP contract', async (t) => {
             categoryId: category,
             position: 0,
           });
-          assert.equal(response.status, 409);
-          assert.deepEqual(await response.json(), {
-            error: 'a channel with this name already exists in this category',
+          await assertProblemDetails(response, {
+            status: 409,
+            detail: 'a channel with this name already exists in this category',
+            instance: `/servers/${serverId}/channels`,
           });
         }
       }
@@ -218,38 +227,66 @@ test('POST channels HTTP contract', async (t) => {
   });
   await t.test('rejects missing server and category from another server', async () => {
     exists = false;
-    assert.equal((await request(valid)).status, 404);
+    await assertProblemDetails(await request(valid), {
+      status: 404,
+      instance: `/servers/${serverId}/channels`,
+    });
     exists = true;
     categoryServerId = userId;
     assert.equal((await request({ ...valid, categoryId })).status, 400);
     categoryServerId = serverId;
   });
   await t.test('handles malformed JSON, content type, large bodies and methods', async () => {
-    assert.equal(
-      (
-        await fetch(url, {
-          method: 'POST',
-          headers: { 'x-user-id': userId, 'content-type': 'application/json' },
-          body: '{',
-        })
-      ).status,
-      400,
+    await assertProblemDetails(
+      await fetch(url, {
+        method: 'POST',
+        headers: { 'x-user-id': userId, 'content-type': 'application/json' },
+        body: '{',
+      }),
+      { status: 400, detail: 'invalid JSON body', instance: `/servers/${serverId}/channels` },
     );
-    assert.equal(
-      (await request(valid, { 'x-user-id': userId, 'content-type': 'text/plain' })).status,
-      415,
+    await assertProblemDetails(
+      await request(valid, { 'x-user-id': userId, 'content-type': 'text/plain' }),
+      {
+        status: 415,
+        detail: 'content-type must be application/json',
+        instance: `/servers/${serverId}/channels`,
+      },
     );
-    assert.equal((await request({ ...valid, name: 'x'.repeat(17000) })).status, 413);
+    await assertProblemDetails(await request({ ...valid, name: 'x'.repeat(17000) }), {
+      status: 413,
+      detail: 'request body is too large',
+      instance: `/servers/${serverId}/channels`,
+    });
     const response = await fetch(url);
-    assert.equal(response.status, 405);
+    await assertProblemDetails(response, {
+      status: 405,
+      detail: 'method not allowed',
+      instance: `/servers/${serverId}/channels`,
+    });
     assert.equal(response.headers.get('allow'), 'POST');
+  });
+  await t.test('translates a Prisma foreign-key race to conflict', async () => {
+    failure = 'foreign-key';
+    const response = await request({ ...valid, name: 'foreign-key-race' });
+    failure = 'none';
+    await assertProblemDetails(response, {
+      status: 409,
+      detail: 'a referenced resource changed; retry the request',
+      instance: `/servers/${serverId}/channels`,
+    });
   });
   await t.test('does not expose unexpected database errors', async () => {
     const before = structuredClone(channels);
-    failure = true;
+    failure = 'unexpected';
     const response = await request({ ...valid, name: 'database-failure' });
-    assert.equal(response.status, 500);
-    assert.deepEqual(await response.json(), { error: 'internal server error' });
+    failure = 'none';
+    const problem = await assertProblemDetails(response, {
+      status: 500,
+      detail: 'internal server error',
+      instance: `/servers/${serverId}/channels`,
+    });
+    assert.equal(JSON.stringify(problem).includes('private database details'), false);
     assert.deepEqual(channels, before);
   });
 });

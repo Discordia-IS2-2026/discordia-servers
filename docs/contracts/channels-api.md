@@ -99,9 +99,16 @@ Todos los errores tienen el siguiente formato:
 
 ```json
 {
-  "error": "mensaje descriptivo"
+  "type": "about:blank",
+  "title": "Bad Request",
+  "status": 400,
+  "detail": "mensaje descriptivo seguro",
+  "instance": "/servers/uuid/channels"
 }
 ```
+
+El `Content-Type` es `application/problem+json`. Los errores internos devuelven
+un detalle genérico; la causa real queda únicamente en los logs del servicio.
 
 ## Reglas de nombres y categorías
 

@@ -18,6 +18,13 @@ X-User-Id: <uuid>
 
 La lectura de esta identidad debe estar encapsulada para poder reemplazarla posteriormente por la identidad proveniente del Gateway/JWT.
 
+## Errores HTTP
+
+Los errores de los endpoints usan `application/problem+json` y contienen
+`type`, `title`, `status`, `detail` e `instance`. `instance` es el pathname sin
+query string. Para errores inesperados, el cliente recibe el detalle genérico
+`internal server error`; la causa real se registra únicamente en logs.
+
 ## Endpoints previstos
 
 ### Crear servidor

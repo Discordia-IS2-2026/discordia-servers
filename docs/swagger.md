@@ -12,7 +12,12 @@ npm run dev
 - Documento OpenAPI: http://localhost:4020/openapi.json
 
 Se documentan los endpoints implementados: `GET /livez`, `GET /readyz`,
-`POST /servers` y `POST /servers/{serverId}/channels`.
+`POST /servers`, `POST /servers/{serverId}/channels`, creación de invitaciones
+y revocación de invitaciones.
+
+Las respuestas de error de la API usan Problem Details con Content-Type
+`application/problem+json`. Swagger muestra el schema común en cada status de
+error. Readiness conserva su representación especial `{ "status": "not ready" }`.
 
 ## Crear un servidor desde Swagger
 

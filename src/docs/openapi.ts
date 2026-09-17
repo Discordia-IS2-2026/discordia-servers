@@ -2,7 +2,9 @@ import { SERVER_NAME_MAX_LENGTH } from '../modules/servers/servers.constants.js'
 
 const errorResponse = (description: string) => ({
   description,
-  content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } },
+  content: {
+    'application/problem+json': { schema: { $ref: '#/components/schemas/ProblemDetails' } },
+  },
 });
 
 const statusResponse = (status: string) => ({
@@ -384,7 +386,21 @@ export const openapi = {
           createdAt: { type: 'string', format: 'date-time' },
         },
       },
-      Error: { type: 'object', required: ['error'], properties: { error: { type: 'string' } } },
+      ProblemDetails: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['type', 'title', 'status', 'detail', 'instance'],
+        properties: {
+          type: { type: 'string', enum: ['about:blank'] },
+          title: { type: 'string', description: 'Frase estándar del status HTTP.' },
+          status: { type: 'integer', minimum: 400, maximum: 599 },
+          detail: { type: 'string', description: 'Detalle seguro y específico del error.' },
+          instance: {
+            type: 'string',
+            description: 'Pathname de la solicitud, sin query string.',
+          },
+        },
+      },
     },
   },
 };

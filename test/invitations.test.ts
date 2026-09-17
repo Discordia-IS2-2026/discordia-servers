@@ -6,6 +6,7 @@ import type { PrismaClient } from '../src/generated/prisma/client.js';
 import { CryptoInvitationCodeGenerator } from '../src/modules/invitations/invitation-code-generator.js';
 import type { InvitePermissionChecker } from '../src/modules/invitations/invite-permission-checker.js';
 import { isInvitationActive } from '../src/modules/invitations/invitation-validity.js';
+import { assertProblemDetails } from './helpers/problem-details.js';
 
 process.env.DATABASE_URL ??= 'postgresql://test:test@localhost:5432/test';
 process.env.RABBITMQ_URL ??= 'amqp://localhost';
@@ -234,12 +235,18 @@ test('invitation HTTP contract and transactional outbox', async (t) => {
     allowCreate = false;
     const response = await create({});
     allowCreate = true;
-    assert.equal(response.status, 403);
+    await assertProblemDetails(response, {
+      status: 403,
+      instance: `/servers/${serverId}/invites`,
+    });
   });
 
   await t.test('returns not found for a missing server', async () => {
     const missing = '11111111-1111-4111-8111-999999999999';
-    assert.equal((await create({}, missing)).status, 404);
+    await assertProblemDetails(await create({}, missing), {
+      status: 404,
+      instance: `/servers/${missing}/invites`,
+    });
   });
 
   await t.test('retries unique-code collisions up to a successful attempt', async () => {
@@ -254,7 +261,11 @@ test('invitation HTTP contract and transactional outbox', async (t) => {
     failOutboxWrite = true;
     const response = await create({});
     failOutboxWrite = false;
-    assert.equal(response.status, 500);
+    await assertProblemDetails(response, {
+      status: 500,
+      detail: 'internal server error',
+      instance: `/servers/${serverId}/invites`,
+    });
     assert.equal(invitations.length, before);
   });
 
@@ -263,7 +274,11 @@ test('invitation HTTP contract and transactional outbox', async (t) => {
     failBusinessWrite = true;
     const response = await create({});
     failBusinessWrite = false;
-    assert.equal(response.status, 500);
+    await assertProblemDetails(response, {
+      status: 500,
+      detail: 'internal server error',
+      instance: `/servers/${serverId}/invites`,
+    });
     assert.equal(outboxEvents.length, before);
   });
 
@@ -309,7 +324,11 @@ test('invitation HTTP contract and transactional outbox', async (t) => {
     failOutboxWrite = true;
     const response = await revoke(created.id);
     failOutboxWrite = false;
-    assert.equal(response.status, 500);
+    await assertProblemDetails(response, {
+      status: 500,
+      detail: 'internal server error',
+      instance: `/servers/${serverId}/invites/${created.id}`,
+    });
     assert.equal(invitations.find((entry) => entry.id === created.id)?.revokedAt, null);
     assert.equal(outboxEvents.length, eventsBefore);
   });
