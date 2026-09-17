@@ -33,3 +33,29 @@ export type MembershipAddedEvent = DomainEvent<MembershipAddedPayload> & {
 };
 
 export type InitialServerDomainEvent = ServerCreatedEvent | MembershipAddedEvent;
+
+export type InvitationCreatedPayload = {
+  invitationId: string;
+  serverId: string;
+  createdBy: string;
+  expiresAt: string | null;
+  maxUses: number | null;
+  createdAt: string;
+};
+
+export type InvitationRevokedPayload = {
+  invitationId: string;
+  serverId: string;
+  revokedBy: string;
+  revokedAt: string;
+};
+
+export type InvitationCreatedEvent = DomainEvent<InvitationCreatedPayload> & {
+  type: 'invitation.created';
+};
+
+export type InvitationRevokedEvent = DomainEvent<InvitationRevokedPayload> & {
+  type: 'invitation.revoked';
+};
+
+export type InvitationDomainEvent = InvitationCreatedEvent | InvitationRevokedEvent;

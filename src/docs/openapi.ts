@@ -24,10 +24,10 @@ export const openapi = {
     title: 'Discordia Servers API',
     version: '0.1.0',
     description:
-      'API de servidores y canales. La identidad X-User-Id es temporal y no constituye autenticación verificada.',
+      'API de servidores, canales e invitaciones. La identidad X-User-Id y la autorización de invitaciones son temporales y no constituyen autenticación ni permisos verificados.',
   },
   servers: [{ url: '/', description: 'Servidor actual' }],
-  tags: [{ name: 'Servidores' }, { name: 'Canales' }, { name: 'Salud' }],
+  tags: [{ name: 'Servidores' }, { name: 'Canales' }, { name: 'Invitaciones' }, { name: 'Salud' }],
   paths: {
     '/livez': {
       get: {
@@ -155,6 +155,100 @@ export const openapi = {
         },
       },
     },
+    '/servers/{serverId}/invites': {
+      post: {
+        tags: ['Invitaciones'],
+        operationId: 'createInvitation',
+        summary: 'Crear una invitación',
+        description:
+          'Genera un código bearer criptográficamente seguro. La expiración y el límite de usos son opcionales. La autorización usa temporalmente un checker dummy que permite todas las operaciones. No consume la invitación ni crea membresías.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/CreateInvitation' },
+              examples: {
+                unlimited: { value: {} },
+                limited: {
+                  value: { expiresAt: '2026-10-01T12:00:00.000Z', maxUses: 10 },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Invitación creada',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/Invitation' } },
+            },
+          },
+          '400': errorResponse('UUID, fecha o límite de usos inválido'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '403': errorResponse('El usuario no puede generar invitaciones'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '409': errorResponse('El servidor cambió durante la operación'),
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/invites/{invitationId}': {
+      delete: {
+        tags: ['Invitaciones'],
+        operationId: 'revokeInvitation',
+        summary: 'Revocar una invitación',
+        description:
+          'Asigna revokedAt de manera idempotente. Repetir la operación devuelve el mismo estado sin modificar el timestamp ni emitir otro evento de dominio.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'invitationId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Invitación revocada o estado revocado existente',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/Invitation' } },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '403': errorResponse('El usuario no puede revocar invitaciones'),
+          '404': errorResponse('Servidor o invitación inexistente para ese servidor'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['DELETE'] } } },
+          },
+          '409': errorResponse('El servidor cambió durante la operación'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
   },
   components: {
     securitySchemes: {
@@ -238,6 +332,55 @@ export const openapi = {
           type: { type: 'string', enum: ['TEXT', 'VOICE'] },
           categoryId: { type: 'string', format: 'uuid', nullable: true },
           position: { type: 'integer', minimum: 0 },
+          createdAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      CreateInvitation: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          expiresAt: {
+            type: 'string',
+            format: 'date-time',
+            nullable: true,
+            description: 'Opcional. Debe ser estrictamente posterior al momento de creación.',
+          },
+          maxUses: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 2147483647,
+            nullable: true,
+            description: 'Opcional. Null significa sin límite de usos.',
+          },
+        },
+      },
+      Invitation: {
+        type: 'object',
+        required: [
+          'id',
+          'serverId',
+          'code',
+          'createdBy',
+          'expiresAt',
+          'maxUses',
+          'uses',
+          'revokedAt',
+          'createdAt',
+        ],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          code: {
+            type: 'string',
+            minLength: 32,
+            maxLength: 32,
+            description: 'Secreto bearer URL-safe. No se publica en eventos.',
+          },
+          createdBy: { type: 'string', format: 'uuid' },
+          expiresAt: { type: 'string', format: 'date-time', nullable: true },
+          maxUses: { type: 'integer', minimum: 1, nullable: true },
+          uses: { type: 'integer', minimum: 0 },
+          revokedAt: { type: 'string', format: 'date-time', nullable: true },
           createdAt: { type: 'string', format: 'date-time' },
         },
       },
