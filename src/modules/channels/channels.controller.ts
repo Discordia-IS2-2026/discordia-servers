@@ -12,9 +12,32 @@ const logger = loggerFor('channels');
 export class ChannelsController {
   constructor(private readonly service: ChannelsService) {}
 
+  async delete(req: IncomingMessage, res: ServerResponse, serverId: string | undefined, channelId: string | undefined) {
+    try {
+      if (!isUuid(serverId)) throw new HttpError(400, 'serverId must be a UUID');
+      if (!isUuid(channelId)) throw new HttpError(400, 'channelId must be a UUID');
+      const userId = getUserId(req.headers);
+      const body: unknown = await readJson(req);
+      if (typeof body !== 'object' || body === null || Array.isArray(body)
+        || Object.keys(body).length !== 1 || !('confirm' in body) || body.confirm !== true) {
+        throw new HttpError(400, 'explicit confirmation required: send { "confirm": true }');
+      }
+      await this.service.delete(serverId, channelId, userId);
+      res.writeHead(204);
+      res.end();
+    } catch (error) {
+      if (error instanceof HttpError) {
+        sendJson(res, error.status, { error: error.message });
+      } else {
+        logger.error({ error }, 'channel deletion failed');
+        sendJson(res, 500, { error: 'internal server error' });
+      }
+    }
+  }
+
   async update(req: IncomingMessage, res: ServerResponse, serverId: string | undefined, channelId: string | undefined) {
     if (req.method !== 'PATCH') {
-      res.setHeader('allow', 'PATCH');
+      res.setHeader('allow', 'PATCH, DELETE');
       sendJson(res, 405, { error: 'method not allowed' });
       return;
     }

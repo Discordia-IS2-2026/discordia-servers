@@ -6,6 +6,19 @@ import type { UpdateChannelInput } from './dtos/update-channel.dto.js';
 export class ChannelsService {
   constructor(private readonly repository: ChannelsRepository) {}
 
+  delete(serverId: string, channelId: string, userId: string) {
+    return this.repository.transaction(async (repository) => {
+      await repository.lockServer(serverId);
+      const server = await repository.findServer(serverId);
+      if (!server) throw new HttpError(404, 'server not found');
+      if (server.ownerId !== userId) throw new HttpError(403, 'only the server owner can delete channels');
+      const channel = await repository.findChannel(channelId);
+      if (!channel || channel.serverId !== serverId) throw new HttpError(404, 'channel not found');
+      await repository.delete(channelId);
+      await repository.closePositionGap({ serverId, categoryId: channel.categoryId }, channel.position);
+    });
+  }
+
   update(serverId: string, channelId: string, userId: string, input: UpdateChannelInput) {
     return this.repository.transaction(async (repository) => {
       await repository.lockServer(serverId);

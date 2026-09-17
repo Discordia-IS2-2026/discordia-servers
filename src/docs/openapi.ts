@@ -19,7 +19,25 @@ export const openapi = {
   servers: [{ url: '/', description: 'Servidor actual' }],
   tags: [{ name: 'Canales' }, { name: 'Salud' }],
   paths: {
-    '/servers/{serverId}/channels/{channelId}': { patch: {
+    '/servers/{serverId}/channels/{channelId}': { delete: {
+      tags: ['Canales'], operationId: 'deleteChannel', summary: 'Eliminar un canal con confirmación explícita',
+      description: 'Solo el propietario puede eliminar canales mientras no existan roles. Elimina el canal permanentemente y reordena su grupo. La eliminación del historial está pendiente de la integración con mensajes.',
+      security: [{ MockUserId: [] }],
+      parameters: ['serverId', 'channelId'].map((name) => ({ name, in: 'path', required: true, schema: { type: 'string', format: 'uuid' } })),
+      requestBody: { required: true, content: { 'application/json': { schema: {
+        type: 'object', additionalProperties: false, required: ['confirm'], properties: { confirm: { type: 'boolean', enum: [true] } },
+      } } } },
+      responses: {
+        '204': { description: 'Canal eliminado; sin cuerpo' },
+        '400': errorResponse('Confirmación ausente o inválida; UUID o JSON inválido'),
+        '401': errorResponse('Identidad ausente o inválida'),
+        '403': errorResponse('Solo el propietario puede eliminar canales'),
+        '404': errorResponse('Servidor o canal inexistente en ese servidor'),
+        '413': errorResponse('Cuerpo mayor a 16 KiB'),
+        '415': errorResponse('Content-Type debe ser application/json'),
+        '500': errorResponse('Error interno'),
+      },
+    }, patch: {
       tags: ['Canales'], operationId: 'updateChannel', summary: 'Editar nombre y tema de un canal',
       description: 'Solo el propietario del servidor puede editar el canal mientras no existan roles. Los campos omitidos se conservan. topic admite null o texto vacío para quitar el tema. Los nombres son únicos por servidor y categoría y distinguen mayúsculas.',
       security: [{ MockUserId: [] }],
@@ -31,7 +49,7 @@ export const openapi = {
         '401': errorResponse('Identidad ausente o inválida'),
         '403': errorResponse('Se requieren permisos de administración del servidor'),
         '404': errorResponse('Servidor o canal inexistente en ese servidor'),
-        '405': { ...errorResponse('Método no permitido'), headers: { Allow: { schema: { type: 'string', enum: ['PATCH'] } } } },
+        '405': { ...errorResponse('Método no permitido'), headers: { Allow: { schema: { type: 'string', enum: ['PATCH, DELETE'] } } } },
         '409': errorResponse('Nombre duplicado en la categoría'),
         '413': errorResponse('Cuerpo mayor a 16 KiB'),
         '415': errorResponse('Content-Type debe ser application/json'),

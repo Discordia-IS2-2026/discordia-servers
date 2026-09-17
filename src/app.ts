@@ -14,6 +14,10 @@ export const createApp = (db = prisma): http.Server => {
     if (await serveDocs(req, res, pathname)) return;
     const channelDetailRoute = /^\/servers\/([^/]+)\/channels\/([^/]+)\/?$/.exec(pathname);
     if (channelDetailRoute) {
+      if (req.method === 'DELETE') {
+        await channelsController.delete(req, res, channelDetailRoute[1], channelDetailRoute[2]);
+        return;
+      }
       await channelsController.update(req, res, channelDetailRoute[1], channelDetailRoute[2]);
       return;
     }

@@ -27,6 +27,17 @@ export class ChannelsTransactionRepository {
     return this.tx.channel.findUnique({ where: { id: channelId } });
   }
 
+  delete(channelId: string) {
+    return this.tx.channel.delete({ where: { id: channelId } });
+  }
+
+  closePositionGap(group: ChannelGroup, position: number) {
+    return this.tx.channel.updateMany({
+      where: { ...group, position: { gt: position } },
+      data: { position: { decrement: 1 } },
+    });
+  }
+
   update(channelId: string, input: UpdateChannelInput) {
     return this.tx.channel.update({ where: { id: channelId }, data: input });
   }

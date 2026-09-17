@@ -19,6 +19,28 @@ La lectura de esta identidad está encapsulada para poder reemplazarla posterior
 
 ## Endpoints implementados
 
+### Eliminar canal
+
+`DELETE /servers/{serverId}/channels/{channelId}`
+
+Requiere `X-User-Id`, `Content-Type: application/json` y el cuerpo
+`{ "confirm": true }`. Sin confirmación explícita válida devuelve `400` y no
+elimina nada. No admite campos adicionales. La interfaz que invoque esta API
+debe solicitar confirmación antes de enviar la petición; aún no hay frontend.
+
+Solo el propietario puede eliminar canales mientras no existan roles:
+otros usuarios reciben `403`, y una identidad ausente o inválida recibe `401`.
+Un servidor o canal inexistente (o de otro servidor) devuelve `404`.
+También aplican `413`, `415` y `500`.
+
+Devuelve `204` sin cuerpo. El borrado es físico y reordena las posiciones
+posteriores del mismo servidor y categoría en una transacción con bloqueo
+del servidor. Repetir el borrado devuelve `404`.
+
+**Alcance pendiente del CA 1:** este servicio no almacena mensajes ni tiene
+integración con un servicio de mensajes. El borrado permanente del historial
+no está implementado; debe integrarse antes de considerar completo ese criterio.
+
 ### Editar canal
 
 `PATCH /servers/{serverId}/channels/{channelId}`
