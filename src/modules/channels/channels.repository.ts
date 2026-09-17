@@ -27,6 +27,21 @@ export class ChannelsTransactionRepository {
     return this.tx.channel.findUnique({ where: { id: channelId } });
   }
 
+  findMembership(serverId: string, userId: string) {
+    return this.tx.membership.findUnique({ where: { serverId_userId: { serverId, userId } } });
+  }
+
+  list(serverId: string) {
+    return this.tx.channel.findMany({
+      where: { serverId },
+      orderBy: [
+        { categoryId: { sort: 'asc', nulls: 'first' } },
+        { position: 'asc' },
+        { id: 'asc' },
+      ],
+    });
+  }
+
   delete(channelId: string) {
     return this.tx.channel.delete({ where: { id: channelId } });
   }
