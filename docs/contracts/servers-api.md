@@ -179,16 +179,41 @@ POST /invites/{code}/join
 
 Comportamiento:
 
-- valida existencia;
-- valida expiración;
-- valida revocación;
-- valida límite de usos;
-- crea `Membership`;
-- incrementa el contador de usos de forma atómica.
+- requiere el header temporal `X-User-Id` y no recibe body;
+- busca la invitación por código y bloquea solamente esa fila con
+  `SELECT ... FOR UPDATE`;
+- para un usuario nuevo, valida revocación, expiración y límite de usos después
+  de adquirir el lock;
+- verifica bans mediante `ServerBanChecker`;
+- crea `Membership` apoyándose también en el unique `(serverId, userId)`;
+- incrementa `uses` y persiste `membership.added` en la misma transacción.
+
+Responde **200** tanto para un ingreso nuevo como para uno idempotente:
+
+```json
+{
+  "serverId": "uuid",
+  "alreadyMember": false
+}
+```
+
+Una invitación malformada, inexistente, revocada, expirada o sin usos responde
+**404** con el detalle genérico `invitation is invalid or unavailable`. Esto
+evita revelar por qué un código bearer dejó de estar disponible.
 
 La operación debe ser idempotente para un usuario que ya pertenece al servidor.
-Este endpoint todavía no está implementado. El consumo, incremento atómico de
-`uses`, creación de membresía y validación de bans pertenecen a la siguiente US.
+Por decisión del equipo, si la Membership ya existe se devuelve
+`alreadyMember: true` aunque posteriormente la invitación haya expirado, sido
+revocada o agotado sus usos: no se concede acceso nuevo, no se incrementa
+`uses` y no se genera otro evento. Un ban prevalece y responde **403**.
+
+La implementación temporal `NeverBannedServerBanChecker` siempre devuelve
+`false`. Debe reemplazarse al implementar bans/moderación. Si el checker futuro
+requiere I/O remoto, esta integración deberá rediseñarse para no mantener el
+row-level lock mientras espera una llamada de red.
+
+La creación de Membership deja preparado el vínculo para integrar posteriormente
+roles/permisos y el rol por defecto; esta US no asigna roles.
 
 ---
 

@@ -30,6 +30,7 @@ test('Swagger documentation is available without database access', async (t) => 
   const spec = await response.json();
   assert.equal(spec.openapi, '3.0.3');
   assert.deepEqual(Object.keys(spec.paths).sort(), [
+    '/invites/{code}/join',
     '/livez',
     '/readyz',
     '/servers',
@@ -51,6 +52,12 @@ test('Swagger documentation is available without database access', async (t) => 
   assert.ok(spec.paths['/servers/{serverId}/channels'].post.responses['201']);
   assert.ok(spec.paths['/servers/{serverId}/invites'].post.responses['201']);
   assert.ok(spec.paths['/servers/{serverId}/invites/{invitationId}'].delete.responses['200']);
+  assert.ok(spec.paths['/invites/{code}/join'].post.responses['200']);
+  assert.equal(
+    spec.paths['/invites/{code}/join'].post.parameters[0].schema.pattern,
+    '^[A-Za-z0-9_-]{32}$',
+  );
+  assert.deepEqual(spec.components.schemas.JoinInvitation.required, ['serverId', 'alreadyMember']);
   assert.equal(spec.components.schemas.CreateInvitation.properties.maxUses.minimum, 1);
   assert.equal(spec.components.schemas.Invitation.properties.code.minLength, 32);
   assert.deepEqual(spec.components.schemas.ProblemDetails.required, [

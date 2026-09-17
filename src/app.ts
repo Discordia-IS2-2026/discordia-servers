@@ -34,6 +34,12 @@ export const createApp = (
         return;
       }
 
+      const invitationJoinRoute = /^\/invites\/([^/]+)\/join\/?$/.exec(pathname);
+      if (invitationJoinRoute) {
+        await invitationsController.join(req, res, invitationJoinRoute[1]);
+        return;
+      }
+
       const channelDetailRoute = /^\/servers\/([^/]+)\/channels\/([^/]+)\/?$/.exec(pathname);
       if (channelDetailRoute) {
         if (req.method === 'DELETE') {

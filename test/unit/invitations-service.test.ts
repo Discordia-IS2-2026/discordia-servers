@@ -7,6 +7,7 @@ import type { InvitationCodeGenerator } from '../../src/modules/invitations/invi
 import type { InvitationsRepository } from '../../src/modules/invitations/invitations.repository.js';
 import { InvitationsService } from '../../src/modules/invitations/invitations.service.js';
 import type { InvitePermissionChecker } from '../../src/modules/invitations/invite-permission-checker.js';
+import type { ServerBanChecker } from '../../src/modules/invitations/server-ban-checker.js';
 
 const serverId = '11111111-1111-4111-8111-111111111111';
 const userId = '22222222-2222-4222-8222-222222222222';
@@ -21,6 +22,10 @@ interface FixtureOptions {
   createErrors?: unknown[];
   revokeCount?: number;
   invitation?: Invitation | null;
+  existingMembership?: boolean;
+  membershipCreated?: boolean;
+  banned?: boolean;
+  failJoinAt?: 'membership' | 'increment' | 'outbox';
 }
 
 const fixture = (options: FixtureOptions = {}) => {
@@ -56,10 +61,39 @@ const fixture = (options: FixtureOptions = {}) => {
       calls.push('find');
       return invitation;
     },
+    lockByCode: async () => {
+      calls.push('lock');
+      return invitation;
+    },
+    findMembership: async () => {
+      calls.push('findMembership');
+      return options.existingMembership
+        ? { id: '44444444-4444-4444-8444-444444444444', serverId, userId, joinedAt: createdAt }
+        : null;
+    },
+    createMembershipIfAbsent: async () => {
+      calls.push('createMembership');
+      if (options.failJoinAt === 'membership') throw new Error('membership failed');
+      return {
+        membership: {
+          id: '44444444-4444-4444-8444-444444444444',
+          serverId,
+          userId,
+          joinedAt: now,
+        },
+        created: options.membershipCreated ?? true,
+      };
+    },
+    incrementUses: async () => {
+      calls.push('incrementUses');
+      if (options.failJoinAt === 'increment') throw new Error('increment failed');
+      return invitation;
+    },
   };
   const outbox = {
     append: async (receivedEvents: readonly DomainEvent[]) => {
       calls.push('outbox');
+      if (options.failJoinAt === 'outbox') throw new Error('outbox failed');
       events.push(...receivedEvents);
     },
   };
@@ -92,8 +126,20 @@ const fixture = (options: FixtureOptions = {}) => {
       return `generated-${generated}`;
     },
   };
+  const banChecker: ServerBanChecker = {
+    isBanned: async () => {
+      calls.push('isBanned');
+      return options.banned ?? false;
+    },
+  };
   return {
-    service: new InvitationsService(repository, permissionChecker, codeGenerator, () => now),
+    service: new InvitationsService(
+      repository,
+      permissionChecker,
+      codeGenerator,
+      banChecker,
+      () => now,
+    ),
     calls,
     events,
     generated: () => generated,
@@ -243,4 +289,136 @@ test('InvitationsService denial and missing invitation never emit revocation eve
     await assert.rejects(service.revoke(serverId, invitationId, userId), NotFoundError);
     assert.deepEqual(events, []);
   });
+});
+
+test('InvitationsService joins a server and emits the existing membership event', async () => {
+  const { service, calls, events } = fixture();
+  const response = await service.join('a'.repeat(32), userId);
+
+  assert.deepEqual(response, { serverId, alreadyMember: false });
+  assert.deepEqual(calls, [
+    'transaction',
+    'lock',
+    'findMembership',
+    'isBanned',
+    'createMembership',
+    'incrementUses',
+    'outbox',
+  ]);
+  assert.equal(events.length, 1);
+  assert.deepEqual(
+    { type: events[0]?.type, occurredAt: events[0]?.occurredAt, payload: events[0]?.payload },
+    {
+      type: 'membership.added',
+      occurredAt: now,
+      payload: {
+        membershipId: '44444444-4444-4444-8444-444444444444',
+        serverId,
+        userId,
+        joinedAt: now.toISOString(),
+      },
+    },
+  );
+});
+
+test('InvitationsService treats unavailable invitations uniformly without later effects', async (t) => {
+  const active: Invitation = {
+    id: invitationId,
+    serverId,
+    code: 'a'.repeat(32),
+    createdBy: userId,
+    expiresAt: null,
+    maxUses: null,
+    uses: 0,
+    revokedAt: null,
+    createdAt,
+  };
+  const cases: Array<{ name: string; invitation: Invitation | null; calls: string[] }> = [
+    { name: 'missing', invitation: null, calls: ['transaction', 'lock'] },
+    {
+      name: 'expired',
+      invitation: { ...active, expiresAt: new Date(now) },
+      calls: ['transaction', 'lock', 'findMembership'],
+    },
+    {
+      name: 'revoked',
+      invitation: { ...active, revokedAt: new Date(now) },
+      calls: ['transaction', 'lock', 'findMembership'],
+    },
+    {
+      name: 'uses exhausted',
+      invitation: { ...active, maxUses: 1, uses: 1 },
+      calls: ['transaction', 'lock', 'findMembership'],
+    },
+  ];
+
+  for (const unavailable of cases) {
+    await t.test(unavailable.name, async () => {
+      const { service, calls, events } = fixture({ invitation: unavailable.invitation });
+      await assert.rejects(service.join('a'.repeat(32), userId), NotFoundError);
+      assert.deepEqual(calls, unavailable.calls);
+      assert.deepEqual(events, []);
+    });
+  }
+});
+
+test('InvitationsService returns an existing member without consuming the invitation', async () => {
+  const { service, calls, events } = fixture({
+    existingMembership: true,
+    invitation: {
+      id: invitationId,
+      serverId,
+      code: 'a'.repeat(32),
+      createdBy: userId,
+      expiresAt: new Date(now.getTime() - 1),
+      maxUses: 1,
+      uses: 1,
+      revokedAt: new Date(now.getTime() - 1),
+      createdAt,
+    },
+  });
+
+  assert.deepEqual(await service.join('a'.repeat(32), userId), {
+    serverId,
+    alreadyMember: true,
+  });
+  assert.deepEqual(calls, ['transaction', 'lock', 'findMembership', 'isBanned']);
+  assert.deepEqual(events, []);
+});
+
+test('InvitationsService gives bans precedence over existing or new membership', async (t) => {
+  for (const existingMembership of [false, true]) {
+    await t.test(existingMembership ? 'existing member' : 'new member', async () => {
+      const { service, calls, events } = fixture({ banned: true, existingMembership });
+      await assert.rejects(service.join('a'.repeat(32), userId), ForbiddenError);
+      assert.equal(calls.includes('createMembership'), false);
+      assert.equal(calls.includes('incrementUses'), false);
+      assert.deepEqual(events, []);
+    });
+  }
+});
+
+test('InvitationsService handles a concurrent membership winner idempotently', async () => {
+  const { service, calls, events } = fixture({ membershipCreated: false });
+  assert.deepEqual(await service.join('a'.repeat(32), userId), {
+    serverId,
+    alreadyMember: true,
+  });
+  assert.equal(calls.includes('incrementUses'), false);
+  assert.deepEqual(events, []);
+});
+
+test('InvitationsService stops join writes after each failure', async (t) => {
+  for (const [failure, forbiddenLaterCall] of [
+    ['membership', 'incrementUses'],
+    ['increment', 'outbox'],
+    ['outbox', 'none'],
+  ] as const) {
+    await t.test(failure, async () => {
+      const { service, calls, events } = fixture({ failJoinAt: failure });
+      await assert.rejects(service.join('a'.repeat(32), userId));
+      if (forbiddenLaterCall !== 'none') assert.equal(calls.includes(forbiddenLaterCall), false);
+      assert.deepEqual(events, []);
+    });
+  }
 });

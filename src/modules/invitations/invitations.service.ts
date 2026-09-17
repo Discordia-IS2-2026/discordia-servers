@@ -1,12 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import type { Invitation } from '../../generated/prisma/client.js';
 import { BadRequestError, ForbiddenError, NotFoundError } from '../../http/errors.js';
-import type { InvitationCreatedEvent, InvitationRevokedEvent } from '../outbox/domain-event.js';
+import type {
+  InvitationCreatedEvent,
+  InvitationRevokedEvent,
+  MembershipAddedEvent,
+} from '../outbox/domain-event.js';
 import type { CreateInvitationDto } from './dtos/create-invitation.dto.js';
 import type { InvitationResponseDto } from './dtos/invitation-response.dto.js';
+import type { JoinInvitationResponseDto } from './dtos/join-invitation-response.dto.js';
 import type { InvitationCodeGenerator } from './invitation-code-generator.js';
+import { isInvitationActive } from './invitation-validity.js';
 import type { InvitePermissionChecker } from './invite-permission-checker.js';
 import type { InvitationsRepository } from './invitations.repository.js';
+import type { ServerBanChecker } from './server-ban-checker.js';
 
 const MAX_CODE_COLLISION_RETRIES = 3;
 
@@ -36,6 +43,7 @@ export class InvitationsService {
     private readonly repository: InvitationsRepository,
     private readonly permissionChecker: InvitePermissionChecker,
     private readonly codeGenerator: InvitationCodeGenerator,
+    private readonly banChecker: ServerBanChecker,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -117,6 +125,50 @@ export class InvitationsService {
       }
 
       return toResponse(invitation);
+    });
+  }
+
+  join(code: string, userId: string): Promise<JoinInvitationResponseDto> {
+    return this.repository.transaction(async (repository, outbox) => {
+      const invitation = await repository.lockByCode(code);
+      if (!invitation) throw new NotFoundError('invitation is invalid or unavailable');
+
+      const existingMembership = await repository.findMembership(invitation.serverId, userId);
+      if (existingMembership) {
+        if (await this.banChecker.isBanned(userId, invitation.serverId)) {
+          throw new ForbiddenError('user is banned from this server');
+        }
+        return { serverId: invitation.serverId, alreadyMember: true };
+      }
+
+      if (!isInvitationActive(invitation, this.now())) {
+        throw new NotFoundError('invitation is invalid or unavailable');
+      }
+      if (await this.banChecker.isBanned(userId, invitation.serverId)) {
+        throw new ForbiddenError('user is banned from this server');
+      }
+
+      const { membership, created } = await repository.createMembershipIfAbsent(
+        invitation.serverId,
+        userId,
+      );
+      if (!created) return { serverId: invitation.serverId, alreadyMember: true };
+
+      await repository.incrementUses(invitation.id);
+      const event: MembershipAddedEvent = {
+        eventId: randomUUID(),
+        type: 'membership.added',
+        occurredAt: membership.joinedAt,
+        payload: {
+          membershipId: membership.id,
+          serverId: membership.serverId,
+          userId: membership.userId,
+          joinedAt: membership.joinedAt.toISOString(),
+        },
+      };
+      await outbox.append([event]);
+
+      return { serverId: invitation.serverId, alreadyMember: false };
     });
   }
 }

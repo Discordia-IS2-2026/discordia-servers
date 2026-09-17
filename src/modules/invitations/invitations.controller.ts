@@ -3,6 +3,7 @@ import { BadRequestError, MethodNotAllowedError } from '../../http/errors.js';
 import { getUserId, isUuid } from '../../http/identity.js';
 import { readJson, sendJson } from '../../http/json.js';
 import { parseCreateInvitation } from './dtos/create-invitation.dto.js';
+import { parseInvitationCode } from './dtos/join-invitation.dto.js';
 import type { InvitationsService } from './invitations.service.js';
 
 export class InvitationsController {
@@ -37,5 +38,19 @@ export class InvitationsController {
     if (!isUuid(invitationId)) throw new BadRequestError('invitationId must be a UUID');
     const userId = getUserId(req.headers);
     sendJson(res, 200, await this.service.revoke(serverId, invitationId, userId));
+  }
+
+  async join(
+    req: IncomingMessage,
+    res: ServerResponse,
+    invitationCode: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'POST') {
+      throw new MethodNotAllowedError(['POST']);
+    }
+
+    const userId = getUserId(req.headers);
+    const code = parseInvitationCode(invitationCode);
+    sendJson(res, 200, await this.service.join(code, userId));
   }
 }

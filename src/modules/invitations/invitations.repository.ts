@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
+import type { Invitation, Prisma, PrismaClient } from '../../generated/prisma/client.js';
 import type { OutboxEventRepository } from '../outbox/outbox-event.repository.js';
 import { PrismaOutboxEventRepository } from '../outbox/prisma-outbox-event.repository.js';
 import type { CreateInvitationDto } from './dtos/create-invitation.dto.js';
@@ -29,6 +29,49 @@ export class InvitationsTransactionRepository {
 
   findByServer(id: string, serverId: string) {
     return this.tx.invitation.findFirst({ where: { id, serverId } });
+  }
+
+  async lockByCode(code: string): Promise<Invitation | null> {
+    const invitations = await this.tx.$queryRaw<Invitation[]>`
+      SELECT
+        "id",
+        "serverId",
+        "code",
+        "createdBy",
+        "expiresAt",
+        "maxUses",
+        "uses",
+        "revokedAt",
+        "createdAt"
+      FROM "Invitation"
+      WHERE "code" = ${code}
+      FOR UPDATE
+    `;
+
+    return invitations[0] ?? null;
+  }
+
+  findMembership(serverId: string, userId: string) {
+    return this.tx.membership.findUnique({ where: { serverId_userId: { serverId, userId } } });
+  }
+
+  async createMembershipIfAbsent(serverId: string, userId: string) {
+    const result = await this.tx.membership.createMany({
+      data: { serverId, userId },
+      skipDuplicates: true,
+    });
+    const membership = await this.tx.membership.findUniqueOrThrow({
+      where: { serverId_userId: { serverId, userId } },
+    });
+
+    return { membership, created: result.count === 1 };
+  }
+
+  incrementUses(invitationId: string) {
+    return this.tx.invitation.update({
+      where: { id: invitationId },
+      data: { uses: { increment: 1 } },
+    });
   }
 }
 

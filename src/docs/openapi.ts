@@ -332,6 +332,47 @@ export const openapi = {
         },
       },
     },
+    '/invites/{code}/join': {
+      post: {
+        tags: ['Invitaciones'],
+        operationId: 'joinServerByInvitation',
+        summary: 'Unirse a un servidor mediante una invitación',
+        description:
+          'Bloquea únicamente la invitación consumida, valida su disponibilidad y crea atómicamente la Membership, el incremento de uses y membership.added. Repetir el join de un miembro existente devuelve alreadyMember=true sin consumir otro uso, incluso si luego la invitación expiró, fue revocada o se agotó. Los bans prevalecen; la implementación actual de ServerBanChecker nunca bloquea y es temporal.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'code',
+            in: 'path',
+            required: true,
+            description: 'Código bearer base64url de 32 caracteres.',
+            schema: {
+              type: 'string',
+              minLength: 32,
+              maxLength: 32,
+              pattern: '^[A-Za-z0-9_-]{32}$',
+            },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Ingreso realizado o Membership ya existente',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/JoinInvitation' } },
+            },
+          },
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '403': errorResponse('El usuario está baneado del servidor'),
+          '404': errorResponse('Invitación inválida o no disponible'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '409': errorResponse('Un recurso relacionado cambió durante la operación'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
   },
   components: {
     securitySchemes: {
@@ -484,6 +525,19 @@ export const openapi = {
           uses: { type: 'integer', minimum: 0 },
           revokedAt: { type: 'string', format: 'date-time', nullable: true },
           createdAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      JoinInvitation: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['serverId', 'alreadyMember'],
+        properties: {
+          serverId: { type: 'string', format: 'uuid' },
+          alreadyMember: {
+            type: 'boolean',
+            description:
+              'True cuando la Membership ya existía y no se consumió otro uso ni se emitió otro evento.',
+          },
         },
       },
       ProblemDetails: {

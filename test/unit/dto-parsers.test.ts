@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BadRequestError } from '../../src/http/errors.js';
+import { BadRequestError, NotFoundError } from '../../src/http/errors.js';
 import { parseCreateChannel } from '../../src/modules/channels/dtos/create-channel.dto.js';
 import { parseUpdateChannel } from '../../src/modules/channels/dtos/update-channel.dto.js';
 import { parseCreateInvitation } from '../../src/modules/invitations/dtos/create-invitation.dto.js';
+import { parseInvitationCode } from '../../src/modules/invitations/dtos/join-invitation.dto.js';
 import { parseCreateServer } from '../../src/modules/servers/dtos/create-server.dto.js';
 import { SERVER_NAME_MAX_LENGTH } from '../../src/modules/servers/servers.constants.js';
 
@@ -113,4 +114,13 @@ test('parseUpdateChannel supports partial changes and exact topic boundaries', (
     { topic: 't'.repeat(1025) },
     { name: 'valid', type: 'TEXT' },
   ]);
+});
+
+test('parseInvitationCode accepts only the current URL-safe 32-character contract', () => {
+  const code = 'Abcdefghijklmnopqrstuvwxyz_12345';
+  assert.equal(code.length, 32);
+  assert.equal(parseInvitationCode(code), code);
+  for (const value of [undefined, '', 'a'.repeat(31), 'a'.repeat(33), 'invalid/code']) {
+    assert.throws(() => parseInvitationCode(value), NotFoundError);
+  }
 });
