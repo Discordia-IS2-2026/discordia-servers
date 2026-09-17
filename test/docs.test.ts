@@ -33,6 +33,8 @@ test('Swagger documentation is available without database access', async (t) => 
     '/readyz',
     '/servers',
     '/servers/{serverId}/channels',
+    '/servers/{serverId}/invites',
+    '/servers/{serverId}/invites/{invitationId}',
   ]);
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
   assert.equal(spec.components.schemas.CreateServer.properties.name.maxLength, 100);
@@ -43,6 +45,10 @@ test('Swagger documentation is available without database access', async (t) => 
   assert.equal(spec.components.securitySchemes.MockUserId.name, 'X-User-Id');
   assert.ok(spec.paths['/servers'].post.responses['201']);
   assert.ok(spec.paths['/servers/{serverId}/channels'].post.responses['201']);
+  assert.ok(spec.paths['/servers/{serverId}/invites'].post.responses['201']);
+  assert.ok(spec.paths['/servers/{serverId}/invites/{invitationId}'].delete.responses['200']);
+  assert.equal(spec.components.schemas.CreateInvitation.properties.maxUses.minimum, 1);
+  assert.equal(spec.components.schemas.Invitation.properties.code.minLength, 32);
   for (const [path, contentType] of [
     ['swagger-ui.css', 'text/css'],
     ['swagger-ui-bundle.js', 'text/javascript'],

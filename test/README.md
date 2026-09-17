@@ -1,8 +1,8 @@
-# Pruebas de canales
+# Pruebas
 
 Ejecutar desde la carpeta discordia-servers con Node 24 activo.
 
-`npm test` verifica el contrato HTTP con un cliente de base de datos simulado.
+`npm test` verifica contratos HTTP y reglas de dominio con dependencias simuladas.
 
 Para probar HTTP y persistencia con PostgreSQL real, con `.env` configurado y
 las migraciones aplicadas:
@@ -11,6 +11,6 @@ las migraciones aplicadas:
 npm run test:integration
 ```
 
-La prueba inicia la aplicación en un puerto libre, crea servidores y categorías
-temporales con UUID aleatorios y elimina sus datos al terminar. Comprueba
-creación, orden, inserciones concurrentes y rechazos sin cambios en la base.
+Las pruebas inician la aplicación en puertos libres, crean datos temporales y
+los eliminan al terminar. Cubren servidores, canales, invitaciones y la outbox
+transaccional contra PostgreSQL.
