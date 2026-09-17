@@ -19,6 +19,58 @@ La lectura de esta identidad está encapsulada para poder reemplazarla posterior
 
 ## Endpoints implementados
 
+### Eliminar canal
+
+`DELETE /servers/{serverId}/channels/{channelId}`
+
+Requiere `X-User-Id`, `Content-Type: application/json` y el cuerpo
+`{ "confirm": true }`. Sin confirmación explícita válida devuelve `400` y no
+elimina nada. No admite campos adicionales. La interfaz que invoque esta API
+debe solicitar confirmación antes de enviar la petición; aún no hay frontend.
+
+Solo el propietario puede eliminar canales mientras no existan roles:
+otros usuarios reciben `403`, y una identidad ausente o inválida recibe `401`.
+Un servidor o canal inexistente (o de otro servidor) devuelve `404`.
+También aplican `413`, `415` y `500`.
+
+Devuelve `204` sin cuerpo. El borrado es físico y reordena las posiciones
+posteriores del mismo servidor y categoría en una transacción con bloqueo
+del servidor. Repetir el borrado devuelve `404`.
+
+**Alcance pendiente del CA 1:** este servicio no almacena mensajes ni tiene
+integración con un servicio de mensajes. El borrado permanente del historial
+no está implementado; debe integrarse antes de considerar completo ese criterio.
+
+### Editar canal
+
+`PATCH /servers/{serverId}/channels/{channelId}`
+
+Requiere `X-User-Id` y `Content-Type: application/json`. Por ahora, como no
+existen roles, únicamente el propietario del servidor puede editar canales.
+Los demás usuarios reciben `403`; no se confía en permisos enviados en el cuerpo.
+
+```json
+{ "name": "anuncios", "topic": "Novedades del servidor" }
+```
+
+- Se requiere al menos uno de los campos; no se aceptan campos adicionales.
+- `name`: entre 1 y 100 caracteres después de quitar espacios externos.
+- `topic`: texto de hasta 1024 caracteres o `null`. `null` o `""` permiten quitar el tema.
+- Los campos omitidos se conservan, incluidos tipo, categoría y posición.
+- El nombre conserva la regla de unicidad por servidor y categoría.
+- Se responde `200` con el canal actualizado, incluido `topic`.
+- `400`: datos o UUID inválidos; `401`: identidad ausente o inválida;
+  `403`: usuario sin permiso; `404`: servidor o canal inexistente en ese servidor;
+  `409`: nombre duplicado. También aplican `405`, `413`, `415` y `500`.
+
+La actualización se persiste en el canal compartido, dentro de una transacción
+con el mismo bloqueo del servidor usado para crear canales. No hay frontend
+ni difusión en tiempo real implementados en este servicio.
+
+La migración `20260916000000_channel_topic` agrega el tema opcional sin modificar
+los canales existentes. Aplicar con `npx prisma migrate deploy --config prisma7.config.ts`
+y regenerar el cliente con `npx prisma generate --config prisma7.config.ts`.
+
 ### Crear canal
 
 ```http

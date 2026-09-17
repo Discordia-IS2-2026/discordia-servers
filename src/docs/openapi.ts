@@ -157,6 +157,87 @@ export const openapi = {
         },
       },
     },
+    '/servers/{serverId}/channels/{channelId}': {
+      patch: {
+        tags: ['Canales'],
+        operationId: 'updateChannel',
+        summary: 'Editar nombre y tema de un canal',
+        description:
+          'Solo el propietario del servidor puede editar el canal mientras no existan roles. Los campos omitidos se conservan. topic admite null o texto vacío para quitar el tema. Los nombres son únicos por servidor y categoría y distinguen mayúsculas.',
+        security: [{ MockUserId: [] }],
+        parameters: ['serverId', 'channelId'].map((name) => ({
+          name,
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        })),
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/UpdateChannel' } },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Canal actualizado',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Channel' } } },
+          },
+          '400': errorResponse('UUID, JSON o campos inválidos'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el propietario puede editar canales'),
+          '404': errorResponse('Servidor o canal inexistente en ese servidor'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PATCH, DELETE'] } } },
+          },
+          '409': errorResponse('Nombre duplicado en la categoría'),
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+      delete: {
+        tags: ['Canales'],
+        operationId: 'deleteChannel',
+        summary: 'Eliminar un canal con confirmación explícita',
+        description:
+          'Solo el propietario puede eliminar canales mientras no existan roles. Elimina el canal permanentemente y reordena su grupo. La eliminación del historial está pendiente de la integración con mensajes.',
+        security: [{ MockUserId: [] }],
+        parameters: ['serverId', 'channelId'].map((name) => ({
+          name,
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        })),
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['confirm'],
+                properties: { confirm: { type: 'boolean', enum: [true] } },
+              },
+            },
+          },
+        },
+        responses: {
+          '204': { description: 'Canal eliminado; sin cuerpo' },
+          '400': errorResponse('Confirmación ausente o inválida; UUID o JSON inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el propietario puede eliminar canales'),
+          '404': errorResponse('Servidor o canal inexistente en ese servidor'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PATCH, DELETE'] } } },
+          },
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/servers/{serverId}/invites': {
       post: {
         tags: ['Invitaciones'],
@@ -295,6 +376,15 @@ export const openapi = {
           updatedAt: { type: 'string', format: 'date-time' },
         },
       },
+      UpdateChannel: {
+        type: 'object',
+        additionalProperties: false,
+        minProperties: 1,
+        properties: {
+          name: { type: 'string', minLength: 1, maxLength: 100 },
+          topic: { type: 'string', nullable: true, maxLength: 1024 },
+        },
+      },
       CreateChannel: {
         type: 'object',
         additionalProperties: false,
@@ -326,12 +416,22 @@ export const openapi = {
       },
       Channel: {
         type: 'object',
-        required: ['id', 'serverId', 'name', 'type', 'categoryId', 'position', 'createdAt'],
+        required: [
+          'id',
+          'serverId',
+          'name',
+          'type',
+          'topic',
+          'categoryId',
+          'position',
+          'createdAt',
+        ],
         properties: {
           id: { type: 'string', format: 'uuid' },
           serverId: { type: 'string', format: 'uuid' },
           name: { type: 'string' },
           type: { type: 'string', enum: ['TEXT', 'VOICE'] },
+          topic: { type: 'string', nullable: true, maxLength: 1024 },
           categoryId: { type: 'string', format: 'uuid', nullable: true },
           position: { type: 'integer', minimum: 0 },
           createdAt: { type: 'string', format: 'date-time' },

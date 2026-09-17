@@ -6,9 +6,50 @@ import {
 } from '../../http/errors.js';
 import type { ChannelsRepository } from './channels.repository.js';
 import type { CreateChannelInput } from './dtos/create-channel.dto.js';
+import type { UpdateChannelInput } from './dtos/update-channel.dto.js';
 
 export class ChannelsService {
   constructor(private readonly repository: ChannelsRepository) {}
+
+  delete(serverId: string, channelId: string, userId: string) {
+    return this.repository.transaction(async (repository) => {
+      await repository.lockServer(serverId);
+      const server = await repository.findServer(serverId);
+      if (!server) throw new NotFoundError('server not found');
+      if (server.ownerId !== userId)
+        throw new ForbiddenError('only the server owner can delete channels');
+      const channel = await repository.findChannel(channelId);
+      if (!channel || channel.serverId !== serverId) throw new NotFoundError('channel not found');
+      await repository.delete(channelId);
+      await repository.closePositionGap(
+        { serverId, categoryId: channel.categoryId },
+        channel.position,
+      );
+    });
+  }
+
+  update(serverId: string, channelId: string, userId: string, input: UpdateChannelInput) {
+    return this.repository.transaction(async (repository) => {
+      await repository.lockServer(serverId);
+      const server = await repository.findServer(serverId);
+      if (!server) throw new NotFoundError('server not found');
+      if (server.ownerId !== userId) {
+        throw new ForbiddenError('only the server owner can edit channels');
+      }
+      const channel = await repository.findChannel(channelId);
+      if (!channel || channel.serverId !== serverId) throw new NotFoundError('channel not found');
+      if (input.name !== undefined) {
+        const duplicate = await repository.findByName(
+          { serverId, categoryId: channel.categoryId },
+          input.name,
+        );
+        if (duplicate && duplicate.id !== channelId) {
+          throw new ConflictError('a channel with this name already exists in this category');
+        }
+      }
+      return repository.update(channelId, input);
+    });
+  }
 
   create(serverId: string, userId: string, input: CreateChannelInput) {
     return this.repository.transaction(async (repository) => {

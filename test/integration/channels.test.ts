@@ -238,4 +238,44 @@ test('channel creation against PostgreSQL', async (t) => {
       before,
     );
   });
+  await t.test(
+    'edits persist for all members and unauthorized edits leave data unchanged',
+    async () => {
+      const channel = await create({ name: 'editable', type: 'TEXT' });
+      const edit = (body: unknown, user = ownerId, id = channel.id) =>
+        fetch(`${baseUrl}/servers/${serverId}/channels/${id}`, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json', 'x-user-id': user },
+          body: JSON.stringify(body),
+        });
+      const updated = await edit({ name: ' edited ', topic: 'Shared topic' });
+      assert.equal(updated.status, 200);
+      assert.equal((await updated.json()).topic, 'Shared topic');
+      const stored = await prisma.channel.findUniqueOrThrow({ where: { id: channel.id } });
+      assert.equal(stored.name, 'edited');
+      assert.equal(stored.topic, 'Shared topic');
+      const memberId = randomUUID();
+      await prisma.membership.create({ data: { serverId, userId: memberId } });
+      assert.equal((await edit({ topic: 'forbidden' }, memberId)).status, 403);
+      assert.equal((await edit({ name: 'first', topic: 'rollback' })).status, 409);
+      assert.deepEqual(
+        await prisma.channel.findUniqueOrThrow({ where: { id: channel.id } }),
+        stored,
+      );
+      assert.equal((await edit({ topic: null })).status, 200);
+      const cleared = await prisma.channel.findUniqueOrThrow({ where: { id: channel.id } });
+      assert.equal(cleared.topic, null);
+      assert.equal(cleared.name, 'edited');
+
+      const second = await create({ name: 'editable-second', type: 'TEXT' });
+      const responses = await Promise.all(
+        [channel.id, second.id].map((id) => edit({ name: 'edit-race' }, ownerId, id)),
+      );
+      assert.deepEqual(responses.map((response) => response.status).sort(), [200, 409]);
+      assert.equal(
+        await prisma.channel.count({ where: { serverId, categoryId: null, name: 'edit-race' } }),
+        1,
+      );
+    },
+  );
 });

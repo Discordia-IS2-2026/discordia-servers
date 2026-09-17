@@ -54,6 +54,7 @@ model Channel {
   serverId   String
   name       String
   type       ChannelType
+  topic      String?
   categoryId String?
   position   Int
   createdAt  DateTime    @default(now())
