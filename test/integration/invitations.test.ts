@@ -120,6 +120,45 @@ test('invitation creation and revocation against PostgreSQL', async (t) => {
     1,
   );
 
+  const concurrentCreateResponse = await fetch(`${baseUrl}/servers/${server.id}/invites`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-user-id': ownerId },
+    body: JSON.stringify({}),
+  });
+  const concurrentInvitation = await concurrentCreateResponse.json();
+  assert.equal(concurrentCreateResponse.status, 201, JSON.stringify(concurrentInvitation));
+  const concurrentCreatedEvents = await prisma.outboxEvent.findMany({
+    where: { payload: { path: ['invitationId'], equals: concurrentInvitation.id } },
+  });
+  outboxEventIds.push(...concurrentCreatedEvents.map((event) => event.id));
+
+  const concurrentResponses = await Promise.all([
+    fetch(`${baseUrl}/servers/${server.id}/invites/${concurrentInvitation.id}`, {
+      method: 'DELETE',
+      headers: { 'x-user-id': ownerId },
+    }),
+    fetch(`${baseUrl}/servers/${server.id}/invites/${concurrentInvitation.id}`, {
+      method: 'DELETE',
+      headers: { 'x-user-id': ownerId },
+    }),
+  ]);
+  assert.deepEqual(
+    concurrentResponses.map((response) => response.status),
+    [200, 200],
+  );
+  const concurrentBodies = await Promise.all(
+    concurrentResponses.map((response) => response.json()),
+  );
+  assert.equal(concurrentBodies[0].revokedAt, concurrentBodies[1].revokedAt);
+  const concurrentRevokedEvents = await prisma.outboxEvent.findMany({
+    where: {
+      type: 'invitation.revoked',
+      payload: { path: ['invitationId'], equals: concurrentInvitation.id },
+    },
+  });
+  outboxEventIds.push(...concurrentRevokedEvents.map((event) => event.id));
+  assert.equal(concurrentRevokedEvents.length, 1);
+
   const repository = new InvitationsRepository(prisma);
   const businessRollbackEventId = randomUUID();
   const businessRollbackCode = randomUUID();

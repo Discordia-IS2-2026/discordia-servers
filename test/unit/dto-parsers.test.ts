@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { BadRequestError } from '../../src/http/errors.js';
+import { parseCreateChannel } from '../../src/modules/channels/dtos/create-channel.dto.js';
+import { parseUpdateChannel } from '../../src/modules/channels/dtos/update-channel.dto.js';
+import { parseCreateInvitation } from '../../src/modules/invitations/dtos/create-invitation.dto.js';
+import { parseCreateServer } from '../../src/modules/servers/dtos/create-server.dto.js';
+import { SERVER_NAME_MAX_LENGTH } from '../../src/modules/servers/servers.constants.js';
+
+const rejects = (parser: (body: unknown) => unknown, values: readonly unknown[]) => {
+  for (const value of values) assert.throws(() => parser(value), BadRequestError);
+};
+
+test('parseCreateServer trims valid fields and enforces exact boundaries', () => {
+  const maximum = 's'.repeat(SERVER_NAME_MAX_LENGTH);
+  assert.deepEqual(parseCreateServer({ name: ` ${maximum} ` }), {
+    name: maximum,
+    iconUrl: null,
+  });
+  assert.deepEqual(parseCreateServer({ name: ' Server ', iconUrl: ' https://media/icon ' }), {
+    name: 'Server',
+    iconUrl: 'https://media/icon',
+  });
+  assert.deepEqual(parseCreateServer({ name: 'Server', iconUrl: null }), {
+    name: 'Server',
+    iconUrl: null,
+  });
+  rejects(parseCreateServer, [
+    null,
+    [],
+    'server',
+    {},
+    { name: '' },
+    { name: '   ' },
+    { name: 3 },
+    { name: `${maximum}x` },
+    { name: 'Server', iconUrl: '' },
+    { name: 'Server', iconUrl: '   ' },
+    { name: 'Server', iconUrl: 3 },
+    { name: 'Server', unknown: true },
+  ]);
+});
+
+test('parseCreateInvitation accepts nullable limits and rejects invalid types and boundaries', () => {
+  const timestamp = '2026-09-18T12:30:45.123Z';
+  assert.deepEqual(parseCreateInvitation({}), { expiresAt: null, maxUses: null });
+  assert.deepEqual(parseCreateInvitation({ expiresAt: null, maxUses: null }), {
+    expiresAt: null,
+    maxUses: null,
+  });
+  assert.deepEqual(parseCreateInvitation({ expiresAt: timestamp, maxUses: 1 }), {
+    expiresAt: new Date(timestamp),
+    maxUses: 1,
+  });
+  assert.equal(parseCreateInvitation({ maxUses: 2_147_483_647 }).maxUses, 2_147_483_647);
+  rejects(parseCreateInvitation, [
+    null,
+    [],
+    { unknown: true },
+    { expiresAt: '2026-09-18' },
+    { expiresAt: 'invalid' },
+    { expiresAt: 123 },
+    { maxUses: 0 },
+    { maxUses: -1 },
+    { maxUses: 1.5 },
+    { maxUses: 2_147_483_648 },
+    { maxUses: '1' },
+    { maxUses: Number.NaN },
+    { maxUses: Number.POSITIVE_INFINITY },
+  ]);
+});
+
+test('parseCreateChannel enforces names, channel types, positions and category IDs', () => {
+  const categoryId = '33333333-3333-4333-8333-333333333333';
+  assert.deepEqual(parseCreateChannel({ name: ` ${'c'.repeat(100)} `, type: 'TEXT' }), {
+    name: 'c'.repeat(100),
+    type: 'TEXT',
+    position: undefined,
+    categoryId: null,
+  });
+  assert.deepEqual(
+    parseCreateChannel({ name: 'Voice', type: 'VOICE', position: 2_147_483_647, categoryId }),
+    { name: 'Voice', type: 'VOICE', position: 2_147_483_647, categoryId },
+  );
+  rejects(parseCreateChannel, [
+    null,
+    [],
+    { name: '', type: 'TEXT' },
+    { name: 'c'.repeat(101), type: 'TEXT' },
+    { name: 'general', type: 'VIDEO' },
+    { name: 'general', type: 'TEXT', position: -1 },
+    { name: 'general', type: 'TEXT', position: 1.5 },
+    { name: 'general', type: 'TEXT', position: 2_147_483_648 },
+    { name: 'general', type: 'TEXT', categoryId: 'invalid' },
+    { name: 'general', type: 'TEXT', extra: true },
+  ]);
+});
+
+test('parseUpdateChannel supports partial changes and exact topic boundaries', () => {
+  assert.deepEqual(parseUpdateChannel({ name: ` ${'n'.repeat(100)} ` }), {
+    name: 'n'.repeat(100),
+  });
+  assert.deepEqual(parseUpdateChannel({ topic: 't'.repeat(1024) }), { topic: 't'.repeat(1024) });
+  assert.deepEqual(parseUpdateChannel({ topic: null }), { topic: null });
+  assert.deepEqual(parseUpdateChannel({ topic: '' }), { topic: '' });
+  rejects(parseUpdateChannel, [
+    null,
+    [],
+    {},
+    { name: '' },
+    { name: 'n'.repeat(101) },
+    { topic: 1 },
+    { topic: 't'.repeat(1025) },
+    { name: 'valid', type: 'TEXT' },
+  ]);
+});
