@@ -93,18 +93,74 @@ Si se omite el ícono, `iconUrl` se devuelve como `null`.
 POST /servers/{serverId}/invites
 ```
 
-Request inicial:
+Request:
 
 ```json
 {
-  "expiresAt": "2026-09-20T20:00:00Z",
+  "expiresAt": "2026-09-20T20:00:00.000Z",
   "maxUses": 10
 }
 ```
 
-Debe generar un código no predecible.
+Ambos campos son opcionales y admiten `null`. `expiresAt`, cuando se informa,
+debe ser estrictamente futuro. `maxUses` debe ser un entero mayor que cero.
+No se aceptan campos desconocidos.
 
-La invitación puede contemplar expiración, límite de usos y revocación.
+El código se genera con 24 bytes criptográficamente seguros codificados como
+base64url: tiene 32 caracteres, es apto para URL y se trata como un secreto
+bearer. El índice único de PostgreSQL garantiza unicidad y una colisión se
+reintenta hasta tres veces. Por ahora se devuelve únicamente el código; la URL
+pública se definirá con Gateway/frontend.
+
+Responde **201**:
+
+```json
+{
+  "id": "uuid",
+  "serverId": "uuid",
+  "code": "32-caracteres-base64url",
+  "createdBy": "uuid",
+  "expiresAt": "2026-09-20T20:00:00.000Z",
+  "maxUses": 10,
+  "uses": 0,
+  "revokedAt": null,
+  "createdAt": "2026-09-16T12:00:00.000Z"
+}
+```
+
+### Revocar invitación
+
+```http
+DELETE /servers/{serverId}/invites/{invitationId}
+```
+
+Asigna `revokedAt` y responde **200** con el mismo DTO. La operación es
+idempotente: una segunda revocación conserva el timestamp y no genera otro
+evento. Una invitación de otro servidor se responde como inexistente.
+
+La autorización de ambas operaciones depende de `InvitePermissionChecker`.
+La implementación actual `AllowAllInvitePermissionChecker` permite todo de
+forma explícitamente temporal y debe reemplazarse en la US de roles/permisos.
+
+## Modelo `Invitation`
+
+- `id`: UUID;
+- `serverId`: servidor propietario de la invitación;
+- `code`: secreto bearer único;
+- `createdBy`: ID externo del usuario creador;
+- `expiresAt`: timestamp nullable;
+- `maxUses`: entero positivo nullable;
+- `uses`: contador, inicialmente 0;
+- `revokedAt`: timestamp nullable, inicialmente null;
+- `createdAt`: timestamp de persistencia.
+
+Una invitación está activa solamente cuando no fue revocada, no expiró y no
+alcanzó su límite: `maxUses == null || uses < maxUses`. La expiración exacta
+también se considera inválida.
+
+Crear y revocar persisten respectivamente `invitation.created` e
+`invitation.revoked` mediante la outbox, en la misma transacción que el cambio
+de negocio. El código bearer no se incluye en esos eventos.
 
 ---
 
@@ -124,6 +180,8 @@ Comportamiento:
 - incrementa el contador de usos de forma atómica.
 
 La operación debe ser idempotente para un usuario que ya pertenece al servidor.
+Este endpoint todavía no está implementado. El consumo, incremento atómico de
+`uses`, creación de membresía y validación de bans pertenecen a la siguiente US.
 
 ---
 
@@ -218,6 +276,44 @@ servidor se crea sin ícono.
   }
 }
 ```
+
+### `invitation.created`
+
+```json
+{
+  "eventId": "uuid",
+  "type": "invitation.created",
+  "occurredAt": "2026-09-16T12:00:00.000Z",
+  "payload": {
+    "invitationId": "uuid",
+    "serverId": "uuid",
+    "createdBy": "uuid",
+    "expiresAt": "2026-09-20T20:00:00.000Z",
+    "maxUses": 10,
+    "createdAt": "2026-09-16T12:00:00.000Z"
+  }
+}
+```
+
+### `invitation.revoked`
+
+```json
+{
+  "eventId": "uuid",
+  "type": "invitation.revoked",
+  "occurredAt": "2026-09-16T13:00:00.000Z",
+  "payload": {
+    "invitationId": "uuid",
+    "serverId": "uuid",
+    "revokedBy": "uuid",
+    "revokedAt": "2026-09-16T13:00:00.000Z"
+  }
+}
+```
+
+Estos contratos de invitaciones son preliminares, todavía no suponen
+consumidores externos y deberán pinnearse en `discordia-docs`. Deliberadamente
+no contienen `code`, porque es un secreto bearer.
 
 La columna `OutboxEvent.id` corresponde a `eventId`. `occurredAt` conserva el
 momento del evento de dominio y `createdAt` registra cuándo se insertó la fila

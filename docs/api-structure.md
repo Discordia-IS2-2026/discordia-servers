@@ -16,6 +16,7 @@ src/
       index.ts            # Composition root de canales
     categories/index.ts   # Tipo Category de Prisma
     outbox/               # Eventos, repositorio transaccional y contrato de publisher
+    invitations/          # Creación, revocación, validez y autorización temporal de invitaciones
     servers/              # Controller, service, repository, DTOs y composition root
 prisma/
   schema.prisma           # Modelos y relaciones
@@ -30,8 +31,9 @@ Los módulos reutilizan los tipos generados por Prisma para evitar duplicar
 los modelos. `app.ts` conecta las rutas HTTP con los casos de uso, los helpers
 de `src/http/` y el cliente compartido de Prisma.
 
-Además de `GET /livez` y `GET /readyz`, están implementados `POST /servers` y
-`POST /servers/:serverId/channels`. Sus contratos están documentados en
+Además de `GET /livez` y `GET /readyz`, están implementados `POST /servers`,
+`POST /servers/:serverId/channels`, `POST /servers/:serverId/invites` y
+`DELETE /servers/:serverId/invites/:invitationId`. Sus contratos están documentados en
 [servers-api.md](contracts/servers-api.md) y [channels-api.md](contracts/channels-api.md).
 
 La creación de canales valida el nombre, tipo, categoría y posición. Solo el
