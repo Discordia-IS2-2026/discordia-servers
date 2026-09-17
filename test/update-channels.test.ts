@@ -92,7 +92,7 @@ test('PATCH channels HTTP contract', async (t) => {
   await t.test('handles invalid HTTP requests and hides unexpected errors', async () => {
     const response = await fetch(base + path);
     assert.equal(response.status, 405);
-    assert.equal(response.headers.get('allow'), 'PATCH');
+    assert.equal(response.headers.get('allow'), 'PATCH, DELETE');
     assert.equal((await fetch(base + path, { method: 'PATCH', headers: { 'x-user-id': ownerId, 'content-type': 'application/json' }, body: '{' })).status, 400);
     const before = { ...channel };
     failure = true;
