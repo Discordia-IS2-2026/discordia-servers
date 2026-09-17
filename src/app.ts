@@ -1,54 +1,94 @@
 import http from 'node:http';
 
+import { serveDocs } from './docs/routes.js';
+import { MethodNotAllowedError, NotFoundError } from './http/errors.js';
+import { sendJson } from './http/json.js';
+import { requestPathname } from './http/problem-details.js';
+import { withHttpHandling } from './http/request-handler.js';
 import { prisma } from './infra/database/prisma.js';
 import { loggerFor } from './logging/logger.js';
 import { createChannelsController } from './modules/channels/index.js';
-import { serveDocs } from './docs/routes.js';
+import {
+  createInvitationsController,
+  type InvitationsDependencies,
+} from './modules/invitations/index.js';
+import { createServersController } from './modules/servers/index.js';
 
 const logger = loggerFor('http');
 
-export const createApp = (db = prisma): http.Server => {
+export const createApp = (
+  db = prisma,
+  invitationDependencies: InvitationsDependencies = {},
+): http.Server => {
   const channelsController = createChannelsController(db);
-  return http.createServer(async (req, res) => {
-    const pathname = (req.url ?? '/').split('?')[0] ?? '/';
-    if (await serveDocs(req, res, pathname)) return;
-    const channelDetailRoute = /^\/servers\/([^/]+)\/channels\/([^/]+)\/?$/.exec(pathname);
-    if (channelDetailRoute) {
-      if (req.method === 'DELETE') {
-        await channelsController.delete(req, res, channelDetailRoute[1], channelDetailRoute[2]);
+  const invitationsController = createInvitationsController(db, invitationDependencies);
+  const serversController = createServersController(db);
+
+  return http.createServer(
+    withHttpHandling(async (req, res) => {
+      const pathname = requestPathname(req);
+      if (await serveDocs(req, res, pathname)) return;
+
+      if (/^\/servers\/?$/.test(pathname)) {
+        await serversController.create(req, res);
         return;
       }
-      await channelsController.update(req, res, channelDetailRoute[1], channelDetailRoute[2]);
-      return;
-    }
-    const channelRoute = /^\/servers\/([^/]+)\/channels\/?$/.exec(pathname);
-    if (channelRoute) {
-      await channelsController.create(req, res, channelRoute[1]);
-      return;
-    }
-    if (req.method === 'GET' && req.url === '/livez') {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ status: 'ok' }));
-      return;
-    }
 
-    if (req.method === 'GET' && req.url === '/readyz') {
-      try {
-        await db.$queryRaw`SELECT 1`;
-
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ status: 'ready' }));
-      } catch (error) {
-        logger.error({ error }, 'readiness check failed');
-
-        res.writeHead(503, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ status: 'not ready' }));
+      const channelDetailRoute = /^\/servers\/([^/]+)\/channels\/([^/]+)\/?$/.exec(pathname);
+      if (channelDetailRoute) {
+        if (req.method === 'DELETE') {
+          await channelsController.delete(req, res, channelDetailRoute[1], channelDetailRoute[2]);
+          return;
+        }
+        await channelsController.update(req, res, channelDetailRoute[1], channelDetailRoute[2]);
+        return;
       }
 
-      return;
-    }
+      const channelRoute = /^\/servers\/([^/]+)\/channels\/?$/.exec(pathname);
+      if (channelRoute) {
+        await channelsController.create(req, res, channelRoute[1]);
+        return;
+      }
 
-    res.writeHead(404, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ error: 'not found' }));
-  });
+      const invitationRoute = /^\/servers\/([^/]+)\/invites\/?$/.exec(pathname);
+      if (invitationRoute) {
+        await invitationsController.create(req, res, invitationRoute[1]);
+        return;
+      }
+
+      const invitationRevocationRoute = /^\/servers\/([^/]+)\/invites\/([^/]+)\/?$/.exec(pathname);
+      if (invitationRevocationRoute) {
+        await invitationsController.revoke(
+          req,
+          res,
+          invitationRevocationRoute[1],
+          invitationRevocationRoute[2],
+        );
+        return;
+      }
+
+      if (pathname === '/livez') {
+        if (req.method !== 'GET') throw new MethodNotAllowedError(['GET']);
+        sendJson(res, 200, { status: 'ok' });
+        return;
+      }
+
+      if (pathname === '/readyz') {
+        if (req.method !== 'GET') throw new MethodNotAllowedError(['GET']);
+        try {
+          await db.$queryRaw`SELECT 1`;
+
+          sendJson(res, 200, { status: 'ready' });
+        } catch (error) {
+          logger.error({ err: error }, 'readiness check failed');
+
+          sendJson(res, 503, { status: 'not ready' });
+        }
+
+        return;
+      }
+
+      throw new NotFoundError('route not found');
+    }, logger),
+  );
 };

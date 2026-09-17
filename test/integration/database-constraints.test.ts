@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { prisma } from '../../src/infra/database/prisma.js';
+import { ServersRepository } from '../../src/modules/servers/servers.repository.js';
+
+const isPrismaCode = (expected: string) => (error: unknown) =>
+  typeof error === 'object' && error !== null && 'code' in error && error.code === expected;
+
+test('PostgreSQL enforces domain constraints and transactional rollback', async (t) => {
+  const serverIds: string[] = [];
+  const outboxIds: string[] = [];
+
+  t.after(async () => {
+    try {
+      if (outboxIds.length) {
+        await prisma.outboxEvent.deleteMany({ where: { id: { in: outboxIds } } });
+      }
+      if (serverIds.length) {
+        await prisma.server.deleteMany({ where: { id: { in: serverIds } } });
+      }
+    } finally {
+      await prisma.$disconnect();
+    }
+  });
+
+  await t.test('Membership(serverId, userId) is unique', async () => {
+    const ownerId = randomUUID();
+    const server = await prisma.server.create({ data: { name: 'Membership constraint', ownerId } });
+    serverIds.push(server.id);
+    await prisma.membership.create({ data: { serverId: server.id, userId: ownerId } });
+
+    await assert.rejects(
+      prisma.membership.create({ data: { serverId: server.id, userId: ownerId } }),
+      isPrismaCode('P2002'),
+    );
+    assert.equal(
+      await prisma.membership.count({ where: { serverId: server.id, userId: ownerId } }),
+      1,
+    );
+  });
+
+  await t.test('Invitation.code is unique', async () => {
+    const ownerId = randomUUID();
+    const server = await prisma.server.create({ data: { name: 'Invitation constraint', ownerId } });
+    serverIds.push(server.id);
+    const code = randomUUID();
+    await prisma.invitation.create({ data: { serverId: server.id, createdBy: ownerId, code } });
+
+    await assert.rejects(
+      prisma.invitation.create({ data: { serverId: server.id, createdBy: ownerId, code } }),
+      isPrismaCode('P2002'),
+    );
+    assert.equal(await prisma.invitation.count({ where: { code } }), 1);
+  });
+
+  await t.test('Server.name rejects more than 100 characters in PostgreSQL itself', async () => {
+    const id = randomUUID();
+    await assert.rejects(
+      prisma.$executeRaw`
+        INSERT INTO "Server" ("id", "name", "ownerId", "updatedAt")
+        VALUES (${id}, ${'s'.repeat(101)}, ${randomUUID()}, NOW())
+      `,
+    );
+    assert.equal(await prisma.server.count({ where: { id } }), 0);
+  });
+
+  await t.test(
+    'a real outbox constraint failure rolls back preceding business writes',
+    async () => {
+      const duplicateEventId = randomUUID();
+      outboxIds.push(duplicateEventId);
+      await prisma.outboxEvent.create({
+        data: {
+          id: duplicateEventId,
+          type: 'test.existing',
+          payload: {},
+          occurredAt: new Date(),
+        },
+      });
+      const ownerId = randomUUID();
+      const repository = new ServersRepository(prisma);
+
+      await assert.rejects(
+        repository.transaction(async (transaction, outbox) => {
+          const server = await transaction.createServer('Outbox rollback', ownerId, null);
+          await transaction.createMembership(server.id, ownerId);
+          await outbox.append([
+            {
+              eventId: duplicateEventId,
+              type: 'server.created',
+              occurredAt: server.createdAt,
+              payload: { serverId: server.id },
+            },
+          ]);
+        }),
+        isPrismaCode('P2002'),
+      );
+
+      assert.equal(await prisma.server.count({ where: { ownerId } }), 0);
+      assert.equal(await prisma.membership.count({ where: { userId: ownerId } }), 0);
+      assert.equal(await prisma.outboxEvent.count({ where: { id: duplicateEventId } }), 1);
+    },
+  );
+});

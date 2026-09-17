@@ -9,7 +9,8 @@ datasource db {
 
 model Server {
   id        String   @id @default(uuid())
-  name      String
+  name      String   @db.VarChar(100)
+  iconUrl   String?
   ownerId   String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -18,36 +19,6 @@ model Server {
   invitations Invitation[]
   channels    Channel[]
   categories  Category[]
-}
-
-model Channel {
-  id         String      @id @default(uuid())
-  serverId   String
-  name       String
-  type       ChannelType
-  topic      String?
-  categoryId String?
-  position   Int
-  createdAt  DateTime    @default(now())
-
-  server     Server      @relation(fields: [serverId], references: [id])
-  category   Category?   @relation(fields: [categoryId], references: [id])
-}
-
-enum ChannelType {
-  TEXT
-  VOICE
-}
-
-model Category {
-  id        String    @id @default(uuid())
-  serverId  String
-  name      String
-  position  Int
-  createdAt DateTime  @default(now())
-
-  server    Server    @relation(fields: [serverId], references: [id])
-  channels  Channel[]
 }
 
 model Membership {
@@ -76,4 +47,47 @@ model Invitation {
   server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
 
   @@index([serverId])
+}
+
+model Channel {
+  id         String      @id @default(uuid())
+  serverId   String
+  name       String
+  type       ChannelType
+  topic      String?
+  categoryId String?
+  position   Int
+  createdAt  DateTime    @default(now())
+
+  server   Server    @relation(fields: [serverId], references: [id])
+  category Category? @relation(fields: [categoryId], references: [id])
+}
+
+model Category {
+  id        String   @id @default(uuid())
+  serverId  String
+  name      String
+  position  Int
+  createdAt DateTime @default(now())
+
+  server   Server    @relation(fields: [serverId], references: [id])
+  channels Channel[]
+}
+
+model OutboxEvent {
+  id          String    @id @default(uuid())
+  type        String
+  payload     Json
+  occurredAt  DateTime
+  createdAt   DateTime  @default(now())
+  publishedAt DateTime?
+  attempts    Int       @default(0)
+  nextRetryAt DateTime?
+
+  @@index([publishedAt, nextRetryAt, createdAt])
+}
+
+enum ChannelType {
+  TEXT
+  VOICE
 }

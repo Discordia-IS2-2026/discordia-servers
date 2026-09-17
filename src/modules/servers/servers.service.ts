@@ -1,0 +1,58 @@
+import { randomUUID } from 'node:crypto';
+import type { InitialServerDomainEvent } from '../outbox/domain-event.js';
+import type { CreateServerDto } from './dtos/create-server.dto.js';
+import type { ServerResponseDto } from './dtos/server-response.dto.js';
+import type { DefaultChannelData, ServersRepository } from './servers.repository.js';
+
+const DEFAULT_CHANNELS: readonly DefaultChannelData[] = [
+  { name: 'general', type: 'TEXT', position: 0, categoryId: null },
+  { name: 'general-voice', type: 'VOICE', position: 1, categoryId: null },
+];
+
+export class ServersService {
+  constructor(private readonly repository: ServersRepository) {}
+
+  create(userId: string, input: CreateServerDto): Promise<ServerResponseDto> {
+    return this.repository.transaction(async (repository, outbox) => {
+      const server = await repository.createServer(input.name, userId, input.iconUrl ?? null);
+      const membership = await repository.createMembership(server.id, userId);
+      await repository.createChannels(server.id, DEFAULT_CHANNELS);
+
+      const events: InitialServerDomainEvent[] = [
+        {
+          eventId: randomUUID(),
+          type: 'server.created',
+          occurredAt: server.createdAt,
+          payload: {
+            serverId: server.id,
+            name: server.name,
+            iconUrl: server.iconUrl,
+            ownerId: server.ownerId,
+            createdAt: server.createdAt.toISOString(),
+          },
+        },
+        {
+          eventId: randomUUID(),
+          type: 'membership.added',
+          occurredAt: membership.joinedAt,
+          payload: {
+            membershipId: membership.id,
+            serverId: membership.serverId,
+            userId: membership.userId,
+            joinedAt: membership.joinedAt.toISOString(),
+          },
+        },
+      ];
+      await outbox.append(events);
+
+      return {
+        id: server.id,
+        name: server.name,
+        iconUrl: server.iconUrl,
+        ownerId: server.ownerId,
+        createdAt: server.createdAt.toISOString(),
+        updatedAt: server.updatedAt.toISOString(),
+      };
+    });
+  }
+}

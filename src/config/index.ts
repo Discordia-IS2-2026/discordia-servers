@@ -27,9 +27,7 @@ const intFromEnv = (name: string, fallback: number): number => {
   const value = Number.parseInt(raw, 10);
 
   if (Number.isNaN(value)) {
-    throw new Error(
-      `Invalid value for ${name}: expected an integer, got "${raw}"`,
-    );
+    throw new Error(`Invalid value for ${name}: expected an integer, got "${raw}"`);
   }
 
   return value;
@@ -52,10 +50,10 @@ export const config: AppConfig = {
   port: intFromEnv('PORT', 4020),
   healthPort: intFromEnv('HEALTH_PORT', 4021),
 
-	database: {
-	url: requiredEnv('DATABASE_URL'),
-	},
-	rabbitmq: {
-	url: requiredEnv('RABBITMQ_URL'),
-	},
+  database: {
+    url: requiredEnv('DATABASE_URL'),
+  },
+  rabbitmq: {
+    url: requiredEnv('RABBITMQ_URL'),
+  },
 };

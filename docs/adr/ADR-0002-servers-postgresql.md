@@ -37,12 +37,23 @@ Ejemplo: crear servidor deberá crear de forma atómica:
 - `Server`
 - `Membership` del owner
 - canales por defecto
+- eventos de dominio en `OutboxEvent`
 
 ## Eventos
 
 Los eventos destinados a otros microservicios se publicarán mediante RabbitMQ.
 
-Para evitar perder eventos ante fallos parciales se prevé utilizar **Transactional Outbox**: el cambio de negocio y el registro del evento se persisten en la misma transacción PostgreSQL.
+Para evitar perder eventos ante fallos parciales se utiliza **Transactional
+Outbox**: el cambio de negocio y el registro del evento se persisten en la
+misma transacción PostgreSQL. Una única tabla `OutboxEvent` almacena los
+eventos de todos los agregados del servicio.
+
+Cada registro distingue `occurredAt`, el momento del evento de dominio, de
+`createdAt`, el momento en que PostgreSQL insertó la fila en la outbox.
+
+En esta etapa solo se implementa la persistencia transaccional. La conexión a
+RabbitMQ, el worker, los retries, la DLQ y los publisher confirms quedan fuera
+de alcance.
 
 El deployment de RabbitMQ vive en `discordia-infra`; este servicio solo consume su URL de conexión por configuración.
 

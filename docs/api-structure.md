@@ -13,9 +13,11 @@ src/
   logging/                # Logger
   modules/
     channels/
-      index.ts            # Tipo Channel y enum ChannelType de Prisma
-      create-channel.ts   # Validación y creación transaccional
+      index.ts            # Composition root de canales
     categories/index.ts   # Tipo Category de Prisma
+    outbox/               # Eventos, repositorio transaccional y contrato de publisher
+    invitations/          # Creación, revocación, validez y autorización temporal de invitaciones
+    servers/              # Controller, service, repository, DTOs y composition root
 prisma/
   schema.prisma           # Modelos y relaciones
   migrations/             # Cambios versionados de PostgreSQL
@@ -29,9 +31,10 @@ Los módulos reutilizan los tipos generados por Prisma para evitar duplicar
 los modelos. `app.ts` conecta las rutas HTTP con los casos de uso, los helpers
 de `src/http/` y el cliente compartido de Prisma.
 
-Además de `GET /livez` y `GET /readyz`, está implementado
-`POST /servers/:serverId/channels`. Su contrato y ejemplos están en
-[channels-api.md](contracts/channels-api.md).
+Además de `GET /livez` y `GET /readyz`, están implementados `POST /servers`,
+`POST /servers/:serverId/channels`, `POST /servers/:serverId/invites` y
+`DELETE /servers/:serverId/invites/:invitationId`. Sus contratos están documentados en
+[servers-api.md](contracts/servers-api.md) y [channels-api.md](contracts/channels-api.md).
 
 La creación de canales valida el nombre, tipo, categoría y posición. Solo el
 owner puede crear canales. Los nombres son únicos dentro del mismo servidor y
@@ -64,3 +67,15 @@ npm run dev
 El esquema incluye `Channel` y `Category`, y su migración está versionada.
 PostgreSQL debe estar disponible antes de aplicar las migraciones y ejecutar
 los endpoints que consultan la base de datos.
+
+La tabla única `OutboxEvent` conserva eventos de dominio en la misma
+transacción que los cambios de negocio. Todavía no existe un worker ni una
+integración con RabbitMQ.
+
+## Errores y logging HTTP
+
+Un wrapper transversal convierte los errores controlados e inesperados a
+Problem Details, traduce conflictos conocidos de persistencia y registra la
+finalización de cada request. Los controllers solo validan, invocan el caso de
+uso y escriben respuestas exitosas. El contrato se detalla en
+[error-handling.md](error-handling.md).

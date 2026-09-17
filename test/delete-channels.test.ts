@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import type { PrismaClient } from '../src/generated/prisma/client.js';
+import { assertProblemDetails } from './helpers/problem-details.js';
 
 process.env.DATABASE_URL ??= 'postgresql://test:test@localhost:5432/test';
 process.env.RABBITMQ_URL ??= 'amqp://localhost';
@@ -20,26 +21,54 @@ test('DELETE channels requires permission and explicit confirmation', async (t) 
     server: { findUnique: async () => ({ id: serverId, ownerId }) },
     channel: {
       findUnique: async ({ where }: { where: { id: string } }) =>
-        !deleted && where.id === channelId ? { id: channelId, serverId, categoryId: null, position: 1 } : null,
-      delete: async () => { deleted = true; },
+        !deleted && where.id === channelId
+          ? { id: channelId, serverId, categoryId: null, position: 1 }
+          : null,
+      delete: async () => {
+        deleted = true;
+      },
       updateMany: async (args: unknown) => {
-        assert.deepEqual(args, { where: { serverId, categoryId: null, position: { gt: 1 } }, data: { position: { decrement: 1 } } });
+        assert.deepEqual(args, {
+          where: { serverId, categoryId: null, position: { gt: 1 } },
+          data: { position: { decrement: 1 } },
+        });
         shifted = true;
       },
     },
   };
-  const db = { $transaction: async (work: (tx: unknown) => unknown) => work(tx) } as unknown as PrismaClient;
+  const db = {
+    $transaction: async (work: (tx: unknown) => unknown) => work(tx),
+  } as unknown as PrismaClient;
   const app = createApp(db);
   app.listen(0, '127.0.0.1');
   await once(app, 'listening');
-  t.after(() => new Promise<void>((resolve, reject) => app.close((error) => error ? reject(error) : resolve())));
+  t.after(
+    () =>
+      new Promise<void>((resolve, reject) =>
+        app.close((error) => (error ? reject(error) : resolve())),
+      ),
+  );
   const base = `http://127.0.0.1:${(app.address() as AddressInfo).port}/servers/${serverId}/channels/`;
-  const request = (body: unknown, user: string | null = ownerId, id = channelId) => fetch(base + id, {
-    method: 'DELETE', headers: { 'content-type': 'application/json', ...(user ? { 'x-user-id': user } : {}) }, body: JSON.stringify(body),
-  });
+  const request = (body: unknown, user: string | null = ownerId, id = channelId) =>
+    fetch(base + id, {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json', ...(user ? { 'x-user-id': user } : {}) },
+      body: JSON.stringify(body),
+    });
   await t.test('missing, false and invalid confirmation never delete', async () => {
-    for (const body of [{}, { confirm: false }, { confirm: 'true' }, null, [], { confirm: true, admin: true }]) {
-      assert.equal((await request(body)).status, 400);
+    for (const body of [
+      {},
+      { confirm: false },
+      { confirm: 'true' },
+      null,
+      [],
+      { confirm: true, admin: true },
+    ]) {
+      await assertProblemDetails(await request(body), {
+        status: 400,
+        detail: 'explicit confirmation required: send { "confirm": true }',
+        instance: `/servers/${serverId}/channels/${channelId}`,
+      });
       assert.equal(deleted, false);
       assert.equal(shifted, false);
     }
