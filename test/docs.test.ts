@@ -30,6 +30,7 @@ test('Swagger documentation is available without database access', async (t) => 
   const spec = await response.json();
   assert.equal(spec.openapi, '3.0.3');
   assert.deepEqual(Object.keys(spec.paths).sort(), [
+    '/internal/channels/{channelId}/membership',
     '/livez',
     '/readyz',
     '/servers',
@@ -39,6 +40,16 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/invites/{invitationId}',
   ]);
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
+  const membership = spec.paths['/internal/channels/{channelId}/membership'].get;
+  assert.equal(membership.operationId, 'checkChannelMembership');
+  assert.equal(
+    membership.responses['200'].content['application/json'].schema.properties.allowed.type,
+    'boolean',
+  );
+  assert.deepEqual(membership.security, []);
+  for (const status of ['400', '404', '405', '500']) {
+    assert.ok(membership.responses[status].content['application/problem+json']);
+  }
   assert.equal(spec.components.schemas.CreateServer.properties.name.maxLength, 100);
   assert.equal(spec.components.schemas.CreateServer.properties.iconUrl.nullable, true);
   assert.equal(spec.components.schemas.CreateServer.properties.iconUrl.format, undefined);
