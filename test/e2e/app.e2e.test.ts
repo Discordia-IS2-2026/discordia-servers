@@ -44,6 +44,7 @@ test('built application serves critical flows through a real process and Postgre
   const port = await availablePort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const ownerId = randomUUID();
+  const joiningUserId = randomUUID();
   let stdout = '';
   let stderr = '';
   let exited = false;
@@ -134,6 +135,21 @@ test('built application serves critical flows through a real process and Postgre
     2,
   );
 
+  const ownerServersResponse = await request(`${baseUrl}/servers/me`, {
+    headers: { 'x-user-id': ownerId },
+  });
+  assert.equal(ownerServersResponse.status, 200);
+  assert.deepEqual(await ownerServersResponse.json(), {
+    data: [
+      {
+        id: createdServer.id,
+        name: createdServer.name,
+        iconUrl: createdServer.iconUrl,
+        ownerId,
+      },
+    ],
+  });
+
   const createInvitationResponse = await request(`${baseUrl}/servers/${createdServer.id}/invites`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-user-id': ownerId },
@@ -145,6 +161,78 @@ test('built application serves critical flows through a real process and Postgre
     (await prisma.invitation.findUniqueOrThrow({ where: { id: invitation.id } })).code,
     invitation.code,
   );
+
+  const previewResponse = await request(`${baseUrl}/invites/${invitation.code}`, {
+    headers: { 'x-user-id': joiningUserId },
+  });
+  assert.equal(previewResponse.status, 200);
+  assert.deepEqual(await previewResponse.json(), {
+    serverId: createdServer.id,
+    serverName: createdServer.name,
+    serverIconUrl: createdServer.iconUrl,
+  });
+  assert.equal(
+    (await prisma.invitation.findUniqueOrThrow({ where: { id: invitation.id } })).uses,
+    0,
+  );
+
+  const joinResponse = await request(`${baseUrl}/invites/${invitation.code}/join`, {
+    method: 'POST',
+    headers: { 'x-user-id': joiningUserId },
+  });
+  assert.equal(joinResponse.status, 200);
+  assert.deepEqual(await joinResponse.json(), {
+    serverId: createdServer.id,
+    alreadyMember: false,
+  });
+  assert.equal(
+    await prisma.membership.count({
+      where: { serverId: createdServer.id, userId: joiningUserId },
+    }),
+    1,
+  );
+  assert.equal(
+    (await prisma.invitation.findUniqueOrThrow({ where: { id: invitation.id } })).uses,
+    1,
+  );
+
+  const repeatedJoin = await request(`${baseUrl}/invites/${invitation.code}/join`, {
+    method: 'POST',
+    headers: { 'x-user-id': joiningUserId },
+  });
+  assert.equal(repeatedJoin.status, 200);
+  assert.deepEqual(await repeatedJoin.json(), {
+    serverId: createdServer.id,
+    alreadyMember: true,
+  });
+  assert.equal(
+    (await prisma.invitation.findUniqueOrThrow({ where: { id: invitation.id } })).uses,
+    1,
+  );
+  assert.equal(
+    await prisma.outboxEvent.count({
+      where: {
+        type: 'membership.added',
+        payload: { path: ['userId'], equals: joiningUserId },
+      },
+    }),
+    1,
+  );
+
+  const joinedUserServersResponse = await request(`${baseUrl}/servers/me`, {
+    headers: { 'x-user-id': joiningUserId },
+  });
+  assert.equal(joinedUserServersResponse.status, 200);
+  assert.deepEqual(await joinedUserServersResponse.json(), {
+    data: [
+      {
+        id: createdServer.id,
+        name: createdServer.name,
+        iconUrl: createdServer.iconUrl,
+        ownerId,
+      },
+    ],
+  });
 
   const revokeResponse = await request(
     `${baseUrl}/servers/${createdServer.id}/invites/${invitation.id}`,

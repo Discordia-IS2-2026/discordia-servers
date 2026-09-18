@@ -84,6 +84,35 @@ Responde **201** con un DTO independiente de Prisma:
 
 Si se omite el ícono, `iconUrl` se devuelve como `null`.
 
+### Listar servidores del usuario actual
+
+```http
+GET /servers/me
+X-User-Id: <uuid>
+```
+
+La identidad se obtiene exclusivamente del contexto autenticado temporal; no
+se acepta un `userId` por path o query. Devuelve solamente servidores para los
+que existe una Membership del usuario:
+
+```json
+{
+  "data": [
+    {
+      "id": "uuid",
+      "name": "Mi servidor",
+      "iconUrl": null,
+      "ownerId": "uuid"
+    }
+  ]
+}
+```
+
+Sin memberships responde **200** con `{ "data": [] }`. El orden estable es
+`Membership.joinedAt ASC`, seguido por `serverId ASC`. No hay paginación por
+decisión del alcance actual. La consulta no modifica Membership ni genera
+eventos. Sin identidad responde **401** mediante Problem Details.
+
 ## Modelo `Server`
 
 - `id`: UUID generado por el servicio;
@@ -171,6 +200,43 @@ de negocio. El código bearer no se incluye en esos eventos.
 
 ---
 
+### Preview de invitación
+
+```http
+GET /invites/{code}
+X-User-Id: <uuid>
+```
+
+Requiere identidad mediante el mecanismo temporal actual. El frontend debe
+redirigir a login cuando no haya sesión y regresar luego a esta preview. Sin
+identidad responde **401** mediante Problem Details.
+
+Una invitación disponible responde **200** con la proyección mínima:
+
+```json
+{
+  "serverId": "uuid",
+  "serverName": "Mi servidor",
+  "serverIconUrl": null
+}
+```
+
+No devuelve el código, usos, límite, creador ni información administrativa.
+Tampoco incrementa `uses`, crea Membership, escribe outbox, abre una
+transacción ni adquiere `FOR UPDATE`. Una invitación inexistente, malformada,
+revocada, expirada o agotada responde el mismo **404** genérico.
+
+La preview no reserva la invitación. Es correcto que ocurra esta secuencia:
+
+1. `GET /invites/{code}` indica que está disponible.
+2. Otro usuario consume el último uso.
+3. `POST /invites/{code}/join` responde que ya no está disponible.
+
+El `POST` de join siempre revalida dentro de su transacción y bajo row lock;
+por lo tanto es la autoridad final.
+
+---
+
 ### Unirse mediante invitación
 
 ```http
@@ -179,16 +245,41 @@ POST /invites/{code}/join
 
 Comportamiento:
 
-- valida existencia;
-- valida expiración;
-- valida revocación;
-- valida límite de usos;
-- crea `Membership`;
-- incrementa el contador de usos de forma atómica.
+- requiere el header temporal `X-User-Id` y no recibe body;
+- busca la invitación por código y bloquea solamente esa fila con
+  `SELECT ... FOR UPDATE`;
+- para un usuario nuevo, valida revocación, expiración y límite de usos después
+  de adquirir el lock;
+- verifica bans mediante `ServerBanChecker`;
+- crea `Membership` apoyándose también en el unique `(serverId, userId)`;
+- incrementa `uses` y persiste `membership.added` en la misma transacción.
+
+Responde **200** tanto para un ingreso nuevo como para uno idempotente:
+
+```json
+{
+  "serverId": "uuid",
+  "alreadyMember": false
+}
+```
+
+Una invitación malformada, inexistente, revocada, expirada o sin usos responde
+**404** con el detalle genérico `invitation is invalid or unavailable`. Esto
+evita revelar por qué un código bearer dejó de estar disponible.
 
 La operación debe ser idempotente para un usuario que ya pertenece al servidor.
-Este endpoint todavía no está implementado. El consumo, incremento atómico de
-`uses`, creación de membresía y validación de bans pertenecen a la siguiente US.
+Por decisión del equipo, si la Membership ya existe se devuelve
+`alreadyMember: true` aunque posteriormente la invitación haya expirado, sido
+revocada o agotado sus usos: no se concede acceso nuevo, no se incrementa
+`uses` y no se genera otro evento. Un ban prevalece y responde **403**.
+
+La implementación temporal `NeverBannedServerBanChecker` siempre devuelve
+`false`. Debe reemplazarse al implementar bans/moderación. Si el checker futuro
+requiere I/O remoto, esta integración deberá rediseñarse para no mantener el
+row-level lock mientras espera una llamada de red.
+
+La creación de Membership deja preparado el vínculo para integrar posteriormente
+roles/permisos y el rol por defecto; esta US no asigna roles.
 
 ---
 

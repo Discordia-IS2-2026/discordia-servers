@@ -35,10 +35,12 @@ de `src/http/` y el cliente compartido de Prisma.
 
 Además de `GET /livez` y `GET /readyz`, están implementados `POST /servers`,
 `GET /internal/channels/:channelId/membership?userId=:userId`,
+`GET /servers/me`, `GET /invites/:code`,
 `POST /servers/:serverId/channels`, `GET /servers/:serverId/channels`,
 `GET /servers/:serverId/channels/:channelId`, `PATCH /servers/:serverId/channels/:channelId`,
-`DELETE /servers/:serverId/channels/:channelId`, `POST /servers/:serverId/invites` y
-`DELETE /servers/:serverId/invites/:invitationId`. Sus contratos están documentados en
+`DELETE /servers/:serverId/channels/:channelId`, `POST /servers/:serverId/invites`,
+`DELETE /servers/:serverId/invites/:invitationId` y `POST /invites/:code/join`.
+Sus contratos están documentados en
 [servers-api.md](contracts/servers-api.md) y [channels-api.md](contracts/channels-api.md).
 
 La creación de canales valida el nombre, tipo, categoría y posición. Solo el

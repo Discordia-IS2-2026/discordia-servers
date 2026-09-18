@@ -8,6 +8,15 @@ import type { ServersService } from './servers.service.js';
 export class ServersController {
   constructor(private readonly service: ServersService) {}
 
+  async listCurrentUser(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (req.method !== 'GET') {
+      throw new MethodNotAllowedError(['GET']);
+    }
+
+    const userId = getUserId(req.headers);
+    sendJson(res, 200, await this.service.listForUser(userId));
+  }
+
   async create(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method !== 'POST') {
       throw new MethodNotAllowedError(['POST']);

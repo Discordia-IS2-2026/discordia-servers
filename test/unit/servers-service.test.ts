@@ -45,6 +45,7 @@ const fixture = (failure?: 'server' | 'membership' | 'channels' | 'outbox') => {
     },
   };
   const repository = {
+    listForUser: async () => [],
     transaction: async <T>(
       work: (repository: typeof transactionRepository, outbox: typeof outbox) => Promise<T>,
     ) => {
@@ -55,6 +56,51 @@ const fixture = (failure?: 'server' | 'membership' | 'channels' | 'outbox') => {
 
   return { service: new ServersService(repository), calls, events, transactionRepository };
 };
+
+test('ServersService returns only the persisted server projection', async () => {
+  const calls: string[] = [];
+  const repository = {
+    listForUser: async (userId: string) => {
+      calls.push(userId);
+      return [
+        {
+          server: {
+            id: serverId,
+            name: 'Engineering',
+            iconUrl: null,
+            ownerId,
+          },
+        },
+        {
+          server: {
+            id: '11111111-1111-4111-8111-222222222222',
+            name: 'Community',
+            iconUrl: 'https://media.discordia.test/community.png',
+            ownerId: '22222222-2222-4222-8222-999999999999',
+          },
+        },
+      ];
+    },
+  } as unknown as ServersRepository;
+
+  assert.deepEqual(await new ServersService(repository).listForUser(ownerId), {
+    data: [
+      { id: serverId, name: 'Engineering', iconUrl: null, ownerId },
+      {
+        id: '11111111-1111-4111-8111-222222222222',
+        name: 'Community',
+        iconUrl: 'https://media.discordia.test/community.png',
+        ownerId: '22222222-2222-4222-8222-999999999999',
+      },
+    ],
+  });
+  assert.deepEqual(calls, [ownerId]);
+});
+
+test('ServersService returns an empty data envelope for a user without memberships', async () => {
+  const repository = { listForUser: async () => [] } as unknown as ServersRepository;
+  assert.deepEqual(await new ServersService(repository).listForUser(ownerId), { data: [] });
+});
 
 test('ServersService creates the aggregate and exact initial events', async () => {
   const { service, calls, events, transactionRepository } = fixture();

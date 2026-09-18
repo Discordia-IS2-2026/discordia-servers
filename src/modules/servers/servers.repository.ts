@@ -30,6 +30,23 @@ export class ServersTransactionRepository {
 export class ServersRepository {
   constructor(private readonly db: PrismaClient) {}
 
+  listForUser(userId: string) {
+    return this.db.membership.findMany({
+      where: { userId },
+      orderBy: [{ joinedAt: 'asc' }, { serverId: 'asc' }],
+      select: {
+        server: {
+          select: {
+            id: true,
+            name: true,
+            iconUrl: true,
+            ownerId: true,
+          },
+        },
+      },
+    });
+  }
+
   transaction<T>(
     work: (repository: ServersTransactionRepository, outbox: OutboxEventRepository) => Promise<T>,
   ): Promise<T> {

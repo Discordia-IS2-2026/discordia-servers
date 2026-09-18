@@ -145,6 +145,30 @@ export const openapi = {
         },
       },
     },
+    '/servers/me': {
+      get: {
+        tags: ['Servidores'],
+        operationId: 'listCurrentUserServers',
+        summary: 'Listar los servidores del usuario actual',
+        description:
+          'Obtiene únicamente los servidores vinculados al usuario autenticado mediante Membership. Se ordenan por fecha de incorporación ascendente y serverId ascendente. Esta consulta no tiene paginación por decisión del alcance actual.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '200': {
+            description: 'Listado de servidores; data queda vacío si no existen memberships',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/ServerList' } },
+            },
+          },
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/servers/{serverId}/channels': {
       get: {
         tags: ['Canales'],
@@ -442,6 +466,86 @@ export const openapi = {
         },
       },
     },
+    '/invites/{code}/join': {
+      post: {
+        tags: ['Invitaciones'],
+        operationId: 'joinServerByInvitation',
+        summary: 'Unirse a un servidor mediante una invitación',
+        description:
+          'Bloquea únicamente la invitación consumida, valida su disponibilidad y crea atómicamente la Membership, el incremento de uses y membership.added. Repetir el join de un miembro existente devuelve alreadyMember=true sin consumir otro uso, incluso si luego la invitación expiró, fue revocada o se agotó. Los bans prevalecen; la implementación actual de ServerBanChecker nunca bloquea y es temporal.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'code',
+            in: 'path',
+            required: true,
+            description: 'Código bearer base64url de 32 caracteres.',
+            schema: {
+              type: 'string',
+              minLength: 32,
+              maxLength: 32,
+              pattern: '^[A-Za-z0-9_-]{32}$',
+            },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Ingreso realizado o Membership ya existente',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/JoinInvitation' } },
+            },
+          },
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '403': errorResponse('El usuario está baneado del servidor'),
+          '404': errorResponse('Invitación inválida o no disponible'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '409': errorResponse('Un recurso relacionado cambió durante la operación'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/invites/{code}': {
+      get: {
+        tags: ['Invitaciones'],
+        operationId: 'previewInvitation',
+        summary: 'Consultar una invitación sin consumirla',
+        description:
+          'Requiere identidad y devuelve solamente datos públicos mínimos del servidor. No incrementa uses, no crea Membership, no escribe outbox y no bloquea la invitación. El POST de join vuelve a validar bajo FOR UPDATE y es la autoridad final: una preview válida puede dejar de estar disponible antes del join.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'code',
+            in: 'path',
+            required: true,
+            description: 'Código bearer base64url de 32 caracteres.',
+            schema: {
+              type: 'string',
+              minLength: 32,
+              maxLength: 32,
+              pattern: '^[A-Za-z0-9_-]{32}$',
+            },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Preview mínima de una invitación disponible',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/InvitationPreview' } },
+            },
+          },
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '404': errorResponse('Invitación inválida o no disponible'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
   },
   components: {
     securitySchemes: {
@@ -484,6 +588,28 @@ export const openapi = {
           ownerId: { type: 'string', format: 'uuid' },
           createdAt: { type: 'string', format: 'date-time' },
           updatedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      ServerListItem: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'name', 'iconUrl', 'ownerId'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          iconUrl: { type: 'string', nullable: true },
+          ownerId: { type: 'string', format: 'uuid' },
+        },
+      },
+      ServerList: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['data'],
+        properties: {
+          data: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/ServerListItem' },
+          },
         },
       },
       UpdateChannel: {
@@ -594,6 +720,29 @@ export const openapi = {
           uses: { type: 'integer', minimum: 0 },
           revokedAt: { type: 'string', format: 'date-time', nullable: true },
           createdAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      InvitationPreview: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['serverId', 'serverName', 'serverIconUrl'],
+        properties: {
+          serverId: { type: 'string', format: 'uuid' },
+          serverName: { type: 'string' },
+          serverIconUrl: { type: 'string', nullable: true },
+        },
+      },
+      JoinInvitation: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['serverId', 'alreadyMember'],
+        properties: {
+          serverId: { type: 'string', format: 'uuid' },
+          alreadyMember: {
+            type: 'boolean',
+            description:
+              'True cuando la Membership ya existía y no se consumió otro uso ni se emitió otro evento.',
+          },
         },
       },
       ProblemDetails: {
