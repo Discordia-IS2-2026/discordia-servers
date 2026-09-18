@@ -78,6 +78,25 @@ export class InvitationsTransactionRepository {
 export class InvitationsRepository {
   constructor(private readonly db: PrismaClient) {}
 
+  findPreviewByCode(code: string) {
+    return this.db.invitation.findUnique({
+      where: { code },
+      select: {
+        expiresAt: true,
+        maxUses: true,
+        uses: true,
+        revokedAt: true,
+        server: {
+          select: {
+            id: true,
+            name: true,
+            iconUrl: true,
+          },
+        },
+      },
+    });
+  }
+
   async serverExists(serverId: string): Promise<boolean> {
     return (
       (await this.db.server.findUnique({ where: { id: serverId }, select: { id: true } })) !== null

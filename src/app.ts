@@ -29,6 +29,11 @@ export const createApp = (
       const pathname = requestPathname(req);
       if (await serveDocs(req, res, pathname)) return;
 
+      if (/^\/servers\/me\/?$/.test(pathname)) {
+        await serversController.listCurrentUser(req, res);
+        return;
+      }
+
       if (/^\/servers\/?$/.test(pathname)) {
         await serversController.create(req, res);
         return;
@@ -37,6 +42,12 @@ export const createApp = (
       const invitationJoinRoute = /^\/invites\/([^/]+)\/join\/?$/.exec(pathname);
       if (invitationJoinRoute) {
         await invitationsController.join(req, res, invitationJoinRoute[1]);
+        return;
+      }
+
+      const invitationPreviewRoute = /^\/invites\/([^/]+)\/?$/.exec(pathname);
+      if (invitationPreviewRoute) {
+        await invitationsController.preview(req, res, invitationPreviewRoute[1]);
         return;
       }
 

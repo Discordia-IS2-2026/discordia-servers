@@ -7,6 +7,7 @@ import type {
   MembershipAddedEvent,
 } from '../outbox/domain-event.js';
 import type { CreateInvitationDto } from './dtos/create-invitation.dto.js';
+import type { InvitationPreviewResponseDto } from './dtos/invitation-preview-response.dto.js';
 import type { InvitationResponseDto } from './dtos/invitation-response.dto.js';
 import type { JoinInvitationResponseDto } from './dtos/join-invitation-response.dto.js';
 import type { InvitationCodeGenerator } from './invitation-code-generator.js';
@@ -46,6 +47,19 @@ export class InvitationsService {
     private readonly banChecker: ServerBanChecker,
     private readonly now: () => Date = () => new Date(),
   ) {}
+
+  async preview(code: string): Promise<InvitationPreviewResponseDto> {
+    const invitation = await this.repository.findPreviewByCode(code);
+    if (!invitation || !isInvitationActive(invitation, this.now())) {
+      throw new NotFoundError('invitation is invalid or unavailable');
+    }
+
+    return {
+      serverId: invitation.server.id,
+      serverName: invitation.server.name,
+      serverIconUrl: invitation.server.iconUrl,
+    };
+  }
 
   async create(
     serverId: string,

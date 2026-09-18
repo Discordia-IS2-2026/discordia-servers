@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { InitialServerDomainEvent } from '../outbox/domain-event.js';
 import type { CreateServerDto } from './dtos/create-server.dto.js';
+import type { ServerListResponseDto } from './dtos/server-list-response.dto.js';
 import type { ServerResponseDto } from './dtos/server-response.dto.js';
 import type { DefaultChannelData, ServersRepository } from './servers.repository.js';
 
@@ -11,6 +12,11 @@ const DEFAULT_CHANNELS: readonly DefaultChannelData[] = [
 
 export class ServersService {
   constructor(private readonly repository: ServersRepository) {}
+
+  async listForUser(userId: string): Promise<ServerListResponseDto> {
+    const memberships = await this.repository.listForUser(userId);
+    return { data: memberships.map(({ server }) => server) };
+  }
 
   create(userId: string, input: CreateServerDto): Promise<ServerResponseDto> {
     return this.repository.transaction(async (repository, outbox) => {

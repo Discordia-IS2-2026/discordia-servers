@@ -99,11 +99,17 @@ test('HTTP request logging uses safe transversal fields', async (t) => {
     method: 'POST',
   });
   assert.equal(response.status, 200);
-  assert.equal(logs.length, 1);
+  const previewResponse = await fetch(`${baseUrl}/invites/preview-secret?token=query-secret`);
+  assert.equal(previewResponse.status, 200);
+  assert.equal(logs.length, 2);
   assert.equal(logs[0]?.method, 'POST');
   assert.equal(logs[0]?.path, '/invites/[REDACTED]/join');
   assert.equal(logs[0]?.statusCode, 200);
   assert.equal(typeof logs[0]?.durationMs, 'number');
+  assert.equal(logs[1]?.method, 'GET');
+  assert.equal(logs[1]?.path, '/invites/[REDACTED]');
+  assert.equal(logs[1]?.statusCode, 200);
   assert.equal(JSON.stringify(logs).includes('bearer-secret'), false);
+  assert.equal(JSON.stringify(logs).includes('preview-secret'), false);
   assert.equal(JSON.stringify(logs).includes('query-secret'), false);
 });

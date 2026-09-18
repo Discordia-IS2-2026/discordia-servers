@@ -84,6 +84,35 @@ Responde **201** con un DTO independiente de Prisma:
 
 Si se omite el ícono, `iconUrl` se devuelve como `null`.
 
+### Listar servidores del usuario actual
+
+```http
+GET /servers/me
+X-User-Id: <uuid>
+```
+
+La identidad se obtiene exclusivamente del contexto autenticado temporal; no
+se acepta un `userId` por path o query. Devuelve solamente servidores para los
+que existe una Membership del usuario:
+
+```json
+{
+  "data": [
+    {
+      "id": "uuid",
+      "name": "Mi servidor",
+      "iconUrl": null,
+      "ownerId": "uuid"
+    }
+  ]
+}
+```
+
+Sin memberships responde **200** con `{ "data": [] }`. El orden estable es
+`Membership.joinedAt ASC`, seguido por `serverId ASC`. No hay paginación por
+decisión del alcance actual. La consulta no modifica Membership ni genera
+eventos. Sin identidad responde **401** mediante Problem Details.
+
 ## Modelo `Server`
 
 - `id`: UUID generado por el servicio;
@@ -168,6 +197,43 @@ también se considera inválida.
 Crear y revocar persisten respectivamente `invitation.created` e
 `invitation.revoked` mediante la outbox, en la misma transacción que el cambio
 de negocio. El código bearer no se incluye en esos eventos.
+
+---
+
+### Preview de invitación
+
+```http
+GET /invites/{code}
+X-User-Id: <uuid>
+```
+
+Requiere identidad mediante el mecanismo temporal actual. El frontend debe
+redirigir a login cuando no haya sesión y regresar luego a esta preview. Sin
+identidad responde **401** mediante Problem Details.
+
+Una invitación disponible responde **200** con la proyección mínima:
+
+```json
+{
+  "serverId": "uuid",
+  "serverName": "Mi servidor",
+  "serverIconUrl": null
+}
+```
+
+No devuelve el código, usos, límite, creador ni información administrativa.
+Tampoco incrementa `uses`, crea Membership, escribe outbox, abre una
+transacción ni adquiere `FOR UPDATE`. Una invitación inexistente, malformada,
+revocada, expirada o agotada responde el mismo **404** genérico.
+
+La preview no reserva la invitación. Es correcto que ocurra esta secuencia:
+
+1. `GET /invites/{code}` indica que está disponible.
+2. Otro usuario consume el último uso.
+3. `POST /invites/{code}/join` responde que ya no está disponible.
+
+El `POST` de join siempre revalida dentro de su transacción y bajo row lock;
+por lo tanto es la autoridad final.
 
 ---
 

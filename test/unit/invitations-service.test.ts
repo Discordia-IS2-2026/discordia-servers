@@ -26,6 +26,13 @@ interface FixtureOptions {
   membershipCreated?: boolean;
   banned?: boolean;
   failJoinAt?: 'membership' | 'increment' | 'outbox';
+  previewInvitation?: {
+    expiresAt: Date | null;
+    maxUses: number | null;
+    uses: number;
+    revokedAt: Date | null;
+    server: { id: string; name: string; iconUrl: string | null };
+  } | null;
 }
 
 const fixture = (options: FixtureOptions = {}) => {
@@ -98,6 +105,18 @@ const fixture = (options: FixtureOptions = {}) => {
     },
   };
   const repository = {
+    findPreviewByCode: async () => {
+      calls.push('preview');
+      if (options.previewInvitation !== undefined) return options.previewInvitation;
+      if (!invitation) return null;
+      return {
+        expiresAt: invitation.expiresAt,
+        maxUses: invitation.maxUses,
+        uses: invitation.uses,
+        revokedAt: invitation.revokedAt,
+        server: { id: serverId, name: 'Engineering', iconUrl: null },
+      };
+    },
     serverExists: async () => {
       calls.push('serverExists');
       return options.serverExists ?? true;
@@ -145,6 +164,59 @@ const fixture = (options: FixtureOptions = {}) => {
     generated: () => generated,
   };
 };
+
+test('InvitationsService returns the minimal preview without opening a transaction', async () => {
+  const { service, calls, events } = fixture({
+    previewInvitation: {
+      expiresAt: null,
+      maxUses: 2,
+      uses: 1,
+      revokedAt: null,
+      server: {
+        id: serverId,
+        name: 'Engineering',
+        iconUrl: 'https://media.discordia.test/icon.png',
+      },
+    },
+  });
+
+  assert.deepEqual(await service.preview('a'.repeat(32)), {
+    serverId,
+    serverName: 'Engineering',
+    serverIconUrl: 'https://media.discordia.test/icon.png',
+  });
+  assert.deepEqual(calls, ['preview']);
+  assert.deepEqual(events, []);
+});
+
+test('InvitationsService hides every unavailable preview behind the same error', async (t) => {
+  const active = {
+    expiresAt: null,
+    maxUses: null,
+    uses: 0,
+    revokedAt: null,
+    server: { id: serverId, name: 'Engineering', iconUrl: null },
+  };
+  const cases = [
+    { name: 'missing', invitation: null },
+    { name: 'expired', invitation: { ...active, expiresAt: new Date(now) } },
+    { name: 'revoked', invitation: { ...active, revokedAt: new Date(now) } },
+    { name: 'uses exhausted', invitation: { ...active, maxUses: 1, uses: 1 } },
+  ];
+
+  for (const unavailable of cases) {
+    await t.test(unavailable.name, async () => {
+      const { service, calls, events } = fixture({ previewInvitation: unavailable.invitation });
+      await assert.rejects(
+        service.preview('a'.repeat(32)),
+        (error: unknown) =>
+          error instanceof NotFoundError && error.detail === 'invitation is invalid or unavailable',
+      );
+      assert.deepEqual(calls, ['preview']);
+      assert.deepEqual(events, []);
+    });
+  }
+});
 
 test('InvitationsService creates an invitation and an exact event without its bearer code', async () => {
   const { service, calls, events } = fixture();

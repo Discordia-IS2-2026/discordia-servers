@@ -32,6 +32,7 @@ los modelos. `app.ts` conecta las rutas HTTP con los casos de uso, los helpers
 de `src/http/` y el cliente compartido de Prisma.
 
 Además de `GET /livez` y `GET /readyz`, están implementados `POST /servers`,
+`GET /servers/me`, `GET /invites/:code`,
 `POST /servers/:serverId/channels`, `POST /servers/:serverId/invites`,
 `DELETE /servers/:serverId/invites/:invitationId` y `POST /invites/:code/join`.
 Sus contratos están documentados en

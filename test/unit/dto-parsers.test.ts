@@ -4,7 +4,7 @@ import { BadRequestError, NotFoundError } from '../../src/http/errors.js';
 import { parseCreateChannel } from '../../src/modules/channels/dtos/create-channel.dto.js';
 import { parseUpdateChannel } from '../../src/modules/channels/dtos/update-channel.dto.js';
 import { parseCreateInvitation } from '../../src/modules/invitations/dtos/create-invitation.dto.js';
-import { parseInvitationCode } from '../../src/modules/invitations/dtos/join-invitation.dto.js';
+import { parseInvitationCode } from '../../src/modules/invitations/dtos/invitation-code.dto.js';
 import { parseCreateServer } from '../../src/modules/servers/dtos/create-server.dto.js';
 import { SERVER_NAME_MAX_LENGTH } from '../../src/modules/servers/servers.constants.js';
 

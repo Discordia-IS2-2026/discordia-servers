@@ -135,6 +135,21 @@ test('built application serves critical flows through a real process and Postgre
     2,
   );
 
+  const ownerServersResponse = await request(`${baseUrl}/servers/me`, {
+    headers: { 'x-user-id': ownerId },
+  });
+  assert.equal(ownerServersResponse.status, 200);
+  assert.deepEqual(await ownerServersResponse.json(), {
+    data: [
+      {
+        id: createdServer.id,
+        name: createdServer.name,
+        iconUrl: createdServer.iconUrl,
+        ownerId,
+      },
+    ],
+  });
+
   const createInvitationResponse = await request(`${baseUrl}/servers/${createdServer.id}/invites`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-user-id': ownerId },
@@ -145,6 +160,20 @@ test('built application serves critical flows through a real process and Postgre
   assert.equal(
     (await prisma.invitation.findUniqueOrThrow({ where: { id: invitation.id } })).code,
     invitation.code,
+  );
+
+  const previewResponse = await request(`${baseUrl}/invites/${invitation.code}`, {
+    headers: { 'x-user-id': joiningUserId },
+  });
+  assert.equal(previewResponse.status, 200);
+  assert.deepEqual(await previewResponse.json(), {
+    serverId: createdServer.id,
+    serverName: createdServer.name,
+    serverIconUrl: createdServer.iconUrl,
+  });
+  assert.equal(
+    (await prisma.invitation.findUniqueOrThrow({ where: { id: invitation.id } })).uses,
+    0,
   );
 
   const joinResponse = await request(`${baseUrl}/invites/${invitation.code}/join`, {
@@ -189,6 +218,21 @@ test('built application serves critical flows through a real process and Postgre
     }),
     1,
   );
+
+  const joinedUserServersResponse = await request(`${baseUrl}/servers/me`, {
+    headers: { 'x-user-id': joiningUserId },
+  });
+  assert.equal(joinedUserServersResponse.status, 200);
+  assert.deepEqual(await joinedUserServersResponse.json(), {
+    data: [
+      {
+        id: createdServer.id,
+        name: createdServer.name,
+        iconUrl: createdServer.iconUrl,
+        ownerId,
+      },
+    ],
+  });
 
   const revokeResponse = await request(
     `${baseUrl}/servers/${createdServer.id}/invites/${invitation.id}`,
