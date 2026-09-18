@@ -58,6 +58,7 @@ test('Swagger documentation is available without database access', async (t) => 
   assert.equal(spec.components.schemas.CreateServer.properties.iconUrl.format, undefined);
   assert.ok(spec.components.schemas.Server.required.includes('iconUrl'));
   assert.ok(spec.paths['/servers/{serverId}/channels/{channelId}'].patch.responses['403']);
+  assert.equal(spec.paths['/servers/{serverId}/channels/{channelId}'].get, undefined);
   assert.equal(spec.components.schemas.UpdateChannel.minProperties, 1);
   assert.deepEqual(spec.components.schemas.CreateChannel.required, ['name', 'type']);
   assert.equal(spec.components.securitySchemes.MockUserId.name, 'X-User-Id');

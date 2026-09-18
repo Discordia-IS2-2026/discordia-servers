@@ -268,30 +268,6 @@ export const openapi = {
       },
     },
     '/servers/{serverId}/channels/{channelId}': {
-      get: {
-        tags: ['Canales'],
-        operationId: 'getChannel',
-        summary: 'Consultar un canal',
-        description: 'Disponible para el propietario y los miembros del servidor.',
-        security: [{ MockUserId: [] }],
-        parameters: ['serverId', 'channelId'].map((name) => ({
-          name,
-          in: 'path',
-          required: true,
-          schema: { type: 'string', format: 'uuid' },
-        })),
-        responses: {
-          '200': {
-            description: 'Canal consultado',
-            content: { 'application/json': { schema: { $ref: '#/components/schemas/Channel' } } },
-          },
-          '400': errorResponse('UUID inválido'),
-          '401': errorResponse('X-User-Id ausente o inválido'),
-          '403': errorResponse('El usuario no pertenece al servidor'),
-          '404': errorResponse('Servidor o canal inexistente en ese servidor'),
-          '500': errorResponse('Error interno'),
-        },
-      },
       patch: {
         tags: ['Canales'],
         operationId: 'updateChannel',
@@ -322,7 +298,7 @@ export const openapi = {
           '404': errorResponse('Servidor o canal inexistente en ese servidor'),
           '405': {
             ...errorResponse('Método no permitido'),
-            headers: { Allow: { schema: { type: 'string', enum: ['GET, PATCH, DELETE'] } } },
+            headers: { Allow: { schema: { type: 'string', enum: ['PATCH, DELETE'] } } },
           },
           '409': errorResponse('Nombre duplicado en la categoría'),
           '413': errorResponse('Cuerpo mayor a 16 KiB'),
@@ -364,7 +340,7 @@ export const openapi = {
           '404': errorResponse('Servidor o canal inexistente en ese servidor'),
           '405': {
             ...errorResponse('Método no permitido'),
-            headers: { Allow: { schema: { type: 'string', enum: ['GET, PATCH, DELETE'] } } },
+            headers: { Allow: { schema: { type: 'string', enum: ['PATCH, DELETE'] } } },
           },
           '413': errorResponse('Cuerpo mayor a 16 KiB'),
           '415': errorResponse('Content-Type debe ser application/json'),

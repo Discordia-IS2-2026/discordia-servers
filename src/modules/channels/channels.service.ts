@@ -36,22 +36,13 @@ export class ChannelsService {
     });
   }
 
-  read(
-    serverId: string,
-    userId: string,
-    channelId?: string,
-  ): Promise<ChannelResponseDto | ChannelResponseDto[]> {
+  list(serverId: string, userId: string): Promise<ChannelResponseDto[]> {
     return this.repository.transaction(async (repository) => {
       if (!(await this.canViewChannels(repository, serverId, userId))) {
         throw new ForbiddenError('only server members can view channels');
       }
-      if (channelId === undefined) {
-        const channels = await repository.list(serverId);
-        return channels.map(toChannelResponse);
-      }
-      const channel = await repository.findChannel(channelId);
-      if (!channel || channel.serverId !== serverId) throw new NotFoundError('channel not found');
-      return toChannelResponse(channel);
+      const channels = await repository.list(serverId);
+      return channels.map(toChannelResponse);
     });
   }
 

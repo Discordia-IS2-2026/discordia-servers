@@ -147,7 +147,7 @@ test('PATCH channels HTTP contract', async (t) => {
       detail: 'method not allowed',
       instance: path,
     });
-    assert.equal(response.headers.get('allow'), 'GET, PATCH, DELETE');
+    assert.equal(response.headers.get('allow'), 'PATCH, DELETE');
     await assertProblemDetails(
       await fetch(base + path, {
         method: 'PATCH',

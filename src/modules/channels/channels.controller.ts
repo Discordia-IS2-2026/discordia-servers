@@ -23,23 +23,17 @@ export class ChannelsController {
     sendJson(res, 200, result);
   }
 
-  async read(
+  async list(
     req: IncomingMessage,
     res: ServerResponse,
     serverId: string | undefined,
-    channelId?: string,
   ): Promise<void> {
     if (req.method !== 'GET') {
-      throw new MethodNotAllowedError(
-        channelId === undefined ? ['GET', 'POST'] : ['GET', 'PATCH', 'DELETE'],
-      );
+      throw new MethodNotAllowedError(['GET', 'POST']);
     }
 
     if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
-    if (channelId !== undefined && !isUuid(channelId)) {
-      throw new BadRequestError('channelId must be a UUID');
-    }
-    const result = await this.service.read(serverId, getUserId(req.headers), channelId);
+    const result = await this.service.list(serverId, getUserId(req.headers));
     res.setHeader('Cache-Control', 'private, no-store');
     sendJson(res, 200, result);
   }
@@ -51,7 +45,7 @@ export class ChannelsController {
     channelId: string | undefined,
   ): Promise<void> {
     if (req.method !== 'DELETE') {
-      throw new MethodNotAllowedError(['GET', 'PATCH', 'DELETE']);
+      throw new MethodNotAllowedError(['PATCH', 'DELETE']);
     }
 
     if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
@@ -80,7 +74,7 @@ export class ChannelsController {
     channelId: string | undefined,
   ): Promise<void> {
     if (req.method !== 'PATCH') {
-      throw new MethodNotAllowedError(['GET', 'PATCH', 'DELETE']);
+      throw new MethodNotAllowedError(['PATCH', 'DELETE']);
     }
     if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
     if (!isUuid(channelId)) throw new BadRequestError('channelId must be a UUID');

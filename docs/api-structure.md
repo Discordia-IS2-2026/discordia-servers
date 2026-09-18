@@ -37,7 +37,7 @@ Además de `GET /livez` y `GET /readyz`, están implementados `POST /servers`,
 `GET /internal/channels/:channelId/membership?userId=:userId`,
 `GET /servers/me`, `GET /invites/:code`,
 `POST /servers/:serverId/channels`, `GET /servers/:serverId/channels`,
-`GET /servers/:serverId/channels/:channelId`, `PATCH /servers/:serverId/channels/:channelId`,
+`PATCH /servers/:serverId/channels/:channelId`,
 `DELETE /servers/:serverId/channels/:channelId`, `POST /servers/:serverId/invites`,
 `DELETE /servers/:serverId/invites/:invitationId` y `POST /invites/:code/join`.
 Sus contratos están documentados en

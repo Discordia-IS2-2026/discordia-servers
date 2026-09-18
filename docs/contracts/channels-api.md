@@ -24,18 +24,16 @@ La lectura de esta identidad está encapsulada para poder reemplazarla posterior
 - `GET /servers/{serverId}/channels`: devuelve `200` con un array de canales
   de texto y voz. Sin canales devuelve `[]`. Ordena por `categoryId` (sin
   categoría primero), luego por `position` y por `id` para desempatar.
-- `GET /servers/{serverId}/channels/{channelId}`: devuelve `200` con el canal.
 
-Ambas consultas requieren `X-User-Id`. El propietario y los miembros actuales
+La consulta requiere `X-User-Id`. El propietario y los miembros actuales
 del servidor pueden consultar todos sus canales. Solo el propietario puede
 crearlos; todavía no existen roles ni restricciones de visibilidad por canal.
 Un canal creado queda disponible en la siguiente consulta, sin suscripción
 ni actualización automática. Las respuestas usan `Cache-Control: private, no-store`.
 
 Errores: `400` para UUID inválido, `401` para identidad ausente o inválida,
-`403` para un usuario ajeno al servidor, `404` para servidor inexistente o
-canal inexistente o perteneciente a otro servidor, y `500` para error interno.
-La pertenencia se comprueba antes de consultar el canal individual.
+`403` para un usuario ajeno al servidor, `404` para servidor inexistente
+y `500` para error interno.
 
 La consulta puede utilizarse desde Swagger (`/docs`). El CA 1 queda cubierto
 en la API; el repositorio web aún no tiene una interfaz implementada.

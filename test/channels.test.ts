@@ -54,10 +54,6 @@ test('POST channels HTTP contract', async (t) => {
             internalField: 'must not be exposed',
           }));
       },
-      findUnique: async ({ where }: { where: { id: string } }) => {
-        if (readFailure) throw new Error('private database details');
-        return where.id === categoryId ? { id: categoryId, serverId: memberId } : null;
-      },
       findFirst: async ({
         where,
       }: {
@@ -191,7 +187,7 @@ test('POST channels HTTP contract', async (t) => {
   await t.test('read access validates identity, membership and resource boundaries', async () => {
     const get = (suffix: string, user?: string) =>
       fetch(url + suffix, { headers: user ? { 'x-user-id': user } : {} });
-    for (const suffix of ['', `/${categoryId}`]) {
+    for (const suffix of ['', '/']) {
       const instance = `/servers/${serverId}/channels${suffix}`;
       await assertProblemDetails(await get(suffix), {
         status: 401,
@@ -204,18 +200,14 @@ test('POST channels HTTP contract', async (t) => {
         instance,
       });
     }
-    for (const id of [categoryId, userId]) {
-      await assertProblemDetails(await get(`/${id}`, memberId), {
-        status: 404,
-        detail: 'channel not found',
-        instance: `/servers/${serverId}/channels/${id}`,
-      });
-    }
-    await assertProblemDetails(await get('/invalid', memberId), {
-      status: 400,
-      detail: 'channelId must be a UUID',
-      instance: `/servers/${serverId}/channels/invalid`,
-    });
+    await assertProblemDetails(
+      await fetch(url.replace(serverId, 'invalid'), { headers: { 'x-user-id': memberId } }),
+      {
+        status: 400,
+        detail: 'serverId must be a UUID',
+        instance: '/servers/invalid/channels',
+      },
+    );
     exists = false;
     await assertProblemDetails(await get('', memberId), {
       status: 404,
@@ -229,7 +221,7 @@ test('POST channels HTTP contract', async (t) => {
     async () => {
       readFailure = true;
       try {
-        for (const suffix of ['', `/${categoryId}`]) {
+        for (const suffix of ['', '/']) {
           const response = await fetch(`${url}${suffix}?token=private`, {
             headers: { 'x-user-id': memberId },
           });
@@ -242,6 +234,20 @@ test('POST channels HTTP contract', async (t) => {
         }
       } finally {
         readFailure = false;
+      }
+    },
+  );
+  await t.test(
+    'individual channel GET is unavailable and advertises only PATCH and DELETE',
+    async () => {
+      for (const suffix of [`/${categoryId}`, `/${categoryId}/`]) {
+        const response = await fetch(url + suffix, { headers: { 'x-user-id': memberId } });
+        await assertProblemDetails(response, {
+          status: 405,
+          detail: 'method not allowed',
+          instance: `/servers/${serverId}/channels${suffix}`,
+        });
+        assert.equal(response.headers.get('allow'), 'PATCH, DELETE');
       }
     },
   );

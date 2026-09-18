@@ -59,10 +59,6 @@ export const createApp = (
 
       const channelDetailRoute = /^\/servers\/([^/]+)\/channels\/([^/]+)\/?$/.exec(pathname);
       if (channelDetailRoute) {
-        if (req.method === 'GET') {
-          await channelsController.read(req, res, channelDetailRoute[1], channelDetailRoute[2]);
-          return;
-        }
         if (req.method === 'DELETE') {
           await channelsController.delete(req, res, channelDetailRoute[1], channelDetailRoute[2]);
           return;
@@ -74,7 +70,7 @@ export const createApp = (
       const channelRoute = /^\/servers\/([^/]+)\/channels\/?$/.exec(pathname);
       if (channelRoute) {
         if (req.method === 'GET') {
-          await channelsController.read(req, res, channelRoute[1]);
+          await channelsController.list(req, res, channelRoute[1]);
           return;
         }
         await channelsController.create(req, res, channelRoute[1]);
