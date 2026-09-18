@@ -28,12 +28,16 @@ test/
 ```
 
 Los módulos reutilizan los tipos generados por Prisma para evitar duplicar
-los modelos. `app.ts` conecta las rutas HTTP con los casos de uso, los helpers
+los modelos de persistencia. Los servicios de servidores y canales devuelven
+DTOs de respuesta explícitos, con fechas serializadas a ISO 8601 y únicamente
+los campos del contrato público. `app.ts` conecta las rutas HTTP con los casos de uso, los helpers
 de `src/http/` y el cliente compartido de Prisma.
 
 Además de `GET /livez` y `GET /readyz`, están implementados `POST /servers`,
 `GET /servers/me`, `GET /invites/:code`,
-`POST /servers/:serverId/channels`, `POST /servers/:serverId/invites`,
+`POST /servers/:serverId/channels`, `GET /servers/:serverId/channels`,
+`GET /servers/:serverId/channels/:channelId`, `PATCH /servers/:serverId/channels/:channelId`,
+`DELETE /servers/:serverId/channels/:channelId`, `POST /servers/:serverId/invites`,
 `DELETE /servers/:serverId/invites/:invitationId` y `POST /invites/:code/join`.
 Sus contratos están documentados en
 [servers-api.md](contracts/servers-api.md) y [channels-api.md](contracts/channels-api.md).

@@ -9,12 +9,37 @@ import { parseUpdateChannel } from './dtos/update-channel.dto.js';
 export class ChannelsController {
   constructor(private readonly service: ChannelsService) {}
 
+  async read(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+    channelId?: string,
+  ): Promise<void> {
+    if (req.method !== 'GET') {
+      throw new MethodNotAllowedError(
+        channelId === undefined ? ['GET', 'POST'] : ['GET', 'PATCH', 'DELETE'],
+      );
+    }
+
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    if (channelId !== undefined && !isUuid(channelId)) {
+      throw new BadRequestError('channelId must be a UUID');
+    }
+    const result = await this.service.read(serverId, getUserId(req.headers), channelId);
+    res.setHeader('Cache-Control', 'private, no-store');
+    sendJson(res, 200, result);
+  }
+
   async delete(
     req: IncomingMessage,
     res: ServerResponse,
     serverId: string | undefined,
     channelId: string | undefined,
-  ) {
+  ): Promise<void> {
+    if (req.method !== 'DELETE') {
+      throw new MethodNotAllowedError(['GET', 'PATCH', 'DELETE']);
+    }
+
     if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
     if (!isUuid(channelId)) throw new BadRequestError('channelId must be a UUID');
     const userId = getUserId(req.headers);
@@ -39,9 +64,9 @@ export class ChannelsController {
     res: ServerResponse,
     serverId: string | undefined,
     channelId: string | undefined,
-  ) {
+  ): Promise<void> {
     if (req.method !== 'PATCH') {
-      throw new MethodNotAllowedError(['PATCH', 'DELETE']);
+      throw new MethodNotAllowedError(['GET', 'PATCH', 'DELETE']);
     }
     if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
     if (!isUuid(channelId)) throw new BadRequestError('channelId must be a UUID');
@@ -51,9 +76,13 @@ export class ChannelsController {
     sendJson(res, 200, channel);
   }
 
-  async create(req: IncomingMessage, res: ServerResponse, serverId: string | undefined) {
+  async create(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+  ): Promise<void> {
     if (req.method !== 'POST') {
-      throw new MethodNotAllowedError(['POST']);
+      throw new MethodNotAllowedError(['GET', 'POST']);
     }
     if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
     const userId = getUserId(req.headers);

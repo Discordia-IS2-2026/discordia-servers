@@ -26,6 +26,7 @@ test('PATCH channels HTTP contract', async (t) => {
     type: 'TEXT',
     categoryId: null,
     position: 0,
+    createdAt: new Date('2026-09-15T00:00:00Z'),
   };
   const tx = {
     $queryRaw: async () => [],
@@ -73,6 +74,7 @@ test('PATCH channels HTTP contract', async (t) => {
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), {
       ...channel,
+      createdAt: channel.createdAt.toISOString(),
       name: 'announcements',
       topic: 'News for everyone',
     });
@@ -139,13 +141,13 @@ test('PATCH channels HTTP contract', async (t) => {
     serverExists = true;
   });
   await t.test('handles invalid HTTP requests and hides unexpected errors', async () => {
-    const response = await fetch(base + path);
+    const response = await fetch(base + path, { method: 'PUT' });
     await assertProblemDetails(response, {
       status: 405,
       detail: 'method not allowed',
       instance: path,
     });
-    assert.equal(response.headers.get('allow'), 'PATCH, DELETE');
+    assert.equal(response.headers.get('allow'), 'GET, PATCH, DELETE');
     await assertProblemDetails(
       await fetch(base + path, {
         method: 'PATCH',

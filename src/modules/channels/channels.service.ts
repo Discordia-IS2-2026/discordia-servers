@@ -5,13 +5,35 @@ import {
   NotFoundError,
 } from '../../http/errors.js';
 import type { ChannelsRepository } from './channels.repository.js';
+import { toChannelResponse, type ChannelResponseDto } from './dtos/channel-response.dto.js';
 import type { CreateChannelInput } from './dtos/create-channel.dto.js';
 import type { UpdateChannelInput } from './dtos/update-channel.dto.js';
 
 export class ChannelsService {
   constructor(private readonly repository: ChannelsRepository) {}
 
-  delete(serverId: string, channelId: string, userId: string) {
+  read(
+    serverId: string,
+    userId: string,
+    channelId?: string,
+  ): Promise<ChannelResponseDto | ChannelResponseDto[]> {
+    return this.repository.transaction(async (repository) => {
+      const server = await repository.findServer(serverId);
+      if (!server) throw new NotFoundError('server not found');
+      if (server.ownerId !== userId && !(await repository.findMembership(serverId, userId))) {
+        throw new ForbiddenError('only server members can view channels');
+      }
+      if (channelId === undefined) {
+        const channels = await repository.list(serverId);
+        return channels.map(toChannelResponse);
+      }
+      const channel = await repository.findChannel(channelId);
+      if (!channel || channel.serverId !== serverId) throw new NotFoundError('channel not found');
+      return toChannelResponse(channel);
+    });
+  }
+
+  delete(serverId: string, channelId: string, userId: string): Promise<void> {
     return this.repository.transaction(async (repository) => {
       await repository.lockServer(serverId);
       const server = await repository.findServer(serverId);
@@ -28,7 +50,12 @@ export class ChannelsService {
     });
   }
 
-  update(serverId: string, channelId: string, userId: string, input: UpdateChannelInput) {
+  update(
+    serverId: string,
+    channelId: string,
+    userId: string,
+    input: UpdateChannelInput,
+  ): Promise<ChannelResponseDto> {
     return this.repository.transaction(async (repository) => {
       await repository.lockServer(serverId);
       const server = await repository.findServer(serverId);
@@ -47,11 +74,11 @@ export class ChannelsService {
           throw new ConflictError('a channel with this name already exists in this category');
         }
       }
-      return repository.update(channelId, input);
+      return toChannelResponse(await repository.update(channelId, input));
     });
   }
 
-  create(serverId: string, userId: string, input: CreateChannelInput) {
+  create(serverId: string, userId: string, input: CreateChannelInput): Promise<ChannelResponseDto> {
     return this.repository.transaction(async (repository) => {
       await repository.lockServer(serverId);
       const server = await repository.findServer(serverId);
@@ -75,7 +102,7 @@ export class ChannelsService {
         throw new BadRequestError(`position must be between 0 and ${endPosition}`);
       }
       if (position < endPosition) await repository.shiftPositions(group, position);
-      return repository.create(serverId, input, position);
+      return toChannelResponse(await repository.create(serverId, input, position));
     });
   }
 }
