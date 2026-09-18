@@ -34,6 +34,7 @@ los campos del contrato público. `app.ts` conecta las rutas HTTP con los casos 
 de `src/http/` y el cliente compartido de Prisma.
 
 Además de `GET /livez` y `GET /readyz`, están implementados `POST /servers`,
+`GET /internal/channels/:channelId/membership?userId=:userId`,
 `POST /servers/:serverId/channels`, `GET /servers/:serverId/channels`,
 `GET /servers/:serverId/channels/:channelId`, `PATCH /servers/:serverId/channels/:channelId`,
 `DELETE /servers/:serverId/channels/:channelId`, `POST /servers/:serverId/invites` y

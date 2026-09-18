@@ -4,7 +4,11 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../../http/errors.js';
-import type { ChannelsRepository } from './channels.repository.js';
+import type { ChannelsRepository, ChannelsTransactionRepository } from './channels.repository.js';
+import type {
+  CheckMembershipInput,
+  CheckMembershipResponseDto,
+} from './dtos/check-membership.dto.js';
 import { toChannelResponse, type ChannelResponseDto } from './dtos/channel-response.dto.js';
 import type { CreateChannelInput } from './dtos/create-channel.dto.js';
 import type { UpdateChannelInput } from './dtos/update-channel.dto.js';
@@ -12,15 +16,33 @@ import type { UpdateChannelInput } from './dtos/update-channel.dto.js';
 export class ChannelsService {
   constructor(private readonly repository: ChannelsRepository) {}
 
+  private async canViewChannels(
+    repository: ChannelsTransactionRepository,
+    serverId: string,
+    userId: string,
+  ): Promise<boolean> {
+    const server = await repository.findServer(serverId);
+    if (!server) throw new NotFoundError('server not found');
+    return (
+      server.ownerId === userId || (await repository.findMembership(serverId, userId)) !== null
+    );
+  }
+
+  checkMembership(input: CheckMembershipInput): Promise<CheckMembershipResponseDto> {
+    return this.repository.transaction(async (repository) => {
+      const channel = await repository.findChannel(input.channelId);
+      if (!channel) throw new NotFoundError('channel not found');
+      return { allowed: await this.canViewChannels(repository, channel.serverId, input.userId) };
+    });
+  }
+
   read(
     serverId: string,
     userId: string,
     channelId?: string,
   ): Promise<ChannelResponseDto | ChannelResponseDto[]> {
     return this.repository.transaction(async (repository) => {
-      const server = await repository.findServer(serverId);
-      if (!server) throw new NotFoundError('server not found');
-      if (server.ownerId !== userId && !(await repository.findMembership(serverId, userId))) {
+      if (!(await this.canViewChannels(repository, serverId, userId))) {
         throw new ForbiddenError('only server members can view channels');
       }
       if (channelId === undefined) {

@@ -29,6 +29,12 @@ export const createApp = (
       const pathname = requestPathname(req);
       if (await serveDocs(req, res, pathname)) return;
 
+      const membershipRoute = /^\/internal\/channels\/([^/]+)\/membership\/?$/.exec(pathname);
+      if (membershipRoute) {
+        await channelsController.checkMembership(req, res, membershipRoute[1]);
+        return;
+      }
+
       if (/^\/servers\/?$/.test(pathname)) {
         await serversController.create(req, res);
         return;

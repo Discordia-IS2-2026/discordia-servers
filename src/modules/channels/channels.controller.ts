@@ -3,11 +3,25 @@ import { BadRequestError, MethodNotAllowedError } from '../../http/errors.js';
 import { getUserId, isUuid } from '../../http/identity.js';
 import { readJson, sendJson } from '../../http/json.js';
 import type { ChannelsService } from './channels.service.js';
+import { parseCheckMembership } from './dtos/check-membership.dto.js';
 import { parseCreateChannel } from './dtos/create-channel.dto.js';
 import { parseUpdateChannel } from './dtos/update-channel.dto.js';
 
 export class ChannelsController {
   constructor(private readonly service: ChannelsService) {}
+
+  async checkMembership(
+    req: IncomingMessage,
+    res: ServerResponse,
+    channelId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'GET') throw new MethodNotAllowedError(['GET']);
+    const query = new URL(req.url ?? '/', 'http://localhost').searchParams;
+    const input = parseCheckMembership(channelId, query);
+    const result = await this.service.checkMembership(input);
+    res.setHeader('Cache-Control', 'private, no-store');
+    sendJson(res, 200, result);
+  }
 
   async read(
     req: IncomingMessage,

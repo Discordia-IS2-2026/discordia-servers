@@ -31,6 +31,61 @@ export const openapi = {
   servers: [{ url: '/', description: 'Servidor actual' }],
   tags: [{ name: 'Servidores' }, { name: 'Canales' }, { name: 'Invitaciones' }, { name: 'Salud' }],
   paths: {
+    '/internal/channels/{channelId}/membership': {
+      get: {
+        tags: ['Canales'],
+        operationId: 'checkChannelMembership',
+        summary: 'Comprobar acceso de un usuario a un canal',
+        description:
+          'Consulta interna para Messaging. userId es el usuario consultado, no la identidad del servicio llamante. Permite propietario o miembro del servidor, para TEXT y VOICE. Sin autenticación entre servicios por ahora: debe quedar restringida a la red interna y no exponerse mediante el Gateway público. Ante errores, Messaging debe denegar el acceso.',
+        security: [],
+        parameters: [
+          {
+            name: 'channelId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'userId',
+            in: 'query',
+            required: true,
+            description: 'Un único UUID; no se admiten parámetros adicionales.',
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description:
+              'Resultado de la consulta. allowed=false si el usuario no pertenece al servidor.',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['allowed'],
+                  properties: { allowed: { type: 'boolean' } },
+                },
+                examples: {
+                  member: { value: { allowed: true } },
+                  outsider: { value: { allowed: false } },
+                },
+              },
+            },
+          },
+          '400': errorResponse('UUID o query inválidos'),
+          '404': errorResponse('Canal o servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/livez': {
       get: {
         tags: ['Salud'],

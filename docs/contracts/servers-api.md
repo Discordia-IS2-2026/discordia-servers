@@ -223,7 +223,7 @@ Solo el owner actual puede iniciar la transferencia.
 
 ## Endpoint interno de membresía
 
-Contrato inicial sujeto a coordinación con el responsable de canales/messaging:
+Endpoint implementado para la integración con Messaging:
 
 ```http
 GET /internal/channels/{channelId}/membership?userId={userId}
@@ -237,7 +237,34 @@ Respuesta permitida:
 }
 ```
 
-Este endpoint será consumido por `discordia-messaging` para validar acceso al canal.
+Devuelve `200` con `allowed: true` si el usuario es propietario o miembro del
+servidor al que pertenece el canal. Para usuarios ajenos devuelve `200` con
+`allowed: false`. Consulta la membresía actual sin caché, con
+`Cache-Control: private, no-store`. Comparte la regla de acceso de las consultas
+públicas de canales. Aplica a `TEXT` y `VOICE`; no comprueba permisos de envío de
+mensajes ni garantiza acceso futuro después de una baja o eliminación.
+
+`channelId` y `userId` deben ser UUID. `userId` debe aparecer exactamente una vez;
+no se aceptan parámetros adicionales. No requiere cuerpo ni `X-User-Id`: el
+usuario consultado se toma exclusivamente de la query.
+
+Errores mediante las abstracciones HTTP compartidas y Problem Details:
+
+- `400`: identificadores o query inválidos.
+- `404`: canal o servidor inexistente.
+- `405`: método distinto de GET, con `Allow: GET`.
+- `500`: error interno, sin exponer detalles de persistencia.
+
+Messaging debe habilitar el acceso únicamente ante `200` con `allowed: true`.
+Un timeout o error no equivale a una autorización.
+
+**Autenticación pendiente:** todavía no se autentica al servicio llamante. El
+prefijo `/internal` no impone aislamiento por sí solo. Este endpoint debe
+restringirse mediante la red interna y excluirse del Gateway público; antes de
+exponerlo fuera de ese entorno debe acordarse autenticación entre servicios.
+Messaging debe obtener `userId` de su identidad verificada, nunca del usuario
+arbitrario enviado por el cliente. El contrato debe coordinarse y versionarse
+en `discordia-docs` con los consumidores.
 
 La llamada es síncrona porque se necesita una respuesta inmediata antes de habilitar la conexión realtime.
 
