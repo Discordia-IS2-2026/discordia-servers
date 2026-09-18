@@ -11,6 +11,30 @@ const rejects = (parser: (body: unknown) => unknown, values: readonly unknown[])
   for (const value of values) assert.throws(() => parser(value), BadRequestError);
 };
 
+test('channel numeric positions reject non-finite values before JSON serialization', () => {
+  for (const position of [Number.NaN, Infinity, -Infinity]) {
+    assert.throws(
+      () => parseCreateChannel({ name: 'valid', type: 'TEXT', position }),
+      BadRequestError,
+    );
+  }
+});
+
+test('channel names preserve supported Unicode and nullable fields retain their meaning', () => {
+  for (const name of ['reunión', '日本語', '🎮 juegos', 'preguntas-y-respuestas', 'tema #1']) {
+    assert.equal(
+      parseCreateChannel({ name, type: 'TEXT', categoryId: null, position: 0 }).name,
+      name,
+    );
+    assert.deepEqual(parseUpdateChannel({ name, topic: null }), { name, topic: null });
+  }
+  assert.equal(
+    parseCreateChannel({ name: 'valid', type: 'TEXT', categoryId: null }).categoryId,
+    null,
+  );
+  assert.deepEqual(parseUpdateChannel({ topic: '' }), { topic: '' });
+});
+
 test('parseCreateServer trims valid fields and enforces exact boundaries', () => {
   const maximum = 's'.repeat(SERVER_NAME_MAX_LENGTH);
   assert.deepEqual(parseCreateServer({ name: ` ${maximum} ` }), {
