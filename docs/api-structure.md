@@ -14,7 +14,7 @@ src/
   modules/
     channels/
       index.ts            # Composition root de canales
-    categories/index.ts   # Tipo Category de Prisma
+    categories/          # Creación y listado de categorías con DTOs y autorización
     outbox/               # Eventos, repositorio transaccional y contrato de publisher
     invitations/          # Creación, revocación, validez y autorización temporal de invitaciones
     servers/              # Controller, service, repository, DTOs y composition root
@@ -34,6 +34,7 @@ los campos del contrato público. `app.ts` conecta las rutas HTTP con los casos 
 de `src/http/` y el cliente compartido de Prisma.
 
 Además de `GET /livez` y `GET /readyz`, están implementados `POST /servers`,
+`GET /servers/:serverId/categories`, `POST /servers/:serverId/categories`,
 `GET /internal/channels/:channelId/membership?userId=:userId`,
 `GET /servers/me`, `GET /invites/:code`,
 `POST /servers/:serverId/channels`, `GET /servers/:serverId/channels`,

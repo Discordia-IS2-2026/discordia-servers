@@ -53,7 +53,7 @@ export class ChannelsTransactionRepository {
     });
   }
 
-  update(channelId: string, input: UpdateChannelInput) {
+  update(channelId: string, input: UpdateChannelInput & { position?: number }) {
     return this.tx.channel.update({ where: { id: channelId }, data: input });
   }
 

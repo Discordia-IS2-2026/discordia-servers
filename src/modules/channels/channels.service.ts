@@ -78,14 +78,31 @@ export class ChannelsService {
       }
       const channel = await repository.findChannel(channelId);
       if (!channel || channel.serverId !== serverId) throw new NotFoundError('channel not found');
-      if (input.name !== undefined) {
+      const categoryId = input.categoryId === undefined ? channel.categoryId : input.categoryId;
+      const moving = categoryId !== channel.categoryId;
+      if (moving && categoryId !== null) {
+        const category = await repository.findCategory(categoryId);
+        if (!category || category.serverId !== serverId) {
+          throw new BadRequestError('category must belong to this server');
+        }
+      }
+      if (input.name !== undefined || moving) {
         const duplicate = await repository.findByName(
-          { serverId, categoryId: channel.categoryId },
-          input.name,
+          { serverId, categoryId },
+          input.name ?? channel.name,
         );
         if (duplicate && duplicate.id !== channelId) {
           throw new ConflictError('a channel with this name already exists in this category');
         }
+      }
+      if (moving) {
+        const position = ((await repository.maxPosition({ serverId, categoryId })) ?? -1) + 1;
+        if (position > 2147483647) throw new ConflictError('channel positions are exhausted');
+        await repository.closePositionGap(
+          { serverId, categoryId: channel.categoryId },
+          channel.position,
+        );
+        return toChannelResponse(await repository.update(channelId, { ...input, position }));
       }
       return toChannelResponse(await repository.update(channelId, input));
     });

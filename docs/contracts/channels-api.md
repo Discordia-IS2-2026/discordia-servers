@@ -19,7 +19,49 @@ La lectura de esta identidad está encapsulada para poder reemplazarla posterior
 
 ## Endpoints implementados
 
-### Consultar canales (CA 1)
+### Categorías y agrupación 
+
+`POST /servers/{serverId}/categories` recibe `{ "name": "Estudio" }` y devuelve
+`201` con `{ id, serverId, name, position, createdAt }`. Solo el propietario
+puede crear categorías. El nombre se recorta, admite de 1 a 100 caracteres y
+debe ser único por servidor (comparación sensible a mayúsculas). Se agrega al
+final; no acepta campos adicionales. Nombres inválidos devuelven `400` y
+duplicados `409`, sin cambios. La creación usa una transacción y bloqueo del
+servidor para serializar nombres y posiciones.
+
+`GET /servers/{serverId}/categories` devuelve un array con el mismo DTO,
+ordenado por posición e ID, incluyendo categorías vacías. Propietario y miembros
+pueden consultarlo. Sin categorías devuelve `[]`. Requiere `X-User-Id` y usa
+`Cache-Control: private, no-store`.
+
+Los errores usan Problem Details: `400` para datos inválidos, `401` para
+identidad inválida, `403` para acceso no permitido, `404` para servidor
+inexistente, `405` con `Allow: GET, POST` y `500` para errores internos.
+En POST también aplican `413` y `415`.
+
+Para mover un canal existente se utiliza el PATCH de canales:
+
+```json
+{ "categoryId": "uuid-de-la-categoria" }
+```
+
+La categoría debe existir en el mismo servidor. El propietario puede combinar
+el movimiento con cambios de nombre y tema en la misma petición. El canal se
+agrega al final del destino y se cierran las posiciones del origen. Si el nombre
+final ya existe en destino, devuelve `409` y revierte toda la operación. Una
+categoría ajena o inexistente devuelve `400`. Repetir la categoría actual no
+cambia la posición. Se conserva el ID y tipo del canal. Enviar
+`{ "categoryId": null }` lo devuelve al grupo sin categoría. Omitir el campo
+conserva la categoría actual. No se admite `position` en el PATCH.
+
+El cliente combina ambos listados: muestra primero los canales con
+`categoryId: null` en la sección general y luego las categorías según su
+`position`, agrupando los canales por `categoryId` y ordenándolos por su
+`position`. La sección general no es una categoría persistida. Los movimientos
+quedan disponibles para todos los miembros en la próxima consulta; no se
+implementan notificaciones en tiempo real ni pantallas web/mobile aquí.
+
+### Consultar canales 
 
 - `GET /servers/{serverId}/channels`: devuelve `200` con un array de canales
   de texto y voz. Sin canales devuelve `[]`. Ordena por `categoryId` (sin
@@ -75,7 +117,9 @@ Los demás usuarios reciben `403`; no se confía en permisos enviados en el cuer
 - Se requiere al menos uno de los campos; no se aceptan campos adicionales.
 - `name`: entre 1 y 100 caracteres después de quitar espacios externos.
 - `topic`: texto de hasta 1024 caracteres o `null`. `null` o `""` permiten quitar el tema.
-- Los campos omitidos se conservan, incluidos tipo, categoría y posición.
+- `categoryId`: UUID de una categoría del servidor o `null` para quitarla.
+- Los campos omitidos se conservan. Mover de categoría recalcula la posición;
+  el tipo no puede modificarse.
 - El nombre conserva la regla de unicidad por servidor y categoría.
 - Se responde `200` con el canal actualizado, incluido `topic`.
 - `400`: datos o UUID inválidos; `401`: identidad ausente o inválida;

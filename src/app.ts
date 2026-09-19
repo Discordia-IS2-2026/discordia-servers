@@ -8,6 +8,7 @@ import { withHttpHandling } from './http/request-handler.js';
 import { prisma } from './infra/database/prisma.js';
 import { loggerFor } from './logging/logger.js';
 import { createChannelsController } from './modules/channels/index.js';
+import { createCategoriesController } from './modules/categories/index.js';
 import {
   createInvitationsController,
   type InvitationsDependencies,
@@ -21,6 +22,7 @@ export const createApp = (
   invitationDependencies: InvitationsDependencies = {},
 ): http.Server => {
   const channelsController = createChannelsController(db);
+  const categoriesController = createCategoriesController(db);
   const invitationsController = createInvitationsController(db, invitationDependencies);
   const serversController = createServersController(db);
 
@@ -57,6 +59,12 @@ export const createApp = (
         return;
       }
 
+      const categoryRoute = /^\/servers\/([^/]+)\/categories\/?$/.exec(pathname);
+      if (categoryRoute) {
+        if (req.method === 'GET') await categoriesController.list(req, res, categoryRoute[1]);
+        else await categoriesController.create(req, res, categoryRoute[1]);
+        return;
+      }
       const channelDetailRoute = /^\/servers\/([^/]+)\/channels\/([^/]+)\/?$/.exec(pathname);
       if (channelDetailRoute) {
         if (req.method === 'DELETE') {

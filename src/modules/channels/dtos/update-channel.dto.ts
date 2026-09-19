@@ -1,8 +1,10 @@
 import { BadRequestError } from '../../../http/errors.js';
+import { isUuid } from '../../../http/identity.js';
 
 export interface UpdateChannelInput {
   name?: string;
   topic?: string | null;
+  categoryId?: string | null;
 }
 
 export const parseUpdateChannel = (body: unknown): UpdateChannelInput => {
@@ -11,10 +13,16 @@ export const parseUpdateChannel = (body: unknown): UpdateChannelInput => {
   }
   const data = body as Record<string, unknown>;
   const keys = Object.keys(data);
-  if (!keys.length || keys.some((key) => key !== 'name' && key !== 'topic')) {
-    throw new BadRequestError('body must contain name or topic and no unknown fields');
+  if (!keys.length || keys.some((key) => !['name', 'topic', 'categoryId'].includes(key))) {
+    throw new BadRequestError('body must contain name, topic or categoryId and no unknown fields');
   }
   const input: UpdateChannelInput = {};
+  if ('categoryId' in data) {
+    if (data.categoryId !== null && !isUuid(data.categoryId)) {
+      throw new BadRequestError('categoryId must be a UUID or null');
+    }
+    input.categoryId = data.categoryId as string | null;
+  }
   if ('name' in data) {
     if (typeof data.name !== 'string' || !data.name.trim() || data.name.trim().length > 100) {
       throw new BadRequestError('name must contain between 1 and 100 characters');

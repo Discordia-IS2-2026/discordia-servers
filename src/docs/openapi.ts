@@ -31,6 +31,83 @@ export const openapi = {
   servers: [{ url: '/', description: 'Servidor actual' }],
   tags: [{ name: 'Servidores' }, { name: 'Canales' }, { name: 'Invitaciones' }, { name: 'Salud' }],
   paths: {
+    '/servers/{serverId}/categories': {
+      get: {
+        tags: ['Canales'],
+        operationId: 'listCategories',
+        summary: 'Listar categorías del servidor',
+        description:
+          'Propietario y miembros pueden consultar categorías, incluso vacías, ordenadas por posición e ID. Combinar con GET de canales: categoryId identifica el grupo y null la sección general.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Categorías del servidor',
+            content: {
+              'application/json': {
+                schema: { type: 'array', items: { $ref: '#/components/schemas/Category' } },
+              },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('El usuario no pertenece al servidor'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, POST'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+      post: {
+        tags: ['Canales'],
+        operationId: 'createCategory',
+        summary: 'Crear una categoría',
+        description:
+          'Solo el propietario. Se agrega al final. Nombre de 1 a 100 caracteres sin espacios externos; único por servidor, distinguiendo mayúsculas.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/CreateCategory' } },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Categoría creada',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Category' } } },
+          },
+          '400': errorResponse('UUID o cuerpo inválidos'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el propietario puede crear categorías'),
+          '404': errorResponse('Servidor inexistente'),
+          '409': errorResponse('Nombre duplicado o posiciones agotadas'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, POST'] } } },
+          },
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/internal/channels/{channelId}/membership': {
       get: {
         tags: ['Canales'],
@@ -271,7 +348,7 @@ export const openapi = {
       patch: {
         tags: ['Canales'],
         operationId: 'updateChannel',
-        summary: 'Editar nombre y tema de un canal',
+        summary: 'Editar nombre, tema o categoría de un canal',
         description:
           'Solo el propietario del servidor puede editar el canal mientras no existan roles. Los campos omitidos se conservan. topic admite null o texto vacío para quitar el tema. Los nombres son únicos por servidor y categoría y distinguen mayúsculas.',
         security: [{ MockUserId: [] }],
@@ -284,7 +361,23 @@ export const openapi = {
         requestBody: {
           required: true,
           content: {
-            'application/json': { schema: { $ref: '#/components/schemas/UpdateChannel' } },
+            'application/json': {
+              schema: { $ref: '#/components/schemas/UpdateChannel' },
+              examples: {
+                editDetails: {
+                  summary: 'Editar nombre y tema',
+                  value: { name: 'anuncios', topic: 'Novedades del servidor' },
+                },
+                moveCategory: {
+                  summary: 'Mover a una categoría existente',
+                  value: { categoryId: '33333333-3333-4333-8333-333333333333' },
+                },
+                removeCategory: {
+                  summary: 'Quitar categoría (sección general)',
+                  value: { categoryId: null },
+                },
+              },
+            },
           },
         },
         responses: {
@@ -533,6 +626,24 @@ export const openapi = {
       },
     },
     schemas: {
+      CreateCategory: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name'],
+        properties: { name: { type: 'string', minLength: 1, maxLength: 100 } },
+      },
+      Category: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'serverId', 'name', 'position', 'createdAt'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          position: { type: 'integer', minimum: 0 },
+          createdAt: { type: 'string', format: 'date-time' },
+        },
+      },
       CreateServer: {
         type: 'object',
         additionalProperties: false,
@@ -595,6 +706,13 @@ export const openapi = {
         properties: {
           name: { type: 'string', minLength: 1, maxLength: 100 },
           topic: { type: 'string', nullable: true, maxLength: 1024 },
+          categoryId: {
+            type: 'string',
+            format: 'uuid',
+            nullable: true,
+            description:
+              'Categoría destino del mismo servidor; null quita la categoría. Agrega al final del destino y cierra el hueco de origen. Repetir la categoría conserva la posición. Si el nombre final ya existe en destino devuelve 409 sin cambios.',
+          },
         },
       },
       CreateChannel: {
