@@ -100,6 +100,7 @@ test('channel creation against PostgreSQL', async (t) => {
     async () => {
       const memberId = randomUUID();
       await prisma.membership.create({ data: { serverId, userId: memberId } });
+
       const headers = { 'x-user-id': memberId };
       const url = `${baseUrl}/servers/${serverId}/channels`;
       const response = await fetch(url, { headers });
@@ -294,6 +295,20 @@ test('channel creation against PostgreSQL', async (t) => {
       assert.equal(stored.topic, 'Shared topic');
       const memberId = randomUUID();
       await prisma.membership.create({ data: { serverId, userId: memberId } });
+      const assertListedTopic = async (expected: string | null) => {
+        for (const user of [ownerId, memberId]) {
+          const response = await fetch(`${baseUrl}/servers/${serverId}/channels`, {
+            headers: { 'x-user-id': user },
+          });
+          assert.equal(response.status, 200);
+          const channels = await response.json();
+          const listed = channels.find((row: { id: string }) => row.id === channel.id);
+          assert.ok(listed, 'edited channel must appear in the list');
+          assert.ok(Object.hasOwn(listed, 'topic'), 'topic must be present even when null');
+          assert.equal(listed.topic, expected);
+        }
+      };
+      await assertListedTopic('Shared topic');
       assert.equal((await edit({ topic: 'forbidden' }, memberId)).status, 403);
       assert.equal((await edit({ name: 'first', topic: 'rollback' })).status, 409);
       assert.deepEqual(
@@ -304,6 +319,9 @@ test('channel creation against PostgreSQL', async (t) => {
       const cleared = await prisma.channel.findUniqueOrThrow({ where: { id: channel.id } });
       assert.equal(cleared.topic, null);
       assert.equal(cleared.name, 'edited');
+      await assertListedTopic(null);
+      assert.equal((await edit({ topic: '' })).status, 200);
+      await assertListedTopic('');
 
       const second = await create({ name: 'editable-second', type: 'TEXT' });
       const responses = await Promise.all(
