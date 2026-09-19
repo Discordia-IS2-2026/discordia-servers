@@ -19,7 +19,7 @@ La lectura de esta identidad está encapsulada para poder reemplazarla posterior
 
 ## Endpoints implementados
 
-### Categorías y agrupación 
+### Categorías y agrupación
 
 `POST /servers/{serverId}/categories` recibe `{ "name": "Estudio" }` y devuelve
 `201` con `{ id, serverId, name, position, createdAt }`. Solo el propietario
@@ -61,7 +61,7 @@ El cliente combina ambos listados: muestra primero los canales con
 quedan disponibles para todos los miembros en la próxima consulta; no se
 implementan notificaciones en tiempo real ni pantallas web/mobile aquí.
 
-### Consultar canales 
+### Consultar canales
 
 - `GET /servers/{serverId}/channels`: devuelve `200` con un array de canales
   de texto y voz. Sin canales devuelve `[]`. Ordena por `categoryId` (sin
