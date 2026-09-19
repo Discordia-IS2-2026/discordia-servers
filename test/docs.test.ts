@@ -37,12 +37,22 @@ test('Swagger documentation is available without database access', async (t) => 
     '/readyz',
     '/servers',
     '/servers/me',
+    '/servers/{serverId}/categories',
     '/servers/{serverId}/channels',
     '/servers/{serverId}/channels/{channelId}',
     '/servers/{serverId}/invites',
     '/servers/{serverId}/invites/{invitationId}',
   ]);
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
+  assert.ok(spec.paths['/servers/{serverId}/categories'].get.responses['200']);
+  assert.ok(spec.paths['/servers/{serverId}/categories'].post.responses['201']);
+  assert.equal(spec.components.schemas.UpdateChannel.properties.categoryId.nullable, true);
+  assert.deepEqual(
+    spec.paths['/servers/{serverId}/channels/{channelId}'].patch.requestBody.content[
+      'application/json'
+    ].examples.removeCategory.value,
+    { categoryId: null },
+  );
   const membership = spec.paths['/internal/channels/{channelId}/membership'].get;
   assert.equal(membership.operationId, 'checkChannelMembership');
   assert.equal(

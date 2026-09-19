@@ -122,6 +122,13 @@ test('parseCreateChannel enforces names, channel types, positions and category I
 });
 
 test('parseUpdateChannel supports partial changes and exact topic boundaries', () => {
+  const categoryId = '33333333-3333-4333-8333-333333333333';
+  assert.deepEqual(parseUpdateChannel({ categoryId }), { categoryId });
+  assert.deepEqual(parseUpdateChannel({ categoryId: null }), { categoryId: null });
+  rejects(
+    parseUpdateChannel,
+    ['', ' ', false, 0, [], {}, 'invalid', undefined].map((categoryId) => ({ categoryId })),
+  );
   assert.deepEqual(parseUpdateChannel({ name: ` ${'n'.repeat(100)} ` }), {
     name: 'n'.repeat(100),
   });
