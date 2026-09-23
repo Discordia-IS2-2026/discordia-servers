@@ -68,8 +68,8 @@ const fixture = (options: FixtureOptions = {}) => {
       calls.push('find');
       return invitation;
     },
-    lockByCode: async () => {
-      calls.push('lock');
+    findByCode: async () => {
+      calls.push('findByCode');
       return invitation;
     },
     findMembership: async () => {
@@ -370,7 +370,7 @@ test('InvitationsService joins a server and emits the existing membership event'
   assert.deepEqual(response, { serverId, alreadyMember: false });
   assert.deepEqual(calls, [
     'transaction',
-    'lock',
+    'findByCode',
     'findMembership',
     'isBanned',
     'createMembership',
@@ -406,21 +406,21 @@ test('InvitationsService treats unavailable invitations uniformly without later 
     createdAt,
   };
   const cases: Array<{ name: string; invitation: Invitation | null; calls: string[] }> = [
-    { name: 'missing', invitation: null, calls: ['transaction', 'lock'] },
+    { name: 'missing', invitation: null, calls: ['transaction', 'findByCode'] },
     {
       name: 'expired',
       invitation: { ...active, expiresAt: new Date(now) },
-      calls: ['transaction', 'lock', 'findMembership'],
+      calls: ['transaction', 'findByCode', 'findMembership'],
     },
     {
       name: 'revoked',
       invitation: { ...active, revokedAt: new Date(now) },
-      calls: ['transaction', 'lock', 'findMembership'],
+      calls: ['transaction', 'findByCode', 'findMembership'],
     },
     {
       name: 'uses exhausted',
       invitation: { ...active, maxUses: 1, uses: 1 },
-      calls: ['transaction', 'lock', 'findMembership'],
+      calls: ['transaction', 'findByCode', 'findMembership'],
     },
   ];
 
@@ -454,7 +454,7 @@ test('InvitationsService returns an existing member without consuming the invita
     serverId,
     alreadyMember: true,
   });
-  assert.deepEqual(calls, ['transaction', 'lock', 'findMembership', 'isBanned']);
+  assert.deepEqual(calls, ['transaction', 'findByCode', 'findMembership', 'isBanned']);
   assert.deepEqual(events, []);
 });
 

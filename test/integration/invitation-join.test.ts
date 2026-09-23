@@ -155,8 +155,8 @@ test('invitation join against PostgreSQL', async (t) => {
 
     await assert.rejects(
       repository.transaction(async (transaction, outbox) => {
-        const locked = await transaction.lockByCode(code);
-        assert.ok(locked);
+        const found = await transaction.findByCode(code);
+        assert.ok(found);
         const { membership, created } = await transaction.createMembershipIfAbsent(
           server.id,
           userId,

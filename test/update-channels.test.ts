@@ -29,7 +29,6 @@ test('PATCH channels HTTP contract', async (t) => {
     createdAt: new Date('2026-09-15T00:00:00Z'),
   };
   const tx = {
-    $queryRaw: async () => [],
     server: { findUnique: async () => (serverExists ? { id: serverId, ownerId } : null) },
     channel: {
       findUnique: async ({ where }: { where: { id: string } }) =>

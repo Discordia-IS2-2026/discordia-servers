@@ -16,9 +16,11 @@ const { createApp } = await import('../src/app.js');
 test('global HTTP handling and health endpoints', async (t) => {
   let databaseReady = true;
   const db = {
-    $queryRaw: async () => {
-      if (!databaseReady) throw new Error('private database connection details');
-      return [{ '?column?': 1 }];
+    server: {
+      findFirst: async () => {
+        if (!databaseReady) throw new Error('private database connection details');
+        return null;
+      },
     },
   } as unknown as PrismaClient;
   const app = createApp(db);

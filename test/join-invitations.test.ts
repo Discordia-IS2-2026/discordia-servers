@@ -34,7 +34,6 @@ test('POST invitation join HTTP contract', async (t) => {
     createdAt: joinedAt,
   };
   const tx = {
-    $queryRaw: async () => [{ ...invitation, uses }],
     membership: {
       findUnique: async ({ where }: { where: { serverId_userId: { userId: string } } }) =>
         membership?.userId === where.serverId_userId.userId ? membership : null,
@@ -54,6 +53,7 @@ test('POST invitation join HTTP contract', async (t) => {
       },
     },
     invitation: {
+      findUnique: async () => ({ ...invitation, uses }),
       update: async () => {
         uses++;
         return { ...invitation, uses };

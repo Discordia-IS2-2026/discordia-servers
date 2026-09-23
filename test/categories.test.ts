@@ -20,7 +20,6 @@ test('categories HTTP contract', async (t) => {
   let transactions = 0;
   let exhausted = false;
   const tx = {
-    $queryRaw: async () => [],
     server: { findUnique: async () => (exists ? { id: serverId, ownerId } : null) },
     membership: {
       findUnique: async ({ where }: { where: { serverId_userId: { userId: string } } }) =>

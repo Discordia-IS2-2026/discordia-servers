@@ -57,10 +57,7 @@ test('PostgreSQL enforces domain constraints and transactional rollback', async 
   await t.test('Server.name rejects more than 100 characters in PostgreSQL itself', async () => {
     const id = randomUUID();
     await assert.rejects(
-      prisma.$executeRaw`
-        INSERT INTO "Server" ("id", "name", "ownerId", "updatedAt")
-        VALUES (${id}, ${'s'.repeat(101)}, ${randomUUID()}, NOW())
-      `,
+      prisma.server.create({ data: { id, name: 's'.repeat(101), ownerId: randomUUID() } }),
     );
     assert.equal(await prisma.server.count({ where: { id } }), 0);
   });

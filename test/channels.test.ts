@@ -28,7 +28,6 @@ test('POST channels HTTP contract', async (t) => {
     position: number;
   }> = [];
   const tx = {
-    $queryRaw: async () => [],
     server: { findUnique: async () => (exists ? { id: serverId, ownerId } : null) },
     membership: {
       findUnique: async ({

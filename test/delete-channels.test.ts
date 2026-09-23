@@ -17,7 +17,6 @@ test('DELETE channels requires permission and explicit confirmation', async (t) 
   let deleted = false;
   let shifted = false;
   const tx = {
-    $queryRaw: async () => [],
     server: { findUnique: async () => ({ id: serverId, ownerId }) },
     channel: {
       findUnique: async ({ where }: { where: { id: string } }) =>
