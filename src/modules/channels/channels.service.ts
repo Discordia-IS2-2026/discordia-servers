@@ -48,7 +48,6 @@ export class ChannelsService {
 
   delete(serverId: string, channelId: string, userId: string): Promise<void> {
     return this.repository.transaction(async (repository) => {
-      await repository.lockServer(serverId);
       const server = await repository.findServer(serverId);
       if (!server) throw new NotFoundError('server not found');
       if (server.ownerId !== userId)
@@ -70,7 +69,6 @@ export class ChannelsService {
     input: UpdateChannelInput,
   ): Promise<ChannelResponseDto> {
     return this.repository.transaction(async (repository) => {
-      await repository.lockServer(serverId);
       const server = await repository.findServer(serverId);
       if (!server) throw new NotFoundError('server not found');
       if (server.ownerId !== userId) {
@@ -110,7 +108,6 @@ export class ChannelsService {
 
   create(serverId: string, userId: string, input: CreateChannelInput): Promise<ChannelResponseDto> {
     return this.repository.transaction(async (repository) => {
-      await repository.lockServer(serverId);
       const server = await repository.findServer(serverId);
       if (!server) throw new NotFoundError('server not found');
       if (server.ownerId !== userId)

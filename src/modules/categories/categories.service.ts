@@ -12,7 +12,6 @@ export class CategoriesService {
     input: CreateCategoryInput,
   ): Promise<CategoryResponseDto> {
     return this.repository.transaction(async (repository) => {
-      await repository.lockServer(serverId);
       const server = await repository.findServer(serverId);
       if (!server) throw new NotFoundError('server not found');
       if (server.ownerId !== userId)

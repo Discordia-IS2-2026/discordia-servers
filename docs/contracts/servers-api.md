@@ -223,7 +223,7 @@ Una invitación disponible responde **200** con la proyección mínima:
 
 No devuelve el código, usos, límite, creador ni información administrativa.
 Tampoco incrementa `uses`, crea Membership, escribe outbox, abre una
-transacción ni adquiere `FOR UPDATE`. Una invitación inexistente, malformada,
+transacción ni modifica la invitación. Una invitación inexistente, malformada,
 revocada, expirada o agotada responde el mismo **404** genérico.
 
 La preview no reserva la invitación. Es correcto que ocurra esta secuencia:
@@ -232,7 +232,7 @@ La preview no reserva la invitación. Es correcto que ocurra esta secuencia:
 2. Otro usuario consume el último uso.
 3. `POST /invites/{code}/join` responde que ya no está disponible.
 
-El `POST` de join siempre revalida dentro de su transacción y bajo row lock;
+El `POST` de join siempre revalida dentro de una transacción `Serializable`;
 por lo tanto es la autoridad final.
 
 ---
@@ -246,10 +246,11 @@ POST /invites/{code}/join
 Comportamiento:
 
 - requiere el header temporal `X-User-Id` y no recibe body;
-- busca la invitación por código y bloquea solamente esa fila con
-  `SELECT ... FOR UPDATE`;
+- busca la invitación por código mediante Prisma dentro de una transacción
+  `Serializable`; los conflictos de escritura (`P2034` o `TransactionWriteConflict` del adaptador) reintentan la transacción completa
+  hasta un máximo de ocho intentos, con espera incremental;
 - para un usuario nuevo, valida revocación, expiración y límite de usos después
-  de adquirir el lock;
+  de leer la invitación en cada intento;
 - verifica bans mediante `ServerBanChecker`;
 - crea `Membership` apoyándose también en el unique `(serverId, userId)`;
 - incrementa `uses` y persiste `membership.added` en la misma transacción.
@@ -275,8 +276,9 @@ revocada o agotado sus usos: no se concede acceso nuevo, no se incrementa
 
 La implementación temporal `NeverBannedServerBanChecker` siempre devuelve
 `false`. Debe reemplazarse al implementar bans/moderación. Si el checker futuro
-requiere I/O remoto, esta integración deberá rediseñarse para no mantener el
-row-level lock mientras espera una llamada de red.
+requiere I/O remoto, esta integración deberá rediseñarse para no mantener una
+transacción abierta mientras espera una llamada de red. El callback puede
+ejecutarse varias veces: los efectos externos deben pasar por la outbox.
 
 La creación de Membership deja preparado el vínculo para integrar posteriormente
 roles/permisos y el rol por defecto; esta US no asigna roles.
@@ -456,3 +458,26 @@ Otros eventos previstos, aún sin implementar, incluyen
 - los eventos se persisten mediante Transactional Outbox y serán publicados
   por un worker futuro;
 - los consumidores deben tolerar duplicados y eventos fuera de orden.
+
+# Eliminación de servidor
+
+`DELETE /servers/{serverId}` requiere `X-User-Id` del owner y JSON
+`{ "confirmationName": "Nombre exacto del servidor" }`. El nombre distingue
+mayúsculas y espacios; no se normaliza. Sin confirmación válida no se elimina.
+
+Respuesta `204` sin cuerpo. Errores: `400` para UUID/cuerpo/nombre incorrectos,
+`401` sin identidad válida, `403` para no owners, `404` si ya no existe y `405`
+para otros métodos. La identidad sigue siendo el contrato temporal de desarrollo.
+
+Una transacción `Serializable` valida el servidor, elimina sus canales y categorías, elimina
+el servidor con cascada de membresías/invitaciones y agrega `server.deleted`
+a la outbox. Si falla cualquier paso, todos los cambios se revierten. Los conflictos
+de escritura (`P2034` o `TransactionWriteConflict` del adaptador) reintentan
+la operación completa hasta ocho veces en total.
+El evento contiene `serverId`, `deletedBy` y `deletedAt` (ISO), además de su ID
+y fecha de ocurrencia. Los demás servidores no se modifican.
+
+Mensajes y roles no están modelados en este repositorio. El registro en outbox
+no demuestra su eliminación: faltan publicación y consumidores en los servicios
+correspondientes. Por eso CA 1 completo queda pendiente de esa integración.
+El endpoint puede ser usado por Web y Mobile; este workspace solo contiene Web.

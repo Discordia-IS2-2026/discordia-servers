@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
+import { serializableTransaction } from '../../infra/database/transaction.js';
 import type { OutboxEventRepository } from '../outbox/outbox-event.repository.js';
 import { PrismaOutboxEventRepository } from '../outbox/prisma-outbox-event.repository.js';
 
@@ -11,6 +12,17 @@ export interface DefaultChannelData {
 
 export class ServersTransactionRepository {
   constructor(private readonly tx: Prisma.TransactionClient) {}
+
+  findServer(serverId: string) {
+    return this.tx.server.findUnique({ where: { id: serverId } });
+  }
+
+  async deleteServer(serverId: string) {
+    await this.tx.channel.deleteMany({ where: { serverId } });
+    await this.tx.category.deleteMany({ where: { serverId } });
+    // Memberships and invitations cascade through their foreign keys.
+    await this.tx.server.delete({ where: { id: serverId } });
+  }
 
   createServer(name: string, ownerId: string, iconUrl: string | null) {
     return this.tx.server.create({ data: { name, ownerId, iconUrl } });
@@ -50,7 +62,7 @@ export class ServersRepository {
   transaction<T>(
     work: (repository: ServersTransactionRepository, outbox: OutboxEventRepository) => Promise<T>,
   ): Promise<T> {
-    return this.db.$transaction((tx) =>
+    return serializableTransaction(this.db, (tx) =>
       work(new ServersTransactionRepository(tx), new PrismaOutboxEventRepository(tx)),
     );
   }

@@ -31,6 +31,59 @@ export const openapi = {
   servers: [{ url: '/', description: 'Servidor actual' }],
   tags: [{ name: 'Servidores' }, { name: 'Canales' }, { name: 'Invitaciones' }, { name: 'Salud' }],
   paths: {
+    '/servers/{serverId}': {
+      delete: {
+        tags: ['Servidores'],
+        operationId: 'deleteServer',
+        summary: 'Eliminar permanentemente un servidor (solo owner)',
+        description:
+          'Requiere el nombre exacto. Elimina canales, categorías, membresías e invitaciones en una transacción y registra server.deleted en la outbox. La eliminación externa de mensajes y roles requiere consumidores aún no incluidos en este servicio.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['confirmationName'],
+                properties: {
+                  confirmationName: {
+                    type: 'string',
+                    minLength: 1,
+                    maxLength: SERVER_NAME_MAX_LENGTH,
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '204': { description: 'Servidor y dependencias locales eliminados' },
+          '400': errorResponse(
+            'UUID o confirmación inválidos; el nombre debe coincidir exactamente',
+          ),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el owner puede eliminar el servidor'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['DELETE'] } } },
+          },
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno; se revierte la transacción'),
+        },
+      },
+    },
     '/servers/{serverId}/categories': {
       get: {
         tags: ['Canales'],
@@ -582,7 +635,7 @@ export const openapi = {
         operationId: 'previewInvitation',
         summary: 'Consultar una invitación sin consumirla',
         description:
-          'Requiere identidad y devuelve solamente datos públicos mínimos del servidor. No incrementa uses, no crea Membership, no escribe outbox y no bloquea la invitación. El POST de join vuelve a validar bajo FOR UPDATE y es la autoridad final: una preview válida puede dejar de estar disponible antes del join.',
+          'Requiere identidad y devuelve solamente datos públicos mínimos del servidor. No incrementa uses, no crea Membership, no escribe outbox y no modifica la invitación. El POST de join vuelve a validar en una transacción Serializable con reintentos ante conflictos y es la autoridad final: una preview válida puede dejar de estar disponible antes del join.',
         security: [{ MockUserId: [] }],
         parameters: [
           {

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { BadRequestError, ForbiddenError, NotFoundError } from '../../http/errors.js';
 import type { InitialServerDomainEvent } from '../outbox/domain-event.js';
 import type { CreateServerDto } from './dtos/create-server.dto.js';
 import type { ServerListResponseDto } from './dtos/server-list-response.dto.js';
@@ -12,6 +13,27 @@ const DEFAULT_CHANNELS: readonly DefaultChannelData[] = [
 
 export class ServersService {
   constructor(private readonly repository: ServersRepository) {}
+
+  delete(serverId: string, userId: string, confirmationName: string): Promise<void> {
+    return this.repository.transaction(async (repository, outbox) => {
+      const server = await repository.findServer(serverId);
+      if (!server) throw new NotFoundError('server not found');
+      if (server.ownerId !== userId)
+        throw new ForbiddenError('only the server owner can delete the server');
+      if (confirmationName !== server.name)
+        throw new BadRequestError('confirmationName must match the server name exactly');
+      await repository.deleteServer(serverId);
+      const occurredAt = new Date();
+      await outbox.append([
+        {
+          eventId: randomUUID(),
+          type: 'server.deleted',
+          occurredAt,
+          payload: { serverId, deletedBy: userId, deletedAt: occurredAt.toISOString() },
+        },
+      ]);
+    });
+  }
 
   async listForUser(userId: string): Promise<ServerListResponseDto> {
     const memberships = await this.repository.listForUser(userId);

@@ -1,4 +1,5 @@
-import type { Invitation, Prisma, PrismaClient } from '../../generated/prisma/client.js';
+import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
+import { serializableTransaction } from '../../infra/database/transaction.js';
 import type { OutboxEventRepository } from '../outbox/outbox-event.repository.js';
 import { PrismaOutboxEventRepository } from '../outbox/prisma-outbox-event.repository.js';
 import type { CreateInvitationDto } from './dtos/create-invitation.dto.js';
@@ -31,24 +32,8 @@ export class InvitationsTransactionRepository {
     return this.tx.invitation.findFirst({ where: { id, serverId } });
   }
 
-  async lockByCode(code: string): Promise<Invitation | null> {
-    const invitations = await this.tx.$queryRaw<Invitation[]>`
-      SELECT
-        "id",
-        "serverId",
-        "code",
-        "createdBy",
-        "expiresAt",
-        "maxUses",
-        "uses",
-        "revokedAt",
-        "createdAt"
-      FROM "Invitation"
-      WHERE "code" = ${code}
-      FOR UPDATE
-    `;
-
-    return invitations[0] ?? null;
+  findByCode(code: string) {
+    return this.tx.invitation.findUnique({ where: { code } });
   }
 
   findMembership(serverId: string, userId: string) {
@@ -109,7 +94,7 @@ export class InvitationsRepository {
       outbox: OutboxEventRepository,
     ) => Promise<T>,
   ): Promise<T> {
-    return this.db.$transaction((tx) =>
+    return serializableTransaction(this.db, (tx) =>
       work(new InvitationsTransactionRepository(tx), new PrismaOutboxEventRepository(tx)),
     );
   }

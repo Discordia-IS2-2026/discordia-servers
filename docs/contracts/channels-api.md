@@ -26,8 +26,10 @@ La lectura de esta identidad está encapsulada para poder reemplazarla posterior
 puede crear categorías. El nombre se recorta, admite de 1 a 100 caracteres y
 debe ser único por servidor (comparación sensible a mayúsculas). Se agrega al
 final; no acepta campos adicionales. Nombres inválidos devuelven `400` y
-duplicados `409`, sin cambios. La creación usa una transacción y bloqueo del
-servidor para serializar nombres y posiciones.
+duplicados `409`, sin cambios. La creación usa una transacción Prisma
+`Serializable` para mantener nombres y posiciones consistentes. Los conflictos
+de escritura (`P2034` o `TransactionWriteConflict` del adaptador) reintentan toda
+la operación hasta ocho intentos, con espera incremental.
 
 `GET /servers/{serverId}/categories` devuelve un array con el mismo DTO,
 ordenado por posición e ID, incluyendo categorías vacías. Propietario y miembros
@@ -95,8 +97,8 @@ Un servidor o canal inexistente (o de otro servidor) devuelve `404`.
 También aplican `413`, `415` y `500`.
 
 Devuelve `204` sin cuerpo. El borrado es físico y reordena las posiciones
-posteriores del mismo servidor y categoría en una transacción con bloqueo
-del servidor. Repetir el borrado devuelve `404`.
+posteriores del mismo servidor y categoría en una transacción `Serializable`
+con reintentos ante conflictos. Repetir el borrado devuelve `404`.
 
 **Alcance pendiente del CA 1:** este servicio no almacena mensajes ni tiene
 integración con un servicio de mensajes. El borrado permanente del historial
@@ -127,7 +129,7 @@ Los demás usuarios reciben `403`; no se confía en permisos enviados en el cuer
   `409`: nombre duplicado. También aplican `405`, `413`, `415` y `500`.
 
 La actualización se persiste en el canal compartido, dentro de una transacción
-con el mismo bloqueo del servidor usado para crear canales. No hay frontend
+`Serializable` con los mismos reintentos usados para crear canales. No hay frontend
 ni difusión en tiempo real implementados en este servicio.
 
 La migración `20260916000000_channel_topic` agrega el tema opcional sin modificar

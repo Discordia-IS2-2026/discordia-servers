@@ -144,7 +144,7 @@ export class InvitationsService {
 
   join(code: string, userId: string): Promise<JoinInvitationResponseDto> {
     return this.repository.transaction(async (repository, outbox) => {
-      const invitation = await repository.lockByCode(code);
+      const invitation = await repository.findByCode(code);
       if (!invitation) throw new NotFoundError('invitation is invalid or unavailable');
 
       const existingMembership = await repository.findMembership(invitation.serverId, userId);

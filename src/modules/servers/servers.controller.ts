@@ -1,12 +1,27 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { MethodNotAllowedError } from '../../http/errors.js';
-import { getUserId } from '../../http/identity.js';
+import { BadRequestError, MethodNotAllowedError } from '../../http/errors.js';
+import { getUserId, isUuid } from '../../http/identity.js';
+import { parseDeleteServer } from './dtos/delete-server.dto.js';
 import { readJson, sendJson } from '../../http/json.js';
 import { parseCreateServer } from './dtos/create-server.dto.js';
 import type { ServersService } from './servers.service.js';
 
 export class ServersController {
   constructor(private readonly service: ServersService) {}
+
+  async delete(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'DELETE') throw new MethodNotAllowedError(['DELETE']);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    const userId = getUserId(req.headers);
+    const confirmationName = parseDeleteServer(await readJson(req));
+    await this.service.delete(serverId, userId, confirmationName);
+    res.writeHead(204);
+    res.end();
+  }
 
   async listCurrentUser(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method !== 'GET') {

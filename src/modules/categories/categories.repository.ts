@@ -1,11 +1,8 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
+import { serializableTransaction } from '../../infra/database/transaction.js';
 
 export class CategoriesTransactionRepository {
   constructor(private readonly tx: Prisma.TransactionClient) {}
-
-  async lockServer(serverId: string) {
-    await this.tx.$queryRaw`SELECT "id" FROM "Server" WHERE "id" = ${serverId} FOR UPDATE`;
-  }
 
   findServer(serverId: string) {
     return this.tx.server.findUnique({ where: { id: serverId } });
@@ -43,6 +40,6 @@ export class CategoriesRepository {
   constructor(private readonly db: PrismaClient) {}
 
   transaction<T>(work: (repository: CategoriesTransactionRepository) => Promise<T>): Promise<T> {
-    return this.db.$transaction((tx) => work(new CategoriesTransactionRepository(tx)));
+    return serializableTransaction(this.db, (tx) => work(new CategoriesTransactionRepository(tx)));
   }
 }

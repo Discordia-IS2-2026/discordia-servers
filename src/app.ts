@@ -47,6 +47,12 @@ export const createApp = (
         return;
       }
 
+      const serverDetailRoute = /^\/servers\/([^/]+)\/?$/.exec(pathname);
+      if (serverDetailRoute) {
+        await serversController.delete(req, res, serverDetailRoute[1]);
+        return;
+      }
+
       const invitationJoinRoute = /^\/invites\/([^/]+)\/join\/?$/.exec(pathname);
       if (invitationJoinRoute) {
         await invitationsController.join(req, res, invitationJoinRoute[1]);
@@ -111,7 +117,7 @@ export const createApp = (
       if (pathname === '/readyz') {
         if (req.method !== 'GET') throw new MethodNotAllowedError(['GET']);
         try {
-          await db.$queryRaw`SELECT 1`;
+          await db.server.findFirst({ select: { id: true } });
 
           sendJson(res, 200, { status: 'ready' });
         } catch (error) {
