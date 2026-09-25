@@ -37,7 +37,7 @@ export const openapi = {
         operationId: 'deleteServer',
         summary: 'Eliminar permanentemente un servidor (solo owner)',
         description:
-          'Requiere el nombre exacto. Elimina canales, categorías, membresías e invitaciones en una transacción y registra server.deleted en la outbox. La eliminación externa de mensajes y roles requiere consumidores aún no incluidos en este servicio.',
+          'Requiere el nombre exacto. Elimina canales, categorías, membresías e invitaciones en una transacción y registra server.deleted y un channel.deleted por canal. La outbox publica en RabbitMQ con confirmación y reintentos. El 204 no confirma la limpieza remota de mensajes o roles.',
         security: [{ MockUserId: [] }],
         parameters: [
           {

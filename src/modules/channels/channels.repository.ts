@@ -1,5 +1,7 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
 import { serializableTransaction } from '../../infra/database/transaction.js';
+import type { OutboxEventRepository } from '../outbox/outbox-event.repository.js';
+import { PrismaOutboxEventRepository } from '../outbox/prisma-outbox-event.repository.js';
 import type { CreateChannelInput } from './dtos/create-channel.dto.js';
 import type { UpdateChannelInput } from './dtos/update-channel.dto.js';
 
@@ -80,7 +82,11 @@ export class ChannelsTransactionRepository {
 export class ChannelsRepository {
   constructor(private readonly db: PrismaClient) {}
 
-  transaction<T>(work: (repository: ChannelsTransactionRepository) => Promise<T>): Promise<T> {
-    return serializableTransaction(this.db, (tx) => work(new ChannelsTransactionRepository(tx)));
+  transaction<T>(
+    work: (repository: ChannelsTransactionRepository, outbox: OutboxEventRepository) => Promise<T>,
+  ): Promise<T> {
+    return serializableTransaction(this.db, (tx) =>
+      work(new ChannelsTransactionRepository(tx), new PrismaOutboxEventRepository(tx)),
+    );
   }
 }

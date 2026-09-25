@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { BadRequestError, ForbiddenError, NotFoundError } from '../../http/errors.js';
 import type { InitialServerDomainEvent } from '../outbox/domain-event.js';
+import { channelDeletedEvent } from '../outbox/deletion-events.js';
 import type { CreateServerDto } from './dtos/create-server.dto.js';
 import type { ServerListResponseDto } from './dtos/server-list-response.dto.js';
 import type { ServerResponseDto } from './dtos/server-response.dto.js';
@@ -22,9 +23,11 @@ export class ServersService {
         throw new ForbiddenError('only the server owner can delete the server');
       if (confirmationName !== server.name)
         throw new BadRequestError('confirmationName must match the server name exactly');
+      const channels = await repository.listChannels(serverId);
       await repository.deleteServer(serverId);
       const occurredAt = new Date();
       await outbox.append([
+        ...channels.map(({ id }) => channelDeletedEvent(serverId, id, userId, occurredAt)),
         {
           eventId: randomUUID(),
           type: 'server.deleted',

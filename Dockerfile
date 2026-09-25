@@ -6,9 +6,9 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY tsconfig.json ./
-COPY prisma7.config.ts ./
-COPY prisma ./prisma
 COPY src ./src
+COPY prisma ./prisma
+COPY prisma7.config.ts ./prisma.config.ts
 
 RUN npx prisma generate
 

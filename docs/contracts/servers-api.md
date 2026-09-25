@@ -448,15 +448,14 @@ en la outbox. Los timestamps incluidos en el payload se serializan como strings
 ISO 8601.
 
 Otros eventos previstos, aún sin implementar, incluyen
-`membership.revoked`, `ownership.transferred`, `channel.deleted` y
-`server.deleted`.
+`membership.revoked` y `ownership.transferred`.
 
 ## Consistencia e idempotencia
 
 - joins duplicados no deben crear memberships duplicadas;
 - el límite de usos de una invitación debe actualizarse atómicamente;
-- los eventos se persisten mediante Transactional Outbox y serán publicados
-  por un worker futuro;
+- los eventos se persisten mediante Transactional Outbox y se publican desde
+  el worker iniciado por el servicio, con confirmación de RabbitMQ y reintentos;
 - los consumidores deben tolerar duplicados y eventos fuera de orden.
 
 # Eliminación de servidor
@@ -471,13 +470,28 @@ para otros métodos. La identidad sigue siendo el contrato temporal de desarroll
 
 Una transacción `Serializable` valida el servidor, elimina sus canales y categorías, elimina
 el servidor con cascada de membresías/invitaciones y agrega `server.deleted`
+y un `channel.deleted` por cada canal capturado antes del borrado
 a la outbox. Si falla cualquier paso, todos los cambios se revierten. Los conflictos
 de escritura (`P2034` o `TransactionWriteConflict` del adaptador) reintentan
 la operación completa hasta ocho veces en total.
 El evento contiene `serverId`, `deletedBy` y `deletedAt` (ISO), además de su ID
 y fecha de ocurrencia. Los demás servidores no se modifican.
 
-Mensajes y roles no están modelados en este repositorio. El registro en outbox
-no demuestra su eliminación: faltan publicación y consumidores en los servicios
-correspondientes. Por eso CA 1 completo queda pendiente de esa integración.
+Mensajes y roles no están modelados en este repositorio. El publicador envía los
+eventos al exchange topic durable `discordia.servers` (configurable mediante
+`RABBITMQ_SERVERS_EXCHANGE`) usando el tipo como routing key. Espera publisher
+confirms, usa mensajes persistentes y exige ruteo a una cola (`mandatory`).
+Sin una cola suscripta, o ante error, reintenta con el mismo `eventId` y backoff
+de hasta cinco minutos; `publishedAt` solo se escribe después de la confirmación.
+La entrega es al menos una vez y puede ocurrir fuera de orden.
+
+`channel.deleted` contiene `{ serverId, channelId, deletedBy, deletedAt }`.
+En el JSON de RabbitMQ los campos se incluyen tanto en `payload` como en la raíz,
+compatibles con los consumidores existentes de Messaging. El envelope conserva
+`eventId`, `type` y `occurredAt` (ISO 8601).
+
+El borrado local y el registro/publicación del evento no demuestran limpieza
+remota: el consumidor actual de Messaging solo marca el canal como eliminado.
+La eliminación física de mensajes, índices y reacciones requiere cambios allí.
+Por eso CA 1 completo queda pendiente de verificar esa limpieza remota.
 El endpoint puede ser usado por Web y Mobile; este workspace solo contiene Web.

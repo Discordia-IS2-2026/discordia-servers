@@ -9,6 +9,10 @@ Las suites están separadas por responsabilidad:
   branches y funciones. Solo se excluye el cliente generado de Prisma.
 - `npm run test:integration`: repositorios, constraints, concurrencia y transacciones
   contra PostgreSQL real.
+- `npm run test:messaging`: eliminación individual y de servidor, outbox y dos
+  publicadores concurrentes contra PostgreSQL y RabbitMQ reales. Usa un schema
+  y exchange temporales propios; verifica publisher confirms, eventos sin ruta,
+  formato compatible con Messaging y recepción de un evento por canal.
 - `npm run test:e2e`: wiring crítico contra `node dist/index.js` y PostgreSQL real;
   requiere ejecutar `npm run build` previamente.
 

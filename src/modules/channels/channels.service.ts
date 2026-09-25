@@ -1,3 +1,4 @@
+import { channelDeletedEvent } from '../outbox/deletion-events.js';
 import {
   BadRequestError,
   ConflictError,
@@ -47,7 +48,7 @@ export class ChannelsService {
   }
 
   delete(serverId: string, channelId: string, userId: string): Promise<void> {
-    return this.repository.transaction(async (repository) => {
+    return this.repository.transaction(async (repository, outbox) => {
       const server = await repository.findServer(serverId);
       if (!server) throw new NotFoundError('server not found');
       if (server.ownerId !== userId)
@@ -59,6 +60,7 @@ export class ChannelsService {
         { serverId, categoryId: channel.categoryId },
         channel.position,
       );
+      await outbox.append([channelDeletedEvent(serverId, channelId, userId, new Date())]);
     });
   }
 

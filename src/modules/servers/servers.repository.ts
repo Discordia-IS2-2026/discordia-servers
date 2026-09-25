@@ -24,6 +24,14 @@ export class ServersTransactionRepository {
     await this.tx.server.delete({ where: { id: serverId } });
   }
 
+  listChannels(serverId: string) {
+    return this.tx.channel.findMany({
+      where: { serverId },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+    });
+  }
+
   createServer(name: string, ownerId: string, iconUrl: string | null) {
     return this.tx.server.create({ data: { name, ownerId, iconUrl } });
   }

@@ -15,7 +15,7 @@ src/
     channels/
       index.ts            # Composition root de canales
     categories/          # Creación y listado de categorías con DTOs y autorización
-    outbox/               # Eventos, repositorio transaccional y contrato de publisher
+    outbox/               # Eventos, repositorio transaccional, worker y publicador RabbitMQ
     invitations/          # Creación, revocación, validez y autorización temporal de invitaciones
     servers/              # Controller, service, repository, DTOs y composition root
 prisma/

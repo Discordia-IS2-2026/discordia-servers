@@ -14,6 +14,7 @@ export interface AppConfig {
   };
   rabbitmq: {
     url: string;
+    exchange: string;
   };
 }
 
@@ -55,5 +56,6 @@ export const config: AppConfig = {
   },
   rabbitmq: {
     url: requiredEnv('RABBITMQ_URL'),
+    exchange: process.env.RABBITMQ_SERVERS_EXCHANGE ?? 'discordia.servers',
   },
 };

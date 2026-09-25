@@ -14,6 +14,8 @@ test('server deletion requires owner and exact explicit confirmation', async (t)
   const serverId = randomUUID();
   const ownerId = randomUUID();
   const calls: string[] = [];
+  const channelIds = [randomUUID(), randomUUID()];
+  const events: Array<{ id: string; type: string; payload: Record<string, unknown> }> = [];
   let exists = true;
   const tx = {
     server: {
@@ -24,6 +26,7 @@ test('server deletion requires owner and exact explicit confirmation', async (t)
       },
     },
     channel: {
+      findMany: async () => channelIds.map((id) => ({ id })),
       deleteMany: async () => {
         calls.push('channels');
       },
@@ -34,7 +37,8 @@ test('server deletion requires owner and exact explicit confirmation', async (t)
       },
     },
     outboxEvent: {
-      createMany: async () => {
+      createMany: async ({ data }: { data: typeof events }) => {
+        events.push(...data);
         calls.push('outbox');
       },
     },
@@ -95,5 +99,16 @@ test('server deletion requires owner and exact explicit confirmation', async (t)
   assert.equal(response.status, 204);
   assert.equal(await response.text(), '');
   assert.deepEqual(calls, ['channels', 'categories', 'server', 'outbox']);
+  assert.deepEqual(
+    events.map(({ type }) => type),
+    ['channel.deleted', 'channel.deleted', 'server.deleted'],
+  );
+  assert.equal(new Set(events.map(({ id }) => id)).size, 3);
+  assert.deepEqual(
+    events.slice(0, 2).map(({ payload }) => payload.channelId),
+    channelIds,
+  );
+  assert.ok(events.every(({ payload }) => payload.serverId === serverId));
+  assert.ok(events.every(({ payload }) => payload.deletedBy === ownerId));
   await assertProblemDetails(await request({ confirmationName: 'Study' }), { status: 404 });
 });

@@ -62,6 +62,7 @@ test('server deletion is permanent, isolated and atomic against PostgreSQL', asy
     await assert.rejects(service.delete(serverId, ownerId, name), { status: 400 });
   }
   assert.deepEqual(await counts(serverId), [1, 2, 1, 2, 1]);
+  const channels = await prisma.channel.findMany({ where: { serverId }, orderBy: { id: 'asc' } });
   const failingDb = prisma.$extends({
     query: {
       outboxEvent: {
@@ -104,4 +105,21 @@ test('server deletion is permanent, isolated and atomic against PostgreSQL', asy
     deletedBy: ownerId,
     deletedAt: events[0]?.occurredAt.toISOString(),
   });
+  const channelEvents = await prisma.outboxEvent.findMany({
+    where: { type: 'channel.deleted', payload: { path: ['serverId'], equals: serverId } },
+  });
+  assert.equal(channelEvents.length, channels.length);
+  assert.deepEqual(
+    channelEvents.map((event) => (event.payload as { channelId: string }).channelId).sort(),
+    channels.map(({ id }) => id),
+  );
+  for (const event of channelEvents) {
+    assert.equal(event.publishedAt, null);
+    assert.deepEqual(event.payload, {
+      serverId,
+      channelId: (event.payload as { channelId: string }).channelId,
+      deletedBy: ownerId,
+      deletedAt: events[0]?.occurredAt.toISOString(),
+    });
+  }
 });

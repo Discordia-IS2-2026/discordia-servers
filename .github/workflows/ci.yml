@@ -59,9 +59,20 @@ jobs:
         run: npm run test:coverage
 
   integration:
-    name: PostgreSQL integration tests
+    name: PostgreSQL and RabbitMQ integration tests
     runs-on: ubuntu-latest
+    env:
+      RABBITMQ_URL: amqp://guest:guest@localhost:5672
     services:
+      rabbitmq:
+        image: rabbitmq:4-management
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
       postgres:
         image: postgres:17
         env:
@@ -91,6 +102,8 @@ jobs:
         run: npm run prisma:deploy
       - name: Run integration tests
         run: npm run test:integration
+      - name: Verify deletion events with the real broker
+        run: npm run test:messaging
 
   e2e:
     name: End-to-end tests

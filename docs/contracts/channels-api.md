@@ -98,11 +98,21 @@ También aplican `413`, `415` y `500`.
 
 Devuelve `204` sin cuerpo. El borrado es físico y reordena las posiciones
 posteriores del mismo servidor y categoría en una transacción `Serializable`
-con reintentos ante conflictos. Repetir el borrado devuelve `404`.
+con reintentos ante conflictos. La misma transacción registra `channel.deleted`
+en la outbox con `{ serverId, channelId, deletedBy, deletedAt }`. Si falla la
+outbox, se revierten tanto el borrado como las posiciones. Repetir el borrado
+devuelve `404` y no crea otro evento.
 
-**Alcance pendiente del CA 1:** este servicio no almacena mensajes ni tiene
-integración con un servicio de mensajes. El borrado permanente del historial
-no está implementado; debe integrarse antes de considerar completo ese criterio.
+El worker publica el evento al exchange topic durable `discordia.servers`,
+configurable por `RABBITMQ_SERVERS_EXCHANGE`, con routing key `channel.deleted`.
+Espera confirmación del broker y reintenta ante errores o ausencia de colas
+suscriptas. El JSON incluye `channelId` tanto en la raíz como en `payload`,
+compatible con Messaging. Se conserva el mismo `eventId` en cada reintento.
+
+**Alcance pendiente del CA 1:** `204` confirma el borrado local y el registro
+del evento; no confirma limpieza remota. El consumidor actual de Messaging
+marca el canal como eliminado, pero conserva el historial. El borrado físico
+de mensajes, índices y reacciones debe completarse en ese servicio.
 
 ### Editar canal
 

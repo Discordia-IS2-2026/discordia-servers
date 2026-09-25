@@ -16,7 +16,13 @@ const otherId = '44444444-4444-4444-8444-444444444444';
 test('DELETE channels requires permission and explicit confirmation', async (t) => {
   let deleted = false;
   let shifted = false;
+  const events: Array<{ type: string; payload: unknown }> = [];
   const tx = {
+    outboxEvent: {
+      createMany: async ({ data }: { data: Array<{ type: string; payload: unknown }> }) => {
+        events.push(...data);
+      },
+    },
     server: { findUnique: async () => ({ id: serverId, ownerId }) },
     channel: {
       findUnique: async ({ where }: { where: { id: string } }) =>
@@ -79,6 +85,7 @@ test('DELETE channels requires permission and explicit confirmation', async (t) 
     assert.equal((await request({ confirm: true }, ownerId, 'bad')).status, 400);
     assert.equal(deleted, false);
     assert.equal(shifted, false);
+    assert.deepEqual(events, []);
   });
   await t.test('confirmed deletion returns no content and closes the position gap', async () => {
     const response = await request({ confirm: true });
@@ -86,6 +93,15 @@ test('DELETE channels requires permission and explicit confirmation', async (t) 
     assert.equal(await response.text(), '');
     assert.equal(deleted, true);
     assert.equal(shifted, true);
+    assert.equal(events.length, 1);
+    assert.equal(events[0]?.type, 'channel.deleted');
+    assert.deepEqual(events[0]?.payload, {
+      serverId,
+      channelId,
+      deletedBy: ownerId,
+      deletedAt: (events[0]?.payload as { deletedAt: string }).deletedAt,
+    });
     assert.equal((await request({ confirm: true })).status, 404);
+    assert.equal(events.length, 1);
   });
 });
