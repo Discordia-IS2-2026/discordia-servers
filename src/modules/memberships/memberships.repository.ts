@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
 import { serializableTransaction } from '../../infra/database/transaction.js';
 import type { OutboxEventRepository } from '../outbox/outbox-event.repository.js';
 import { PrismaOutboxEventRepository } from '../outbox/prisma-outbox-event.repository.js';
+import type { ListMembersInput } from './dtos/list-members.dto.js';
 
 export class MembershipsTransactionRepository {
   constructor(private readonly tx: Prisma.TransactionClient) {}
@@ -34,6 +35,32 @@ export class MembershipsTransactionRepository {
 
 export class MembershipsRepository {
   constructor(private readonly db: PrismaClient) {}
+
+  findServer(serverId: string) {
+    return this.db.server.findUnique({
+      where: { id: serverId },
+      select: { id: true, ownerId: true },
+    });
+  }
+
+  listMemberships(serverId: string, input: ListMembersInput) {
+    return this.db.membership.findMany({
+      where: {
+        serverId,
+        ...(input.cursor
+          ? {
+              OR: [
+                { joinedAt: { gt: input.cursor.joinedAt } },
+                { joinedAt: input.cursor.joinedAt, id: { gt: input.cursor.id } },
+              ],
+            }
+          : {}),
+      },
+      orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
+      take: input.limit + 1,
+      select: { id: true, userId: true, joinedAt: true },
+    });
+  }
 
   transaction<T>(
     work: (

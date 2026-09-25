@@ -7,3 +7,4 @@ export const createMembershipsController = (db: PrismaClient): MembershipsContro
   new MembershipsController(new MembershipsService(new MembershipsRepository(db)));
 
 export type { LeaveServerResponseDto } from './dtos/leave-server-response.dto.js';
+export type { ListMembersResponseDto, MemberResponseDto } from './dtos/list-members.dto.js';

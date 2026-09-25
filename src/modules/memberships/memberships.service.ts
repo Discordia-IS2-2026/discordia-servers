@@ -2,10 +2,35 @@ import { randomUUID } from 'node:crypto';
 import { ConflictError, NotFoundError } from '../../http/errors.js';
 import type { MembershipRevokedEvent } from '../outbox/domain-event.js';
 import type { LeaveServerResponseDto } from './dtos/leave-server-response.dto.js';
+import {
+  encodeMembershipCursor,
+  toMemberResponse,
+  type ListMembersInput,
+  type ListMembersResponseDto,
+} from './dtos/list-members.dto.js';
 import type { MembershipsRepository } from './memberships.repository.js';
 
 export class MembershipsService {
   constructor(private readonly repository: MembershipsRepository) {}
+
+  async list(
+    serverId: string,
+    currentUserId: string,
+    input: ListMembersInput,
+  ): Promise<ListMembersResponseDto> {
+    const server = await this.repository.findServer(serverId);
+    if (!server) throw new NotFoundError('server not found');
+
+    const rows = await this.repository.listMemberships(serverId, input);
+    const hasMore = rows.length > input.limit;
+    const page = hasMore ? rows.slice(0, input.limit) : rows;
+    const last = page.at(-1);
+
+    return {
+      data: page.map(toMemberResponse),
+      nextCursor: hasMore && last ? encodeMembershipCursor(last) : null,
+    };
+  }
 
   leave(serverId: string, userId: string): Promise<LeaveServerResponseDto> {
     return this.repository.transaction(async (repository, outbox) => {

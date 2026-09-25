@@ -57,6 +57,12 @@ export const createApp = (
         return;
       }
 
+      const serverMembersRoute = /^\/servers\/([^/]+)\/members\/?$/.exec(pathname);
+      if (serverMembersRoute) {
+        await membershipsController.list(req, res, serverMembersRoute[1]);
+        return;
+      }
+
       if (/^\/servers\/?$/.test(pathname)) {
         await serversController.create(req, res);
         return;

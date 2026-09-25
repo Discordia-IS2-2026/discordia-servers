@@ -285,6 +285,49 @@ roles/permisos y el rol por defecto; esta US no asigna roles.
 
 ---
 
+### Listar miembros de un servidor
+
+```http
+GET /servers/{serverId}/members?limit=50&cursor=<opaque>
+```
+
+Requiere el header temporal `X-User-Id` y está disponible únicamente para el
+owner actual. Esta restricción corresponde al alcance inicial del selector de
+destinatario de transferencias; no define un directorio general de miembros.
+Un usuario distinto del owner recibe `403` y un servidor inexistente `404`.
+
+La respuesta contiene exclusivamente datos propiedad de Servers:
+
+```json
+{
+  "data": [
+    {
+      "membershipId": "uuid",
+      "userId": "uuid",
+      "joinedAt": "2026-09-25T00:00:00.000Z"
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+El owner aparece en el listado porque también posee una Membership; Web debe
+excluir su `userId` del selector. No se incluyen nombres, avatares, email ni
+otros perfiles, que pertenecen a Users.
+
+`limit` es opcional, vale `50` por defecto y admite de `1` a `100`. La
+paginación utiliza un cursor opaco y orden estable ascendente por `joinedAt` e
+`id`; para continuar, el cliente debe reenviar sin interpretar el
+`nextCursor` recibido. La última página y un servidor sin Memberships devuelven
+`nextCursor: null`.
+
+UUID, `limit`, cursor o query inválidos devuelven `400`; identidad ausente,
+`401`; y otros métodos, `405` con `Allow: GET`. La lectura no modifica
+Memberships ni ownership y no genera eventos de outbox. La creación de una
+transferencia vuelve a validar que el destinatario continúe siendo miembro.
+
+---
+
 ### Abandonar servidor
 
 ```http

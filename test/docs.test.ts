@@ -44,6 +44,7 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/channels/{channelId}',
     '/servers/{serverId}/invites',
     '/servers/{serverId}/invites/{invitationId}',
+    '/servers/{serverId}/members',
     '/servers/{serverId}/members/me',
     '/servers/{serverId}/ownership-transfers',
     '/servers/{serverId}/ownership-transfers/{transferId}/accept',
@@ -88,6 +89,19 @@ test('Swagger documentation is available without database access', async (t) => 
   assert.ok(spec.paths['/invites/{code}'].get.responses['401']);
   assert.ok(spec.paths['/servers/me'].get.responses['200']);
   assert.ok(spec.paths['/servers/me'].get.responses['401']);
+  const members = spec.paths['/servers/{serverId}/members'].get;
+  assert.equal(members.operationId, 'listServerMembers');
+  assert.equal(
+    members.parameters.find(({ name }: { name: string }) => name === 'limit').schema.default,
+    50,
+  );
+  assert.equal(
+    members.parameters.find(({ name }: { name: string }) => name === 'limit').schema.maximum,
+    100,
+  );
+  assert.ok(members.responses['403'].content['application/problem+json']);
+  assert.deepEqual(spec.components.schemas.Member.required, ['membershipId', 'userId', 'joinedAt']);
+  assert.deepEqual(spec.components.schemas.MemberList.required, ['data', 'nextCursor']);
   const leave = spec.paths['/servers/{serverId}/members/me'].delete;
   assert.equal(leave.operationId, 'leaveServer');
   assert.ok(leave.responses['200'].content['application/json']);

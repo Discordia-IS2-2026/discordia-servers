@@ -17,7 +17,7 @@ src/
     categories/          # Creación y listado de categorías con DTOs y autorización
     outbox/               # Eventos, repositorio transaccional y contrato de publisher
     invitations/          # Creación, revocación, validez y autorización temporal de invitaciones
-    memberships/          # Abandono idempotente, cancelación de transferencias y evento de outbox
+    memberships/          # Listado paginado, abandono idempotente y eventos de outbox
     servers/              # Controller, service, repository, DTOs y composition root
 prisma/
   schema.prisma           # Modelos y relaciones
@@ -37,7 +37,7 @@ de `src/http/` y el cliente compartido de Prisma.
 Además de `GET /livez` y `GET /readyz`, están implementados `POST /servers`,
 `GET /servers/:serverId/categories`, `POST /servers/:serverId/categories`,
 `GET /internal/channels/:channelId/membership?userId=:userId`,
-`GET /servers/me`, `GET /invites/:code`,
+`GET /servers/me`, `GET /servers/:serverId/members`, `GET /invites/:code`,
 `POST /servers/:serverId/channels`, `GET /servers/:serverId/channels`,
 `PATCH /servers/:serverId/channels/:channelId`,
 `DELETE /servers/:serverId/channels/:channelId`, `POST /servers/:serverId/invites`,

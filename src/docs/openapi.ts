@@ -1,4 +1,8 @@
 import { SERVER_NAME_MAX_LENGTH } from '../modules/servers/servers.constants.js';
+import {
+  DEFAULT_MEMBERS_LIMIT,
+  MAX_MEMBERS_LIMIT,
+} from '../modules/memberships/dtos/list-members.dto.js';
 
 const errorResponse = (description: string) => ({
   description,
@@ -353,6 +357,60 @@ export const openapi = {
             headers: { Allow: { schema: { type: 'string', enum: ['DELETE'] } } },
           },
           '500': errorResponse('Error interno; se revierte la transacción'),
+        },
+      },
+    },
+    '/servers/{serverId}/members': {
+      get: {
+        tags: ['Membresías'],
+        operationId: 'listServerMembers',
+        summary: 'Listar miembros de un servidor para seleccionar un destinatario',
+        description:
+          'Disponible únicamente para el owner actual. Devuelve metadatos de Membership ordenados de forma estable por joinedAt e id. El owner aparece porque también posee una Membership. No incluye nombres, avatares, email ni otros datos de perfil pertenecientes a Users.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'limit',
+            in: 'query',
+            required: false,
+            description: `Cantidad de miembros por página. Por defecto ${DEFAULT_MEMBERS_LIMIT}; máximo ${MAX_MEMBERS_LIMIT}.`,
+            schema: {
+              type: 'integer',
+              minimum: 1,
+              maximum: MAX_MEMBERS_LIMIT,
+              default: DEFAULT_MEMBERS_LIMIT,
+            },
+          },
+          {
+            name: 'cursor',
+            in: 'query',
+            required: false,
+            description: 'Cursor opaco nextCursor devuelto por la página anterior.',
+            schema: { type: 'string', minLength: 1 },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Página de Memberships del servidor',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/MemberList' } },
+            },
+          },
+          '400': errorResponse('UUID, limit, cursor o query inválidos'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '403': errorResponse('Solo el owner actual puede listar miembros'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
         },
       },
     },
@@ -1169,6 +1227,32 @@ export const openapi = {
             type: 'boolean',
             description:
               'True solo si esta operación eliminó la Membership y generó membership.revoked.',
+          },
+        },
+      },
+      Member: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['membershipId', 'userId', 'joinedAt'],
+        properties: {
+          membershipId: { type: 'string', format: 'uuid' },
+          userId: { type: 'string', format: 'uuid' },
+          joinedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      MemberList: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['data', 'nextCursor'],
+        properties: {
+          data: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/Member' },
+          },
+          nextCursor: {
+            type: 'string',
+            nullable: true,
+            description: 'Cursor opaco para solicitar la página siguiente; null al finalizar.',
           },
         },
       },
