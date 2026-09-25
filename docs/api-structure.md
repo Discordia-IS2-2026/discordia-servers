@@ -1,0 +1,89 @@
+# Esqueleto de la API
+
+La API utiliza HTTP nativo de Node.js, TypeScript y Prisma.
+
+```text
+src/
+  index.ts                # Arranque, escucha y cierre del servidor
+  app.ts                  # Creación del servidor HTTP, sin abrir el puerto
+  config/                 # Configuración de entorno
+  docs/                   # Contrato OpenAPI y rutas de Swagger UI
+  http/                   # JSON, errores HTTP e identidad temporal
+  infra/database/         # Cliente Prisma compartido
+  logging/                # Logger
+  modules/
+    channels/
+      index.ts            # Composition root de canales
+    categories/          # Creación y listado de categorías con DTOs y autorización
+    outbox/               # Eventos, repositorio transaccional, worker y publicador RabbitMQ
+    invitations/          # Creación, revocación, validez y autorización temporal de invitaciones
+    servers/              # Controller, service, repository, DTOs y composition root
+prisma/
+  schema.prisma           # Modelos y relaciones
+  migrations/             # Cambios versionados de PostgreSQL
+test/
+  channels.test.ts        # Contrato HTTP con base simulada
+  docs.test.ts            # Disponibilidad de OpenAPI y Swagger
+  integration/            # Pruebas con PostgreSQL real
+```
+
+Los módulos reutilizan los tipos generados por Prisma para evitar duplicar
+los modelos de persistencia. Los servicios de servidores y canales devuelven
+DTOs de respuesta explícitos, con fechas serializadas a ISO 8601 y únicamente
+los campos del contrato público. `app.ts` conecta las rutas HTTP con los casos de uso, los helpers
+de `src/http/` y el cliente compartido de Prisma.
+
+Además de `GET /livez` y `GET /readyz`, están implementados `POST /servers`,
+`GET /servers/:serverId/categories`, `POST /servers/:serverId/categories`,
+`GET /internal/channels/:channelId/membership?userId=:userId`,
+`GET /servers/me`, `GET /invites/:code`,
+`POST /servers/:serverId/channels`, `GET /servers/:serverId/channels`,
+`PATCH /servers/:serverId/channels/:channelId`,
+`DELETE /servers/:serverId/channels/:channelId`, `POST /servers/:serverId/invites`,
+`DELETE /servers/:serverId/invites/:invitationId` y `POST /invites/:code/join`.
+Sus contratos están documentados en
+[servers-api.md](contracts/servers-api.md) y [channels-api.md](contracts/channels-api.md).
+
+La creación de canales valida el nombre, tipo, categoría y posición. Solo el
+owner puede crear canales. Los nombres son únicos dentro del mismo servidor y
+categoría, distinguiendo mayúsculas y minúsculas. La creación y el
+desplazamiento de posiciones se realizan en una transacción.
+
+## Documentación de la API
+
+- Contrato de servidores: [servers-api.md](contracts/servers-api.md)
+- Contrato de canales: [channels-api.md](contracts/channels-api.md)
+- Swagger UI: [swagger.md](swagger.md)
+
+Con la aplicación ejecutándose, la interfaz está disponible en `/docs` y el
+documento OpenAPI en `/openapi.json`.
+
+## Preparación
+
+Con Node 24 activo y las variables de `.env.example` configuradas:
+
+```bash
+nvm use
+npm install
+npx prisma generate --config prisma7.config.ts
+npx prisma migrate deploy --config prisma7.config.ts
+npm run typecheck
+npm run build
+npm run dev
+```
+
+El esquema incluye `Channel` y `Category`, y su migración está versionada.
+PostgreSQL debe estar disponible antes de aplicar las migraciones y ejecutar
+los endpoints que consultan la base de datos.
+
+La tabla única `OutboxEvent` conserva eventos de dominio en la misma
+transacción que los cambios de negocio. Todavía no existe un worker ni una
+integración con RabbitMQ.
+
+## Errores y logging HTTP
+
+Un wrapper transversal convierte los errores controlados e inesperados a
+Problem Details, traduce conflictos conocidos de persistencia y registra la
+finalización de cada request. Los controllers solo validan, invocan el caso de
+uso y escriben respuestas exitosas. El contrato se detalla en
+[error-handling.md](error-handling.md).

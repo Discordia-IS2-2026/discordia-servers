@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import test from 'node:test';
+import { assertProblemDetails } from './helpers/problem-details.js';
+
+process.env.DATABASE_URL ??= 'postgresql://test:test@localhost:5432/test';
+process.env.RABBITMQ_URL ??= 'amqp://localhost';
+const { createApp } = await import('../src/app.js');
+
+test('Swagger documentation is available without database access', async (t) => {
+  const app = createApp();
+  app.listen(0, '127.0.0.1');
+  await once(app, 'listening');
+  t.after(
+    () =>
+      new Promise<void>((resolve, reject) =>
+        app.close((error) => (error ? reject(error) : resolve())),
+      ),
+  );
+  const base = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
+  for (const path of ['/docs', '/docs/']) {
+    const response = await fetch(base + path);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type') ?? '', /text\/html/);
+    assert.match(await response.text(), /SwaggerUIBundle/);
+  }
+  const response = await fetch(`${base}/openapi.json`);
+  assert.equal(response.status, 200);
+  const spec = await response.json();
+  assert.equal(spec.openapi, '3.0.3');
+  assert.deepEqual(Object.keys(spec.paths).sort(), [
+    '/internal/channels/{channelId}/membership',
+    '/invites/{code}',
+    '/invites/{code}/join',
+    '/livez',
+    '/readyz',
+    '/servers',
+    '/servers/me',
+    '/servers/{serverId}',
+    '/servers/{serverId}/categories',
+    '/servers/{serverId}/channels',
+    '/servers/{serverId}/channels/{channelId}',
+    '/servers/{serverId}/invites',
+    '/servers/{serverId}/invites/{invitationId}',
+  ]);
+  assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
+  assert.ok(spec.paths['/servers/{serverId}/categories'].get.responses['200']);
+  assert.ok(spec.paths['/servers/{serverId}/categories'].post.responses['201']);
+  assert.equal(spec.components.schemas.UpdateChannel.properties.categoryId.nullable, true);
+  assert.deepEqual(
+    spec.paths['/servers/{serverId}/channels/{channelId}'].patch.requestBody.content[
+      'application/json'
+    ].examples.removeCategory.value,
+    { categoryId: null },
+  );
+  const membership = spec.paths['/internal/channels/{channelId}/membership'].get;
+  assert.equal(membership.operationId, 'checkChannelMembership');
+  assert.equal(
+    membership.responses['200'].content['application/json'].schema.properties.allowed.type,
+    'boolean',
+  );
+  assert.deepEqual(membership.security, []);
+  for (const status of ['400', '404', '405', '500']) {
+    assert.ok(membership.responses[status].content['application/problem+json']);
+  }
+  assert.equal(spec.components.schemas.CreateServer.properties.name.maxLength, 100);
+  assert.equal(spec.components.schemas.CreateServer.properties.iconUrl.nullable, true);
+  assert.equal(spec.components.schemas.CreateServer.properties.iconUrl.format, undefined);
+  assert.ok(spec.components.schemas.Server.required.includes('iconUrl'));
+  assert.ok(spec.paths['/servers/{serverId}/channels/{channelId}'].patch.responses['403']);
+  assert.equal(spec.paths['/servers/{serverId}/channels/{channelId}'].get, undefined);
+  assert.equal(spec.components.schemas.UpdateChannel.minProperties, 1);
+  assert.deepEqual(spec.components.schemas.CreateChannel.required, ['name', 'type']);
+  assert.equal(spec.components.securitySchemes.MockUserId.name, 'X-User-Id');
+  assert.ok(spec.paths['/servers'].post.responses['201']);
+  assert.ok(spec.paths['/servers/{serverId}/channels'].post.responses['201']);
+  assert.ok(spec.paths['/servers/{serverId}/invites'].post.responses['201']);
+  assert.ok(spec.paths['/servers/{serverId}/invites/{invitationId}'].delete.responses['200']);
+  assert.ok(spec.paths['/invites/{code}/join'].post.responses['200']);
+  assert.ok(spec.paths['/invites/{code}'].get.responses['200']);
+  assert.ok(spec.paths['/invites/{code}'].get.responses['401']);
+  assert.ok(spec.paths['/servers/me'].get.responses['200']);
+  assert.ok(spec.paths['/servers/me'].get.responses['401']);
+  assert.equal(
+    spec.paths['/invites/{code}/join'].post.parameters[0].schema.pattern,
+    '^[A-Za-z0-9_-]{32}$',
+  );
+  assert.deepEqual(spec.components.schemas.JoinInvitation.required, ['serverId', 'alreadyMember']);
+  assert.deepEqual(spec.components.schemas.InvitationPreview.required, [
+    'serverId',
+    'serverName',
+    'serverIconUrl',
+  ]);
+  assert.deepEqual(spec.components.schemas.ServerList.required, ['data']);
+  assert.equal(spec.components.schemas.CreateInvitation.properties.maxUses.minimum, 1);
+  assert.equal(spec.components.schemas.Invitation.properties.code.minLength, 32);
+  assert.deepEqual(spec.components.schemas.ProblemDetails.required, [
+    'type',
+    'title',
+    'status',
+    'detail',
+    'instance',
+  ]);
+  assert.ok(spec.paths['/servers'].post.responses['400'].content['application/problem+json']);
+  assert.equal(spec.components.schemas.Error, undefined);
+  for (const [path, contentType] of [
+    ['swagger-ui.css', 'text/css'],
+    ['swagger-ui-bundle.js', 'text/javascript'],
+  ]) {
+    const asset = await fetch(`${base}/docs/${path}`);
+    assert.equal(asset.status, 200);
+    assert.ok(asset.headers.get('content-type')?.startsWith(contentType!));
+    assert.ok((await asset.text()).length > 1000);
+  }
+  const head = await fetch(`${base}/docs`, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), '');
+  await assertProblemDetails(await fetch(`${base}/docs/package.json?token=must-not-appear`), {
+    status: 404,
+    detail: 'route not found',
+    instance: '/docs/package.json',
+  });
+  const invalid = await fetch(`${base}/openapi.json`, { method: 'POST' });
+  await assertProblemDetails(invalid, {
+    status: 405,
+    detail: 'method not allowed',
+    instance: '/openapi.json',
+  });
+  assert.equal(invalid.headers.get('allow'), 'GET, HEAD');
+});

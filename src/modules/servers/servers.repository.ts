@@ -1,0 +1,77 @@
+import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
+import { serializableTransaction } from '../../infra/database/transaction.js';
+import type { OutboxEventRepository } from '../outbox/outbox-event.repository.js';
+import { PrismaOutboxEventRepository } from '../outbox/prisma-outbox-event.repository.js';
+
+export interface DefaultChannelData {
+  name: string;
+  type: 'TEXT' | 'VOICE';
+  position: number;
+  categoryId: null;
+}
+
+export class ServersTransactionRepository {
+  constructor(private readonly tx: Prisma.TransactionClient) {}
+
+  findServer(serverId: string) {
+    return this.tx.server.findUnique({ where: { id: serverId } });
+  }
+
+  async deleteServer(serverId: string) {
+    await this.tx.channel.deleteMany({ where: { serverId } });
+    await this.tx.category.deleteMany({ where: { serverId } });
+    // Memberships and invitations cascade through their foreign keys.
+    await this.tx.server.delete({ where: { id: serverId } });
+  }
+
+  listChannels(serverId: string) {
+    return this.tx.channel.findMany({
+      where: { serverId },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+    });
+  }
+
+  createServer(name: string, ownerId: string, iconUrl: string | null) {
+    return this.tx.server.create({ data: { name, ownerId, iconUrl } });
+  }
+
+  createMembership(serverId: string, userId: string) {
+    return this.tx.membership.create({ data: { serverId, userId } });
+  }
+
+  createChannels(serverId: string, channels: readonly DefaultChannelData[]) {
+    return this.tx.channel.createMany({
+      data: channels.map((channel) => ({ serverId, ...channel })),
+    });
+  }
+}
+
+export class ServersRepository {
+  constructor(private readonly db: PrismaClient) {}
+
+  listForUser(userId: string) {
+    return this.db.membership.findMany({
+      where: { userId },
+      orderBy: [{ joinedAt: 'asc' }, { serverId: 'asc' }],
+      select: {
+        server: {
+          select: {
+            id: true,
+            name: true,
+            iconUrl: true,
+            ownerId: true,
+          },
+        },
+      },
+    });
+  }
+
+  transaction<T>(
+    work: (repository: ServersTransactionRepository, outbox: OutboxEventRepository) => Promise<T>,
+  ): Promise<T> {
+    return serializableTransaction(this.db, (tx) =>
+      work(new ServersTransactionRepository(tx), new PrismaOutboxEventRepository(tx)),
+    );
+  }
+}

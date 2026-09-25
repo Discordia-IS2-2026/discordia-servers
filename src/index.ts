@@ -1,40 +1,17 @@
-import http from 'node:http';
-
+import { createApp } from './app.js';
 import { config } from './config/index.js';
-import { disconnectPrisma } from './infra/database/prisma.js';
+import { disconnectPrisma, prisma } from './infra/database/prisma.js';
 import { loggerFor } from './logging/logger.js';
-import { prisma } from './infra/database/prisma.js';
+import { OutboxRelay } from './modules/outbox/outbox-relay.js';
+import { RabbitMQOutboxPublisher } from './modules/outbox/rabbitmq-outbox-publisher.js';
 
 const logger = loggerFor('bootstrap');
-
-const bootstrapServer = http.createServer(async (req, res) => {
-  if (req.method === 'GET' && req.url === '/livez') {
-    res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ status: 'ok' }));
-    return;
-  }
-
-  if (req.method === 'GET' && req.url === '/readyz') {
-    try {
-      await prisma.$queryRaw`SELECT 1`;
-
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ status: 'ready' }));
-    } catch (error) {
-      logger.error({ error }, 'readiness check failed');
-
-      res.writeHead(503, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ status: 'not ready' }));
-    }
-
-    return;
-  }
-
-  res.writeHead(404, { 'content-type': 'application/json' });
-  res.end(JSON.stringify({ error: 'not found' }));
-});
+const bootstrapServer = createApp();
+const publisher = new RabbitMQOutboxPublisher(config.rabbitmq.url, config.rabbitmq.exchange);
+const relay = new OutboxRelay(prisma, publisher);
 
 bootstrapServer.listen(config.port, () => {
+  relay.start();
   logger.info(
     {
       nodeEnv: config.nodeEnv,
@@ -45,10 +22,15 @@ bootstrapServer.listen(config.port, () => {
   );
 });
 
+let shuttingDown = false;
 const shutdown = (signal: NodeJS.Signals): void => {
+  if (shuttingDown) return;
+  shuttingDown = true;
   logger.info({ signal }, 'shutting down');
 
   bootstrapServer.close(async () => {
+    await relay.stop();
+    publisher.close();
     await disconnectPrisma();
     process.exit(0);
   });

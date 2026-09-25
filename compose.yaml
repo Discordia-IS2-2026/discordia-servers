@@ -6,14 +6,28 @@ services:
       POSTGRES_USER: discordia
       POSTGRES_PASSWORD: discordia
     ports:
-      - "5432:5432"
+      - '5432:5432'
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U discordia -d discordia_servers"]
+      test: ['CMD-SHELL', 'pg_isready -U discordia -d discordia_servers']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    ports:
+      - '5672:5672'
+      - '15672:15672'
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ['CMD', 'rabbitmq-diagnostics', '-q', 'ping']
       interval: 10s
       timeout: 5s
       retries: 5
 
 volumes:
   postgres_data:
+  rabbitmq_data:

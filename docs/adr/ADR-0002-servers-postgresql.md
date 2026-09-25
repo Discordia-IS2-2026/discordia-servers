@@ -37,14 +37,40 @@ Ejemplo: crear servidor deberá crear de forma atómica:
 - `Server`
 - `Membership` del owner
 - canales por defecto
+- eventos de dominio en `OutboxEvent`
 
 ## Eventos
 
 Los eventos destinados a otros microservicios se publicarán mediante RabbitMQ.
 
-Para evitar perder eventos ante fallos parciales se prevé utilizar **Transactional Outbox**: el cambio de negocio y el registro del evento se persisten en la misma transacción PostgreSQL.
+Para evitar perder eventos ante fallos parciales se utiliza **Transactional
+Outbox**: el cambio de negocio y el registro del evento se persisten en la
+misma transacción PostgreSQL. Una única tabla `OutboxEvent` almacena los
+eventos de todos los agregados del servicio.
 
-El deployment de RabbitMQ vive en `discordia-infra`; este servicio solo consume su URL de conexión por configuración.
+Cada registro distingue `occurredAt`, el momento del evento de dominio, de
+`createdAt`, el momento en que PostgreSQL insertó la fila en la outbox.
+
+La integración de eliminación de canales y servidores agrega un worker que
+publica la outbox en RabbitMQ. Usa un exchange topic durable, mensajes
+persistentes, publisher confirms y `mandatory` para detectar eventos sin ruta.
+Los errores permanecen pendientes con backoff exponencial limitado a cinco
+minutos. No hay descarte por cantidad de intentos ni DLQ en el publicador.
+
+Cada publicación mantiene un bloqueo de fila `FOR UPDATE SKIP LOCKED` hasta
+registrar su resultado. Esto permite réplicas concurrentes sin seleccionar
+simultáneamente la misma fila. La espera al broker tiene un límite de diez
+segundos y la transacción de treinta segundos. Un fallo después del confirm
+y antes del commit puede duplicar la entrega: los consumidores deben deduplicar
+por `eventId` después de completar sus efectos y tolerar eventos fuera de orden.
+
+El borrado local y sus eventos son atómicos. El borrado de servidor emite
+`server.deleted` y un `channel.deleted` por canal, capturando sus identificadores
+antes de eliminarlos. La limpieza en Messaging es eventualmente consistente.
+
+El deployment compartido de RabbitMQ corresponde a `discordia-infra`; este
+servicio consume su URL y exchange por configuración. El Compose local incluye
+un broker para desarrollo y pruebas.
 
 ## Alternativas descartadas
 
