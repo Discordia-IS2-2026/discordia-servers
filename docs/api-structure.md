@@ -17,6 +17,7 @@ src/
     categories/          # Creación y listado de categorías con DTOs y autorización
     outbox/               # Eventos, repositorio transaccional y contrato de publisher
     invitations/          # Creación, revocación, validez y autorización temporal de invitaciones
+    memberships/          # Abandono idempotente, cancelación de transferencias y evento de outbox
     servers/              # Controller, service, repository, DTOs y composition root
 prisma/
   schema.prisma           # Modelos y relaciones
@@ -40,7 +41,8 @@ Además de `GET /livez` y `GET /readyz`, están implementados `POST /servers`,
 `POST /servers/:serverId/channels`, `GET /servers/:serverId/channels`,
 `PATCH /servers/:serverId/channels/:channelId`,
 `DELETE /servers/:serverId/channels/:channelId`, `POST /servers/:serverId/invites`,
-`DELETE /servers/:serverId/invites/:invitationId` y `POST /invites/:code/join`.
+`DELETE /servers/:serverId/invites/:invitationId`,
+`DELETE /servers/:serverId/members/me` y `POST /invites/:code/join`.
 Sus contratos están documentados en
 [servers-api.md](contracts/servers-api.md) y [channels-api.md](contracts/channels-api.md).
 

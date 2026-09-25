@@ -44,6 +44,7 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/channels/{channelId}',
     '/servers/{serverId}/invites',
     '/servers/{serverId}/invites/{invitationId}',
+    '/servers/{serverId}/members/me',
     '/servers/{serverId}/ownership-transfers',
     '/servers/{serverId}/ownership-transfers/{transferId}/accept',
     '/servers/{serverId}/ownership-transfers/{transferId}/cancel',
@@ -87,6 +88,21 @@ test('Swagger documentation is available without database access', async (t) => 
   assert.ok(spec.paths['/invites/{code}'].get.responses['401']);
   assert.ok(spec.paths['/servers/me'].get.responses['200']);
   assert.ok(spec.paths['/servers/me'].get.responses['401']);
+  const leave = spec.paths['/servers/{serverId}/members/me'].delete;
+  assert.equal(leave.operationId, 'leaveServer');
+  assert.ok(leave.responses['200'].content['application/json']);
+  assert.ok(leave.responses['409'].content['application/problem+json']);
+  assert.deepEqual(spec.components.schemas.LeaveServerResponse.required, ['serverId', 'leftNow']);
+  assert.deepEqual(spec.components.schemas.MembershipRevokedPayload.required, [
+    'membershipId',
+    'serverId',
+    'userId',
+    'revokedAt',
+    'reason',
+  ]);
+  assert.deepEqual(spec.components.schemas.MembershipRevokedPayload.properties.reason.enum, [
+    'LEFT',
+  ]);
   assert.equal(
     spec.paths['/invites/{code}/join'].post.parameters[0].schema.pattern,
     '^[A-Za-z0-9_-]{32}$',

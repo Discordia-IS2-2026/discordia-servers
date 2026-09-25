@@ -291,16 +291,35 @@ roles/permisos y el rol por defecto; esta US no asigna roles.
 DELETE /servers/{serverId}/members/me
 ```
 
-Regla inicial:
+No recibe body y requiere el header temporal `X-User-Id`. Devuelve siempre
+`200` para un usuario que no sea owner:
 
-- un miembro normal puede abandonar;
-- el owner no puede abandonar mientras siga siendo owner.
-
-Al remover una membresía se podrá publicar:
-
-```text
-membership.revoked
+```json
+{ "serverId": "uuid", "leftNow": true }
 ```
+
+`leftNow` es `false` si el usuario ya no tenía Membership. Ese caso no
+modifica transferencias ni genera eventos. Si el servidor no existe devuelve
+`404`; si el usuario sigue siendo owner devuelve `409` y debe transferir
+ownership o eliminar el servidor. UUID, identidad y métodos inválidos usan el
+manejo HTTP compartido (`400`, `401` y `405` con `Allow: DELETE`).
+
+El abandono efectivo se ejecuta en una transacción PostgreSQL `Serializable`
+con retries. La misma transacción elimina exclusivamente la Membership actual,
+cancela con `resolvedAt` cualquier transferencia `PENDING` de ese usuario
+como destinatario en ese servidor y agrega un único `membership.revoked` a
+la outbox. No cambia `Server.ownerId`, el servidor, sus canales ni otras
+membresías. Un fallo de outbox revierte todos esos cambios.
+
+Después del commit, los endpoints de canales y el check interno consultan la
+Membership actual y rechazan operaciones nuevas. La desconexión realtime no
+está completa: falta el publisher de outbox de Servers y acordar el envelope
+de publicación de RabbitMQ con Messaging. El consumidor actual de Messaging
+lee `eventId` y busca `userId` en el nivel superior del mensaje, mientras este
+contrato lo ubica en `payload.userId`. Además, desconecta todas las sesiones
+del usuario y no usa `serverId`. Antes de integrar se debe compatibilizar el
+envelope y limitar la revocación al servidor afectado. No se documenta esa
+desconexión como implementada.
 
 ---
 
@@ -404,6 +423,26 @@ servidor se crea sin ícono.
 }
 ```
 
+### `membership.revoked`
+
+Se persiste una sola vez por abandono efectivo. No se genera cuando
+`leftNow=false` ni al cancelar la transferencia por sí sola.
+
+```json
+{
+  "eventId": "uuid",
+  "type": "membership.revoked",
+  "occurredAt": "2026-09-25T00:00:00.000Z",
+  "payload": {
+    "membershipId": "uuid",
+    "serverId": "uuid",
+    "userId": "uuid",
+    "revokedAt": "2026-09-25T00:00:00.000Z",
+    "reason": "LEFT"
+  }
+}
+```
+
 ### `invitation.created`
 
 ```json
@@ -448,7 +487,7 @@ en la outbox. Los timestamps incluidos en el payload se serializan como strings
 ISO 8601.
 
 Otros eventos previstos, aún sin implementar, incluyen
-`membership.revoked`, `ownership.transferred`, `channel.deleted` y
+`ownership.transferred`, `channel.deleted` y
 `server.deleted`.
 
 ## Consistencia e idempotencia

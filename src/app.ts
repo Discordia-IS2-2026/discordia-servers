@@ -15,6 +15,7 @@ import {
 } from './modules/invitations/index.js';
 import { createServersController } from './modules/servers/index.js';
 import { createOwnershipController } from './modules/ownership/index.js';
+import { createMembershipsController } from './modules/memberships/index.js';
 
 const logger = loggerFor('http');
 
@@ -27,6 +28,7 @@ export const createApp = (
   const invitationsController = createInvitationsController(db, invitationDependencies);
   const serversController = createServersController(db);
   const ownershipController = createOwnershipController(db);
+  const membershipsController = createMembershipsController(db);
 
   return http.createServer(
     withHttpHandling(async (req, res) => {
@@ -46,6 +48,12 @@ export const createApp = (
 
       if (/^\/servers\/me\/?$/.test(pathname)) {
         await serversController.listCurrentUser(req, res);
+        return;
+      }
+
+      const leaveServerRoute = /^\/servers\/([^/]+)\/members\/me\/?$/.exec(pathname);
+      if (leaveServerRoute) {
+        await membershipsController.leave(req, res, leaveServerRoute[1]);
         return;
       }
 

@@ -29,7 +29,13 @@ export const openapi = {
       'API de servidores, canales e invitaciones. La identidad X-User-Id y la autorización de invitaciones son temporales y no constituyen autenticación ni permisos verificados.',
   },
   servers: [{ url: '/', description: 'Servidor actual' }],
-  tags: [{ name: 'Servidores' }, { name: 'Canales' }, { name: 'Invitaciones' }, { name: 'Salud' }],
+  tags: [
+    { name: 'Servidores' },
+    { name: 'Membresías' },
+    { name: 'Canales' },
+    { name: 'Invitaciones' },
+    { name: 'Salud' },
+  ],
   paths: {
     '/servers/{serverId}': {
       delete: {
@@ -296,6 +302,57 @@ export const openapi = {
             headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
           },
           '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/members/me': {
+      delete: {
+        tags: ['Membresías'],
+        operationId: 'leaveServer',
+        summary: 'Abandonar un servidor',
+        description:
+          'Elimina atómicamente la Membership del usuario actual, cancela su transferencia de ownership PENDING como destinatario si existe y registra membership.revoked en la outbox. Es idempotente: si ya no pertenece devuelve leftNow=false sin efectos. El owner debe transferir ownership o eliminar el servidor. Las nuevas consultas de canales pierden autorización de inmediato; la revocación de WebSockets existentes depende del publisher de outbox y de una integración de Messaging que limite la desconexión al servidor afectado, ambos pendientes.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description:
+              'Resultado idempotente: leftNow=true solo cuando esta solicitud eliminó la Membership.',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/LeaveServerResponse' },
+                examples: {
+                  left: {
+                    value: { serverId: '11111111-1111-4111-8111-111111111111', leftNow: true },
+                  },
+                  alreadyAbsent: {
+                    value: {
+                      serverId: '11111111-1111-4111-8111-111111111111',
+                      leftNow: false,
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '400': errorResponse('serverId inválido'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '404': errorResponse('Servidor inexistente'),
+          '409': errorResponse(
+            'El owner debe transferir ownership o eliminar el servidor antes de abandonarlo',
+          ),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['DELETE'] } } },
+          },
+          '500': errorResponse('Error interno; se revierte la transacción'),
         },
       },
     },
@@ -1100,6 +1157,42 @@ export const openapi = {
             description:
               'True cuando la Membership ya existía y no se consumió otro uso ni se emitió otro evento.',
           },
+        },
+      },
+      LeaveServerResponse: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['serverId', 'leftNow'],
+        properties: {
+          serverId: { type: 'string', format: 'uuid' },
+          leftNow: {
+            type: 'boolean',
+            description:
+              'True solo si esta operación eliminó la Membership y generó membership.revoked.',
+          },
+        },
+      },
+      MembershipRevokedEvent: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['eventId', 'type', 'occurredAt', 'payload'],
+        properties: {
+          eventId: { type: 'string', format: 'uuid' },
+          type: { type: 'string', enum: ['membership.revoked'] },
+          occurredAt: { type: 'string', format: 'date-time' },
+          payload: { $ref: '#/components/schemas/MembershipRevokedPayload' },
+        },
+      },
+      MembershipRevokedPayload: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['membershipId', 'serverId', 'userId', 'revokedAt', 'reason'],
+        properties: {
+          membershipId: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          userId: { type: 'string', format: 'uuid' },
+          revokedAt: { type: 'string', format: 'date-time' },
+          reason: { type: 'string', enum: ['LEFT'] },
         },
       },
       CreateOwnershipTransfer: {

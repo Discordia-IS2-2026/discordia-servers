@@ -6,6 +6,8 @@ export type {
   JsonValue,
   MembershipAddedEvent,
   MembershipAddedPayload,
+  MembershipRevokedEvent,
+  MembershipRevokedPayload,
   ServerCreatedEvent,
   ServerCreatedPayload,
 } from './domain-event.js';
