@@ -54,6 +54,45 @@ test('PostgreSQL enforces domain constraints and transactional rollback', async 
     assert.equal(await prisma.invitation.count({ where: { code } }), 1);
   });
 
+  await t.test(
+    'OwnershipTransfer partial unique index allows only 1 PENDING per server',
+    async () => {
+      const ownerId = randomUUID();
+      const recipient1 = randomUUID();
+      const recipient2 = randomUUID();
+      const server = await prisma.server.create({
+        data: { name: 'Ownership transfer constraint', ownerId },
+      });
+      serverIds.push(server.id);
+
+      await prisma.ownershipTransfer.create({
+        data: {
+          serverId: server.id,
+          fromOwnerId: ownerId,
+          toUserId: recipient1,
+          status: 'PENDING',
+        },
+      });
+
+      await assert.rejects(
+        prisma.ownershipTransfer.create({
+          data: {
+            serverId: server.id,
+            fromOwnerId: ownerId,
+            toUserId: recipient2,
+            status: 'PENDING',
+          },
+        }),
+        isPrismaCode('P2002'),
+      );
+
+      assert.equal(
+        await prisma.ownershipTransfer.count({ where: { serverId: server.id, status: 'PENDING' } }),
+        1,
+      );
+    },
+  );
+
   await t.test('Server.name rejects more than 100 characters in PostgreSQL itself', async () => {
     const id = randomUUID();
     await assert.rejects(

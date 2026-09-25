@@ -14,6 +14,7 @@ import {
   type InvitationsDependencies,
 } from './modules/invitations/index.js';
 import { createServersController } from './modules/servers/index.js';
+import { createOwnershipController } from './modules/ownership/index.js';
 
 const logger = loggerFor('http');
 
@@ -25,6 +26,7 @@ export const createApp = (
   const categoriesController = createCategoriesController(db);
   const invitationsController = createInvitationsController(db, invitationDependencies);
   const serversController = createServersController(db);
+  const ownershipController = createOwnershipController(db);
 
   return http.createServer(
     withHttpHandling(async (req, res) => {
@@ -50,6 +52,12 @@ export const createApp = (
       const serverDetailRoute = /^\/servers\/([^/]+)\/?$/.exec(pathname);
       if (serverDetailRoute) {
         await serversController.delete(req, res, serverDetailRoute[1]);
+        return;
+      }
+
+      const ownershipTransferRoute = /^\/servers\/([^/]+)\/ownership-transfers\/?$/.exec(pathname);
+      if (ownershipTransferRoute) {
+        await ownershipController.create(req, res, ownershipTransferRoute[1]);
         return;
       }
 

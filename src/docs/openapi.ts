@@ -588,6 +588,62 @@ export const openapi = {
         },
       },
     },
+    '/servers/{serverId}/ownership-transfers': {
+      post: {
+        tags: ['Servidores'],
+        operationId: 'createOwnershipTransfer',
+        summary: 'Solicitar la transferencia de propiedad del servidor',
+        description:
+          'Solo el propietario actual puede iniciar una transferencia hacia un miembro del servidor. La solicitud se crea con estado PENDING y no modifica el ownership ni las membresías. El destinatario debe aceptar expresamente en la etapa 2 para convertirse en el nuevo propietario. Solo puede existir una transferencia pendiente por servidor y no existe expiración automática. Repetir la solicitud al mismo destinatario devuelve 200 con la solicitud existente. Iniciar una solicitud hacia otro destinatario mientras existe una pendiente devuelve 409 Conflict. La creación de la solicitud no genera el evento ownership.transferred. Las operaciones de aceptación, rechazo, cancelación y abandono de servidor aún no están implementadas en esta etapa.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/CreateOwnershipTransfer' },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Solicitud de transferencia de ownership creada',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/OwnershipTransfer' } },
+            },
+          },
+          '200': {
+            description: 'Solicitud de transferencia pendiente idéntica ya existente',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/OwnershipTransfer' } },
+            },
+          },
+          '400': errorResponse(
+            'UUID o cuerpo inválidos, o intento de transferencia de propiedad hacia uno mismo',
+          ),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el propietario actual puede solicitar la transferencia'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '409': errorResponse(
+            'El destinatario no es miembro del servidor o ya existe una transferencia pendiente hacia otra persona',
+          ),
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/invites/{code}/join': {
       post: {
         tags: ['Invitaciones'],
@@ -890,6 +946,39 @@ export const openapi = {
             description:
               'True cuando la Membership ya existía y no se consumió otro uso ni se emitió otro evento.',
           },
+        },
+      },
+      CreateOwnershipTransfer: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['recipientId'],
+        properties: {
+          recipientId: { type: 'string', format: 'uuid' },
+        },
+      },
+      OwnershipTransfer: {
+        type: 'object',
+        additionalProperties: false,
+        required: [
+          'id',
+          'serverId',
+          'fromOwnerId',
+          'toUserId',
+          'status',
+          'createdAt',
+          'resolvedAt',
+        ],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          fromOwnerId: { type: 'string', format: 'uuid' },
+          toUserId: { type: 'string', format: 'uuid' },
+          status: {
+            type: 'string',
+            enum: ['PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED'],
+          },
+          createdAt: { type: 'string', format: 'date-time' },
+          resolvedAt: { type: 'string', format: 'date-time', nullable: true },
         },
       },
       ProblemDetails: {
