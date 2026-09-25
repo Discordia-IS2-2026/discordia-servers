@@ -32,6 +32,18 @@ export type MembershipAddedEvent = DomainEvent<MembershipAddedPayload> & {
   type: 'membership.added';
 };
 
+export type MembershipRevokedPayload = {
+  membershipId: string;
+  serverId: string;
+  userId: string;
+  revokedAt: string;
+  reason: 'LEFT';
+};
+
+export type MembershipRevokedEvent = DomainEvent<MembershipRevokedPayload> & {
+  type: 'membership.revoked';
+};
+
 export type InitialServerDomainEvent = ServerCreatedEvent | MembershipAddedEvent;
 
 export type InvitationCreatedPayload = {
@@ -59,3 +71,15 @@ export type InvitationRevokedEvent = DomainEvent<InvitationRevokedPayload> & {
 };
 
 export type InvitationDomainEvent = InvitationCreatedEvent | InvitationRevokedEvent;
+
+export type OwnershipTransferredPayload = {
+  transferId: string;
+  serverId: string;
+  previousOwnerId: string;
+  newOwnerId: string;
+  transferredAt: string;
+};
+
+export type OwnershipTransferredEvent = DomainEvent<OwnershipTransferredPayload> & {
+  type: 'ownership.transferred';
+};

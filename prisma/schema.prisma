@@ -19,6 +19,30 @@ model Server {
   invitations Invitation[]
   channels    Channel[]
   categories  Category[]
+  ownershipTransfers OwnershipTransfer[]
+}
+
+enum OwnershipTransferStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  CANCELLED
+}
+
+model OwnershipTransfer {
+  id          String                  @id @default(uuid())
+  serverId    String
+  fromOwnerId String
+  toUserId    String
+  status      OwnershipTransferStatus @default(PENDING)
+  createdAt   DateTime                @default(now())
+  resolvedAt  DateTime?
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@index([toUserId, status, createdAt])
+  @@index([fromOwnerId, status, createdAt])
+  @@index([serverId, status])
 }
 
 model Membership {

@@ -40,6 +40,7 @@
     "swagger-ui-dist": "^5.32.15"
   },
   "devDependencies": {
+    "@types/amqplib": "0.10.8",
     "@types/node": "^22.10.2",
     "@types/pg": "^8.23.1",
     "eslint": "^9.39.5",

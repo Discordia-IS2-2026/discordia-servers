@@ -285,34 +285,118 @@ roles/permisos y el rol por defecto; esta US no asigna roles.
 
 ---
 
+### Listar miembros de un servidor
+
+```http
+GET /servers/{serverId}/members?limit=50&cursor=<opaque>
+```
+
+Requiere el header temporal `X-User-Id` y está disponible para el owner y los
+miembros autenticados del servidor. Una identidad ausente o inválida recibe
+`401`, un usuario autenticado que no pertenece al servidor recibe `403` y un
+servidor inexistente recibe `404`.
+
+La respuesta contiene exclusivamente datos propiedad de Servers:
+
+```json
+{
+  "data": [
+    {
+      "membershipId": "uuid",
+      "userId": "uuid",
+      "joinedAt": "2026-09-25T00:00:00.000Z"
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+El owner aparece en el listado porque también posee una Membership; Web debe
+excluir su `userId` del selector. No se incluyen nombres, avatares, email ni
+otros perfiles, que pertenecen a Users.
+
+`limit` es opcional, vale `50` por defecto y admite de `1` a `100`. La
+paginación utiliza un cursor opaco y orden estable ascendente por `joinedAt` e
+`id`; para continuar, el cliente debe reenviar sin interpretar el
+`nextCursor` recibido. La última página y un servidor sin Memberships devuelven
+`nextCursor: null`.
+
+UUID, `limit`, cursor o query inválidos devuelven `400`; identidad ausente,
+`401`; y otros métodos, `405` con `Allow: GET`. La lectura no modifica
+Memberships ni ownership y no genera eventos de outbox. La creación de una
+transferencia vuelve a validar que el destinatario continúe siendo miembro.
+
+---
+
 ### Abandonar servidor
 
 ```http
 DELETE /servers/{serverId}/members/me
 ```
 
-Regla inicial:
+No recibe body y requiere el header temporal `X-User-Id`. Devuelve siempre
+`200` para un usuario que no sea owner:
 
-- un miembro normal puede abandonar;
-- el owner no puede abandonar mientras siga siendo owner.
-
-Al remover una membresía se podrá publicar:
-
-```text
-membership.revoked
+```json
+{ "serverId": "uuid", "leftNow": true }
 ```
+
+`leftNow` es `false` si el usuario ya no tenía Membership. Ese caso no
+modifica transferencias ni genera eventos. Si el servidor no existe devuelve
+`404`; si el usuario sigue siendo owner devuelve `409` y debe transferir
+ownership o eliminar el servidor. UUID, identidad y métodos inválidos usan el
+manejo HTTP compartido (`400`, `401` y `405` con `Allow: DELETE`).
+
+El abandono efectivo se ejecuta en una transacción PostgreSQL `Serializable`
+con retries. La misma transacción elimina exclusivamente la Membership actual,
+cancela con `resolvedAt` cualquier transferencia `PENDING` de ese usuario
+como destinatario en ese servidor y agrega un único `membership.revoked` a
+la outbox. No cambia `Server.ownerId`, el servidor, sus canales ni otras
+membresías. Un fallo de outbox revierte todos esos cambios.
+
+Después del commit, los endpoints de canales y el check interno consultan la
+Membership actual y rechazan operaciones nuevas. La desconexión realtime no
+está completa: Servers publica la outbox con los campos del payload tanto en
+el envelope como en el nivel superior para compatibilidad, pero todavía deben
+coordinarse las colas y el routing con Messaging. El consumidor actual
+desconecta todas las sesiones del usuario y no limita la revocación al
+`serverId` afectado. No se documenta esa desconexión como implementada.
 
 ---
 
 ### Transferir ownership
 
 ```http
-POST /servers/{serverId}/ownership-transfer
+POST /servers/{serverId}/ownership-transfers
+GET /ownership-transfers/me
+POST /servers/{serverId}/ownership-transfers/{transferId}/accept
+POST /servers/{serverId}/ownership-transfers/{transferId}/reject
+POST /servers/{serverId}/ownership-transfers/{transferId}/cancel
 ```
 
-El flujo exacto de aceptación se definirá antes de implementar la historia.
+Solo el owner actual puede crear una solicitud hacia otro miembro del servidor.
+La creación devuelve `201` con una transferencia `PENDING` y no cambia
+`Server.ownerId`. Repetirla para el mismo destinatario devuelve `200` con la
+solicitud existente; otra solicitud mientras haya una pendiente devuelve
+`409`. La restricción parcial de PostgreSQL garantiza como máximo una
+transferencia `PENDING` por servidor incluso ante concurrencia.
 
-Solo el owner actual puede iniciar la transferencia.
+`GET /ownership-transfers/me` devuelve las solicitudes pendientes donde el
+usuario actual sea emisor o destinatario. El destinatario puede aceptar o
+rechazar; el owner que la inició puede cancelarla mientras siga siendo el
+owner actual. Aceptar cambia `Server.ownerId`, marca la transferencia como
+`ACCEPTED` y persiste `ownership.transferred` en una sola transacción
+`Serializable`. El owner anterior conserva su Membership. Rechazar o cancelar
+solo resuelve la transferencia y no cambia el ownership ni genera ese evento.
+
+Aceptar, rechazar y cancelar son idempotentes al repetir la misma resolución
+autorizada. Intentar resolver una transferencia ya resuelta con un resultado
+distinto devuelve `409`. La aceptación también devuelve `409` si el
+destinatario dejó de ser miembro o si cambió el owner. UUID, identidad, body y
+método inválidos usan Problem Details y los códigos documentados en OpenAPI.
+
+Las resoluciones concurrentes se serializan: una sola transición puede
+confirmarse y los retries observan el estado ganador.
 
 ## Endpoint interno de membresía
 
@@ -363,9 +447,9 @@ La llamada es síncrona porque se necesita una respuesta inmediata antes de habi
 
 ## Eventos de dominio iniciales
 
-La creación de servidor persiste estos eventos en `OutboxEvent`. Todavía no se
-publican a RabbitMQ y no se asume que existan consumidores externos. Los
-contratos deberán pinnearse en `discordia-docs` antes de que otro servicio
+Las operaciones de negocio persisten estos eventos en `OutboxEvent`. El relay
+los publica en RabbitMQ con confirmación, reintentos y entrega al menos una vez.
+Los contratos deberán pinnearse en `discordia-docs` antes de que otro servicio
 dependa de ellos.
 
 ### `server.created`
@@ -400,6 +484,46 @@ servidor se crea sin ícono.
     "serverId": "uuid",
     "userId": "uuid",
     "joinedAt": "2026-09-16T12:00:00.000Z"
+  }
+}
+```
+
+### `membership.revoked`
+
+Se persiste una sola vez por abandono efectivo. No se genera cuando
+`leftNow=false` ni al cancelar la transferencia por sí sola.
+
+```json
+{
+  "eventId": "uuid",
+  "type": "membership.revoked",
+  "occurredAt": "2026-09-25T00:00:00.000Z",
+  "payload": {
+    "membershipId": "uuid",
+    "serverId": "uuid",
+    "userId": "uuid",
+    "revokedAt": "2026-09-25T00:00:00.000Z",
+    "reason": "LEFT"
+  }
+}
+```
+
+### `ownership.transferred`
+
+Se persiste solamente cuando una aceptación cambia efectivamente el owner. Un
+retry sobre una transferencia ya `ACCEPTED` no genera otro evento.
+
+```json
+{
+  "eventId": "uuid",
+  "type": "ownership.transferred",
+  "occurredAt": "2026-09-25T00:00:00.000Z",
+  "payload": {
+    "transferId": "uuid",
+    "serverId": "uuid",
+    "previousOwnerId": "uuid",
+    "newOwnerId": "uuid",
+    "transferredAt": "2026-09-25T00:00:00.000Z"
   }
 }
 ```
@@ -446,9 +570,6 @@ La columna `OutboxEvent.id` corresponde a `eventId`. `occurredAt` conserva el
 momento del evento de dominio y `createdAt` registra cuándo se insertó la fila
 en la outbox. Los timestamps incluidos en el payload se serializan como strings
 ISO 8601.
-
-Otros eventos previstos, aún sin implementar, incluyen
-`membership.revoked` y `ownership.transferred`.
 
 ## Consistencia e idempotencia
 
