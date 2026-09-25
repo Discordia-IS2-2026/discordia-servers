@@ -99,7 +99,10 @@ test('Swagger documentation is available without database access', async (t) => 
     members.parameters.find(({ name }: { name: string }) => name === 'limit').schema.maximum,
     100,
   );
+  assert.match(members.description, /owner y los miembros autenticados/);
+  assert.ok(members.responses['401'].content['application/problem+json']);
   assert.ok(members.responses['403'].content['application/problem+json']);
+  assert.match(members.responses['403'].description, /no pertenece al servidor/);
   assert.deepEqual(spec.components.schemas.Member.required, ['membershipId', 'userId', 'joinedAt']);
   assert.deepEqual(spec.components.schemas.MemberList.required, ['data', 'nextCursor']);
   const leave = spec.paths['/servers/{serverId}/members/me'].delete;

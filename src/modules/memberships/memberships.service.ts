@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ConflictError, NotFoundError } from '../../http/errors.js';
+import { ConflictError, ForbiddenError, NotFoundError } from '../../http/errors.js';
 import type { MembershipRevokedEvent } from '../outbox/domain-event.js';
 import type { LeaveServerResponseDto } from './dtos/leave-server-response.dto.js';
 import {
@@ -20,6 +20,14 @@ export class MembershipsService {
   ): Promise<ListMembersResponseDto> {
     const server = await this.repository.findServer(serverId);
     if (!server) throw new NotFoundError('server not found');
+
+    const isMember =
+      server.ownerId === currentUserId ||
+      (await this.repository.findMembership(serverId, currentUserId)) !== null;
+
+    if (!isMember) {
+      throw new ForbiddenError('only server members can view members');
+    }
 
     const rows = await this.repository.listMemberships(serverId, input);
     const hasMore = rows.length > input.limit;

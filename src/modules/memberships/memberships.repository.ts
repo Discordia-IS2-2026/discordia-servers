@@ -43,6 +43,13 @@ export class MembershipsRepository {
     });
   }
 
+  findMembership(serverId: string, userId: string) {
+    return this.db.membership.findUnique({
+      where: { serverId_userId: { serverId, userId } },
+      select: { id: true, serverId: true, userId: true },
+    });
+  }
+
   listMemberships(serverId: string, input: ListMembersInput) {
     return this.db.membership.findMany({
       where: {

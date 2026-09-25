@@ -291,10 +291,10 @@ roles/permisos y el rol por defecto; esta US no asigna roles.
 GET /servers/{serverId}/members?limit=50&cursor=<opaque>
 ```
 
-Requiere el header temporal `X-User-Id` y está disponible únicamente para el
-owner actual. Esta restricción corresponde al alcance inicial del selector de
-destinatario de transferencias; no define un directorio general de miembros.
-Un usuario distinto del owner recibe `403` y un servidor inexistente `404`.
+Requiere el header temporal `X-User-Id` y está disponible para el owner y los
+miembros autenticados del servidor. Una identidad ausente o inválida recibe
+`401`, un usuario autenticado que no pertenece al servidor recibe `403` y un
+servidor inexistente recibe `404`.
 
 La respuesta contiene exclusivamente datos propiedad de Servers:
 

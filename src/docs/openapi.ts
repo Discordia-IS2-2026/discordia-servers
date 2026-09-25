@@ -364,9 +364,9 @@ export const openapi = {
       get: {
         tags: ['Membresías'],
         operationId: 'listServerMembers',
-        summary: 'Listar miembros de un servidor para seleccionar un destinatario',
+        summary: 'Listar miembros de un servidor',
         description:
-          'Disponible únicamente para el owner actual. Devuelve metadatos de Membership ordenados de forma estable por joinedAt e id. El owner aparece porque también posee una Membership. No incluye nombres, avatares, email ni otros datos de perfil pertenecientes a Users.',
+          'Disponible para el owner y los miembros autenticados del servidor. Devuelve metadatos de Membership ordenados de forma estable por joinedAt e id. El owner aparece porque también posee una Membership. No incluye nombres, avatares, email ni otros datos de perfil pertenecientes a Users.',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -404,7 +404,7 @@ export const openapi = {
           },
           '400': errorResponse('UUID, limit, cursor o query inválidos'),
           '401': errorResponse('X-User-Id ausente o inválido'),
-          '403': errorResponse('Solo el owner actual puede listar miembros'),
+          '403': errorResponse('El usuario autenticado no pertenece al servidor'),
           '404': errorResponse('Servidor inexistente'),
           '405': {
             ...errorResponse('Método no permitido'),

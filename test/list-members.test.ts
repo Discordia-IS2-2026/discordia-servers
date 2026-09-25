@@ -20,6 +20,7 @@ test('GET /servers/{serverId}/members HTTP contract', async (t) => {
     { id: randomUUID(), userId: ownerId, joinedAt },
     { id: randomUUID(), userId: memberId, joinedAt: new Date(joinedAt.getTime() + 1) },
   ];
+  const authorizedMembers = new Set([memberId]);
   const membershipQueries: unknown[] = [];
   const db = {
     server: {
@@ -27,6 +28,15 @@ test('GET /servers/{serverId}/members HTTP contract', async (t) => {
         serverExists && where.id === serverId ? { id: serverId, ownerId } : null,
     },
     membership: {
+      findUnique: async ({
+        where,
+      }: {
+        where: { serverId_userId: { serverId: string; userId: string } };
+      }) => {
+        const identity = where.serverId_userId;
+        if (identity.serverId !== serverId || !authorizedMembers.has(identity.userId)) return null;
+        return { id: randomUUID(), serverId, userId: identity.userId };
+      },
       findMany: async (query: unknown) => {
         membershipQueries.push(query);
         return rows;
@@ -68,6 +78,17 @@ test('GET /servers/{serverId}/members HTTP contract', async (t) => {
 
     rows = [];
     assert.deepEqual(await (await request()).json(), { data: [], nextCursor: null });
+  });
+
+  await t.test('server members may list and authenticated outsiders receive 403', async () => {
+    assert.equal((await request(path, memberId)).status, 200);
+
+    const response = await request(path, randomUUID());
+    await assertProblemDetails(response, {
+      status: 403,
+      detail: 'only server members can view members',
+      instance: path,
+    });
   });
 
   await t.test('missing server and identity use Problem Details', async () => {
