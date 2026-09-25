@@ -1,0 +1,308 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import test from 'node:test';
+import type { PrismaClient } from '../src/generated/prisma/client.js';
+import { SERVER_NAME_MAX_LENGTH } from '../src/modules/servers/servers.constants.js';
+import { assertProblemDetails } from './helpers/problem-details.js';
+
+process.env.DATABASE_URL ??= 'postgresql://test:test@localhost:5432/test';
+process.env.RABBITMQ_URL ??= 'amqp://localhost';
+const { createApp } = await import('../src/app.js');
+
+const userId = '22222222-2222-4222-8222-222222222222';
+const createdAt = new Date('2026-09-15T12:00:00.000Z');
+const outboxCreatedAt = new Date('2026-09-15T12:00:01.000Z');
+
+interface OutboxEventRecord {
+  id: string;
+  type: string;
+  payload: Record<string, unknown>;
+  occurredAt: Date;
+  createdAt: Date;
+  publishedAt: null;
+  attempts: number;
+  nextRetryAt: null;
+}
+
+test('POST servers HTTP contract', async (t) => {
+  let sequence = 0;
+  let transactionCalls = 0;
+  let failChannelCreation = false;
+  let failOutboxCreation = false;
+  const servers: Array<{ id: string; name: string; ownerId: string; iconUrl: string | null }> = [];
+  const memberships: Array<{ serverId: string; userId: string }> = [];
+  const channels: Array<{
+    serverId: string;
+    name: string;
+    type: 'TEXT' | 'VOICE';
+    position: number;
+    categoryId: null;
+  }> = [];
+  const outboxEvents: OutboxEventRecord[] = [];
+  const tx = {
+    server: {
+      create: async ({
+        data,
+      }: {
+        data: { name: string; ownerId: string; iconUrl: string | null };
+      }) => {
+        sequence++;
+        const server = {
+          id: `11111111-1111-4111-8111-${sequence.toString().padStart(12, '0')}`,
+          ...data,
+          createdAt,
+          updatedAt: createdAt,
+        };
+        servers.push({
+          id: server.id,
+          name: server.name,
+          ownerId: server.ownerId,
+          iconUrl: server.iconUrl,
+        });
+        return server;
+      },
+    },
+    membership: {
+      create: async ({ data }: { data: { serverId: string; userId: string } }) => {
+        memberships.push(data);
+        return { id: '33333333-3333-4333-8333-333333333333', ...data, joinedAt: createdAt };
+      },
+    },
+    channel: {
+      createMany: async ({ data }: { data: typeof channels }) => {
+        if (failChannelCreation) throw new Error('private database details');
+        channels.push(...data);
+        return { count: data.length };
+      },
+    },
+    outboxEvent: {
+      createMany: async ({ data }: { data: Array<Omit<OutboxEventRecord, 'createdAt'>> }) => {
+        if (failOutboxCreation) throw new Error('private outbox details');
+        outboxEvents.push(...data.map((event) => ({ ...event, createdAt: outboxCreatedAt })));
+        return { count: data.length };
+      },
+    },
+  };
+  const db = {
+    $transaction: async (fn: (value: typeof tx) => unknown) => {
+      transactionCalls++;
+      const serverSnapshot = structuredClone(servers);
+      const membershipSnapshot = structuredClone(memberships);
+      const channelSnapshot = structuredClone(channels);
+      const outboxSnapshot = structuredClone(outboxEvents);
+      try {
+        return await fn(tx);
+      } catch (error) {
+        servers.splice(0, servers.length, ...serverSnapshot);
+        memberships.splice(0, memberships.length, ...membershipSnapshot);
+        channels.splice(0, channels.length, ...channelSnapshot);
+        outboxEvents.splice(0, outboxEvents.length, ...outboxSnapshot);
+        throw error;
+      }
+    },
+  } as unknown as PrismaClient;
+  const app = createApp(db);
+  app.listen(0, '127.0.0.1');
+  await once(app, 'listening');
+  t.after(
+    () =>
+      new Promise<void>((resolve, reject) =>
+        app.close((error) => (error ? reject(error) : resolve())),
+      ),
+  );
+  const url = `http://127.0.0.1:${(app.address() as AddressInfo).port}/servers`;
+  const request = (
+    body: unknown,
+    headers: Record<string, string> = { 'x-user-id': userId },
+    method = 'POST',
+  ) =>
+    fetch(url, {
+      method,
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    });
+
+  await t.test('creates business data and outbox events atomically', async () => {
+    const response = await request({ name: ' Engineering ' });
+    assert.equal(response.status, 201);
+    const body = await response.json();
+    assert.deepEqual(body, {
+      id: servers[0]?.id,
+      name: 'Engineering',
+      iconUrl: null,
+      ownerId: userId,
+      createdAt: createdAt.toISOString(),
+      updatedAt: createdAt.toISOString(),
+    });
+    assert.deepEqual(memberships, [{ serverId: body.id, userId }]);
+    assert.deepEqual(channels, [
+      {
+        serverId: body.id,
+        name: 'general',
+        type: 'TEXT',
+        position: 0,
+        categoryId: null,
+      },
+      {
+        serverId: body.id,
+        name: 'general-voice',
+        type: 'VOICE',
+        position: 1,
+        categoryId: null,
+      },
+    ]);
+    assert.equal(outboxEvents.length, 2);
+    const serverCreated = outboxEvents.find((event) => event.type === 'server.created');
+    const membershipAdded = outboxEvents.find((event) => event.type === 'membership.added');
+    assert.ok(serverCreated);
+    assert.ok(membershipAdded);
+    assert.match(serverCreated.id, /^[0-9a-f-]{36}$/);
+    assert.match(membershipAdded.id, /^[0-9a-f-]{36}$/);
+    assert.notEqual(serverCreated.id, membershipAdded.id);
+    assert.deepEqual(serverCreated.payload, {
+      serverId: body.id,
+      name: 'Engineering',
+      iconUrl: null,
+      ownerId: userId,
+      createdAt: createdAt.toISOString(),
+    });
+    assert.deepEqual(membershipAdded.payload, {
+      membershipId: '33333333-3333-4333-8333-333333333333',
+      serverId: body.id,
+      userId,
+      joinedAt: createdAt.toISOString(),
+    });
+    for (const event of outboxEvents) {
+      assert.deepEqual(event.occurredAt, createdAt);
+      assert.deepEqual(event.createdAt, outboxCreatedAt);
+      assert.equal(event.publishedAt, null);
+      assert.equal(event.attempts, 0);
+      assert.equal(event.nextRetryAt, null);
+    }
+    assert.equal(transactionCalls, 1);
+  });
+
+  await t.test('accepts the maximum name length and rejects one additional character', async () => {
+    const maximumName = 's'.repeat(SERVER_NAME_MAX_LENGTH);
+    const validResponse = await request({ name: maximumName });
+    assert.equal(validResponse.status, 201);
+    assert.equal((await validResponse.json()).name, maximumName);
+
+    const before = transactionCalls;
+    const invalidResponse = await request({ name: `${maximumName}x` });
+    assert.equal(invalidResponse.status, 400);
+    assert.equal(transactionCalls, before);
+  });
+
+  await t.test('persists, returns and emits an optional icon URL', async () => {
+    const iconUrl = 'https://media.discordia.test/server-icon.png';
+    const response = await request({ name: 'Icon server', iconUrl: ` ${iconUrl} ` });
+    assert.equal(response.status, 201);
+    assert.equal((await response.json()).iconUrl, iconUrl);
+    assert.equal(servers.at(-1)?.iconUrl, iconUrl);
+    const event = outboxEvents.findLast((entry) => entry.type === 'server.created');
+    assert.ok(event);
+    assert.equal(event.payload.iconUrl, iconUrl);
+  });
+
+  await t.test('rejects invalid bodies without opening a transaction', async () => {
+    const before = transactionCalls;
+    for (const body of [
+      null,
+      [],
+      {},
+      { name: '' },
+      { name: '   ' },
+      { name: 1 },
+      { name: 'ok', iconUrl: '' },
+      { name: 'ok', iconUrl: '   ' },
+      { name: 'ok', iconUrl: 1 },
+      { name: 'ok', id: 'x' },
+    ]) {
+      assert.equal((await request(body)).status, 400);
+    }
+    assert.equal(transactionCalls, before);
+  });
+
+  await t.test('requires the temporary user identity', async () => {
+    const before = transactionCalls;
+    await assertProblemDetails(await request({ name: 'No identity' }, {}), {
+      status: 401,
+      instance: '/servers',
+    });
+    assert.equal(transactionCalls, before);
+  });
+
+  await t.test('handles malformed JSON, content type, large bodies and methods', async () => {
+    assert.equal(
+      (
+        await fetch(url, {
+          method: 'POST',
+          headers: { 'x-user-id': userId, 'content-type': 'application/json' },
+          body: '{',
+        })
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await request(
+          { name: 'Wrong content type' },
+          { 'x-user-id': userId, 'content-type': 'text/plain' },
+        )
+      ).status,
+      415,
+    );
+    assert.equal((await request({ name: 'x'.repeat(17_000) })).status, 413);
+    const response = await fetch(url);
+    await assertProblemDetails(response, {
+      status: 405,
+      detail: 'method not allowed',
+      instance: '/servers',
+    });
+    assert.equal(response.headers.get('allow'), 'POST');
+  });
+
+  await t.test('rolls back every write when default channel creation fails', async () => {
+    const before = {
+      servers: structuredClone(servers),
+      memberships: structuredClone(memberships),
+      channels: structuredClone(channels),
+      outboxEvents: structuredClone(outboxEvents),
+    };
+    failChannelCreation = true;
+    const response = await request({ name: 'Must roll back' });
+    failChannelCreation = false;
+    await assertProblemDetails(response, {
+      status: 500,
+      detail: 'internal server error',
+      instance: '/servers',
+    });
+    assert.deepEqual(servers, before.servers);
+    assert.deepEqual(memberships, before.memberships);
+    assert.deepEqual(channels, before.channels);
+    assert.deepEqual(outboxEvents, before.outboxEvents);
+  });
+
+  await t.test('rolls back business data when persisting the outbox fails', async () => {
+    const before = {
+      servers: structuredClone(servers),
+      memberships: structuredClone(memberships),
+      channels: structuredClone(channels),
+      outboxEvents: structuredClone(outboxEvents),
+    };
+    failOutboxCreation = true;
+    const response = await request({ name: 'Outbox must be atomic' });
+    failOutboxCreation = false;
+    await assertProblemDetails(response, {
+      status: 500,
+      detail: 'internal server error',
+      instance: '/servers',
+    });
+    assert.deepEqual(servers, before.servers);
+    assert.deepEqual(memberships, before.memberships);
+    assert.deepEqual(channels, before.channels);
+    assert.deepEqual(outboxEvents, before.outboxEvents);
+  });
+});

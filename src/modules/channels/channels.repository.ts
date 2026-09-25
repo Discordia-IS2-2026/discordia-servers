@@ -1,0 +1,92 @@
+import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
+import { serializableTransaction } from '../../infra/database/transaction.js';
+import type { OutboxEventRepository } from '../outbox/outbox-event.repository.js';
+import { PrismaOutboxEventRepository } from '../outbox/prisma-outbox-event.repository.js';
+import type { CreateChannelInput } from './dtos/create-channel.dto.js';
+import type { UpdateChannelInput } from './dtos/update-channel.dto.js';
+
+interface ChannelGroup {
+  serverId: string;
+  categoryId: string | null;
+}
+
+export class ChannelsTransactionRepository {
+  constructor(private readonly tx: Prisma.TransactionClient) {}
+
+  findServer(serverId: string) {
+    return this.tx.server.findUnique({ where: { id: serverId } });
+  }
+
+  findCategory(categoryId: string) {
+    return this.tx.category.findUnique({ where: { id: categoryId } });
+  }
+
+  findChannel(channelId: string) {
+    return this.tx.channel.findUnique({ where: { id: channelId } });
+  }
+
+  findMembership(serverId: string, userId: string) {
+    return this.tx.membership.findUnique({ where: { serverId_userId: { serverId, userId } } });
+  }
+
+  list(serverId: string) {
+    return this.tx.channel.findMany({
+      where: { serverId },
+      orderBy: [
+        { categoryId: { sort: 'asc', nulls: 'first' } },
+        { position: 'asc' },
+        { id: 'asc' },
+      ],
+    });
+  }
+
+  delete(channelId: string) {
+    return this.tx.channel.delete({ where: { id: channelId } });
+  }
+
+  closePositionGap(group: ChannelGroup, position: number) {
+    return this.tx.channel.updateMany({
+      where: { ...group, position: { gt: position } },
+      data: { position: { decrement: 1 } },
+    });
+  }
+
+  update(channelId: string, input: UpdateChannelInput & { position?: number }) {
+    return this.tx.channel.update({ where: { id: channelId }, data: input });
+  }
+
+  findByName(group: ChannelGroup, name: string) {
+    return this.tx.channel.findFirst({
+      where: { ...group, name: { equals: name } },
+      select: { id: true },
+    });
+  }
+
+  async maxPosition(group: ChannelGroup) {
+    const { _max } = await this.tx.channel.aggregate({ where: group, _max: { position: true } });
+    return _max.position;
+  }
+
+  shiftPositions(group: ChannelGroup, position: number) {
+    return this.tx.channel.updateMany({
+      where: { ...group, position: { gte: position } },
+      data: { position: { increment: 1 } },
+    });
+  }
+
+  create(serverId: string, input: CreateChannelInput, position: number) {
+    return this.tx.channel.create({ data: { serverId, ...input, position } });
+  }
+}
+
+export class ChannelsRepository {
+  constructor(private readonly db: PrismaClient) {}
+
+  transaction<T>(
+    work: (repository: ChannelsTransactionRepository, outbox: OutboxEventRepository) => Promise<T>,
+  ): Promise<T> {
+    return serializableTransaction(this.db, (tx) =>
+      work(new ChannelsTransactionRepository(tx), new PrismaOutboxEventRepository(tx)),
+    );
+  }
+}

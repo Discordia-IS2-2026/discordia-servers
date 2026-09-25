@@ -1,0 +1,618 @@
+# Contrato inicial — discordia-servers
+
+- Servicio: `discordia-servers`
+- Stack: Node.js + TypeScript + PostgreSQL
+- Auth actual: mock temporal
+- Auth futura: identidad validada por API Gateway
+- Broker: RabbitMQ compartido mediante `discordia-infra`
+
+## Identificadores
+
+Los IDs se representan como `uuid` serializados como string.
+
+Mientras `discordia-users` no esté integrado, el usuario autenticado puede identificarse temporalmente mediante:
+
+```http
+X-User-Id: <uuid>
+```
+
+La lectura de esta identidad debe estar encapsulada para poder reemplazarla posteriormente por la identidad proveniente del Gateway/JWT.
+
+## Errores HTTP
+
+Los errores de los endpoints usan `application/problem+json` y contienen
+`type`, `title`, `status`, `detail` e `instance`. `instance` es el pathname sin
+query string. Para errores inesperados, el cliente recibe el detalle genérico
+`internal server error`; la causa real se registra únicamente en logs.
+
+## Endpoints previstos
+
+### Crear servidor
+
+```http
+POST /servers
+```
+
+Request:
+
+```json
+{
+  "name": "Mi servidor",
+  "iconUrl": "https://media.discordia.test/server-icon.png"
+}
+```
+
+Requiere `Content-Type: application/json` y el header temporal `X-User-Id`.
+El nombre debe contener entre 1 y 100 caracteres luego de quitar los espacios
+externos. El máximo de 100 es una decisión del equipo para US 6; no estaba
+definido numéricamente en el enunciado original. No se aceptan campos
+desconocidos.
+
+`iconUrl` es opcional y admite un string no vacío o `null`. Este servicio solo
+persiste la referencia. El upload y la validación real de formato MIME, tamaño
+y contenido corresponden a `discordia-media` mediante presigned upload cuando
+esa integración esté disponible. Por ahora no se presupone un formato URL más
+específico.
+
+Comportamiento:
+
+- crea el servidor;
+- agrega al creador como miembro;
+- lo asigna como owner;
+- crea los canales por defecto acordados con el responsable de canales.
+- persiste `server.created` y `membership.added` en la outbox.
+
+La operación completa, incluida la outbox, es atómica.
+
+Los canales iniciales, ambos sin categoría, son:
+
+- `general`, de tipo `TEXT`, en la posición 0;
+- `general-voice`, de tipo `VOICE`, en la posición 1.
+
+Responde **201** con un DTO independiente de Prisma:
+
+```json
+{
+  "id": "uuid",
+  "name": "Mi servidor",
+  "iconUrl": "https://media.discordia.test/server-icon.png",
+  "ownerId": "uuid",
+  "createdAt": "2026-09-15T12:00:00.000Z",
+  "updatedAt": "2026-09-15T12:00:00.000Z"
+}
+```
+
+Si se omite el ícono, `iconUrl` se devuelve como `null`.
+
+### Listar servidores del usuario actual
+
+```http
+GET /servers/me
+X-User-Id: <uuid>
+```
+
+La identidad se obtiene exclusivamente del contexto autenticado temporal; no
+se acepta un `userId` por path o query. Devuelve solamente servidores para los
+que existe una Membership del usuario:
+
+```json
+{
+  "data": [
+    {
+      "id": "uuid",
+      "name": "Mi servidor",
+      "iconUrl": null,
+      "ownerId": "uuid"
+    }
+  ]
+}
+```
+
+Sin memberships responde **200** con `{ "data": [] }`. El orden estable es
+`Membership.joinedAt ASC`, seguido por `serverId ASC`. No hay paginación por
+decisión del alcance actual. La consulta no modifica Membership ni genera
+eventos. Sin identidad responde **401** mediante Problem Details.
+
+## Modelo `Server`
+
+- `id`: UUID generado por el servicio;
+- `name`: `VARCHAR(100)`, obligatorio;
+- `iconUrl`: `TEXT NULL`, referencia opcional a media;
+- `ownerId`: referencia externa al usuario owner;
+- `createdAt` y `updatedAt`: timestamps administrados por persistencia.
+
+---
+
+### Crear invitación
+
+```http
+POST /servers/{serverId}/invites
+```
+
+Request:
+
+```json
+{
+  "expiresAt": "2026-09-20T20:00:00.000Z",
+  "maxUses": 10
+}
+```
+
+Ambos campos son opcionales y admiten `null`. `expiresAt`, cuando se informa,
+debe ser estrictamente futuro. `maxUses` debe ser un entero mayor que cero.
+No se aceptan campos desconocidos.
+
+El código se genera con 24 bytes criptográficamente seguros codificados como
+base64url: tiene 32 caracteres, es apto para URL y se trata como un secreto
+bearer. El índice único de PostgreSQL garantiza unicidad y una colisión se
+reintenta hasta tres veces. Por ahora se devuelve únicamente el código; la URL
+pública se definirá con Gateway/frontend.
+
+Responde **201**:
+
+```json
+{
+  "id": "uuid",
+  "serverId": "uuid",
+  "code": "32-caracteres-base64url",
+  "createdBy": "uuid",
+  "expiresAt": "2026-09-20T20:00:00.000Z",
+  "maxUses": 10,
+  "uses": 0,
+  "revokedAt": null,
+  "createdAt": "2026-09-16T12:00:00.000Z"
+}
+```
+
+### Revocar invitación
+
+```http
+DELETE /servers/{serverId}/invites/{invitationId}
+```
+
+Asigna `revokedAt` y responde **200** con el mismo DTO. La operación es
+idempotente: una segunda revocación conserva el timestamp y no genera otro
+evento. Una invitación de otro servidor se responde como inexistente.
+
+La autorización de ambas operaciones depende de `InvitePermissionChecker`.
+La implementación actual `AllowAllInvitePermissionChecker` permite todo de
+forma explícitamente temporal y debe reemplazarse en la US de roles/permisos.
+
+## Modelo `Invitation`
+
+- `id`: UUID;
+- `serverId`: servidor propietario de la invitación;
+- `code`: secreto bearer único;
+- `createdBy`: ID externo del usuario creador;
+- `expiresAt`: timestamp nullable;
+- `maxUses`: entero positivo nullable;
+- `uses`: contador, inicialmente 0;
+- `revokedAt`: timestamp nullable, inicialmente null;
+- `createdAt`: timestamp de persistencia.
+
+Una invitación está activa solamente cuando no fue revocada, no expiró y no
+alcanzó su límite: `maxUses == null || uses < maxUses`. La expiración exacta
+también se considera inválida.
+
+Crear y revocar persisten respectivamente `invitation.created` e
+`invitation.revoked` mediante la outbox, en la misma transacción que el cambio
+de negocio. El código bearer no se incluye en esos eventos.
+
+---
+
+### Preview de invitación
+
+```http
+GET /invites/{code}
+X-User-Id: <uuid>
+```
+
+Requiere identidad mediante el mecanismo temporal actual. El frontend debe
+redirigir a login cuando no haya sesión y regresar luego a esta preview. Sin
+identidad responde **401** mediante Problem Details.
+
+Una invitación disponible responde **200** con la proyección mínima:
+
+```json
+{
+  "serverId": "uuid",
+  "serverName": "Mi servidor",
+  "serverIconUrl": null
+}
+```
+
+No devuelve el código, usos, límite, creador ni información administrativa.
+Tampoco incrementa `uses`, crea Membership, escribe outbox, abre una
+transacción ni modifica la invitación. Una invitación inexistente, malformada,
+revocada, expirada o agotada responde el mismo **404** genérico.
+
+La preview no reserva la invitación. Es correcto que ocurra esta secuencia:
+
+1. `GET /invites/{code}` indica que está disponible.
+2. Otro usuario consume el último uso.
+3. `POST /invites/{code}/join` responde que ya no está disponible.
+
+El `POST` de join siempre revalida dentro de una transacción `Serializable`;
+por lo tanto es la autoridad final.
+
+---
+
+### Unirse mediante invitación
+
+```http
+POST /invites/{code}/join
+```
+
+Comportamiento:
+
+- requiere el header temporal `X-User-Id` y no recibe body;
+- busca la invitación por código mediante Prisma dentro de una transacción
+  `Serializable`; los conflictos de escritura (`P2034` o `TransactionWriteConflict` del adaptador) reintentan la transacción completa
+  hasta un máximo de ocho intentos, con espera incremental;
+- para un usuario nuevo, valida revocación, expiración y límite de usos después
+  de leer la invitación en cada intento;
+- verifica bans mediante `ServerBanChecker`;
+- crea `Membership` apoyándose también en el unique `(serverId, userId)`;
+- incrementa `uses` y persiste `membership.added` en la misma transacción.
+
+Responde **200** tanto para un ingreso nuevo como para uno idempotente:
+
+```json
+{
+  "serverId": "uuid",
+  "alreadyMember": false
+}
+```
+
+Una invitación malformada, inexistente, revocada, expirada o sin usos responde
+**404** con el detalle genérico `invitation is invalid or unavailable`. Esto
+evita revelar por qué un código bearer dejó de estar disponible.
+
+La operación debe ser idempotente para un usuario que ya pertenece al servidor.
+Por decisión del equipo, si la Membership ya existe se devuelve
+`alreadyMember: true` aunque posteriormente la invitación haya expirado, sido
+revocada o agotado sus usos: no se concede acceso nuevo, no se incrementa
+`uses` y no se genera otro evento. Un ban prevalece y responde **403**.
+
+La implementación temporal `NeverBannedServerBanChecker` siempre devuelve
+`false`. Debe reemplazarse al implementar bans/moderación. Si el checker futuro
+requiere I/O remoto, esta integración deberá rediseñarse para no mantener una
+transacción abierta mientras espera una llamada de red. El callback puede
+ejecutarse varias veces: los efectos externos deben pasar por la outbox.
+
+La creación de Membership deja preparado el vínculo para integrar posteriormente
+roles/permisos y el rol por defecto; esta US no asigna roles.
+
+---
+
+### Listar miembros de un servidor
+
+```http
+GET /servers/{serverId}/members?limit=50&cursor=<opaque>
+```
+
+Requiere el header temporal `X-User-Id` y está disponible para el owner y los
+miembros autenticados del servidor. Una identidad ausente o inválida recibe
+`401`, un usuario autenticado que no pertenece al servidor recibe `403` y un
+servidor inexistente recibe `404`.
+
+La respuesta contiene exclusivamente datos propiedad de Servers:
+
+```json
+{
+  "data": [
+    {
+      "membershipId": "uuid",
+      "userId": "uuid",
+      "joinedAt": "2026-09-25T00:00:00.000Z"
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+El owner aparece en el listado porque también posee una Membership; Web debe
+excluir su `userId` del selector. No se incluyen nombres, avatares, email ni
+otros perfiles, que pertenecen a Users.
+
+`limit` es opcional, vale `50` por defecto y admite de `1` a `100`. La
+paginación utiliza un cursor opaco y orden estable ascendente por `joinedAt` e
+`id`; para continuar, el cliente debe reenviar sin interpretar el
+`nextCursor` recibido. La última página y un servidor sin Memberships devuelven
+`nextCursor: null`.
+
+UUID, `limit`, cursor o query inválidos devuelven `400`; identidad ausente,
+`401`; y otros métodos, `405` con `Allow: GET`. La lectura no modifica
+Memberships ni ownership y no genera eventos de outbox. La creación de una
+transferencia vuelve a validar que el destinatario continúe siendo miembro.
+
+---
+
+### Abandonar servidor
+
+```http
+DELETE /servers/{serverId}/members/me
+```
+
+No recibe body y requiere el header temporal `X-User-Id`. Devuelve siempre
+`200` para un usuario que no sea owner:
+
+```json
+{ "serverId": "uuid", "leftNow": true }
+```
+
+`leftNow` es `false` si el usuario ya no tenía Membership. Ese caso no
+modifica transferencias ni genera eventos. Si el servidor no existe devuelve
+`404`; si el usuario sigue siendo owner devuelve `409` y debe transferir
+ownership o eliminar el servidor. UUID, identidad y métodos inválidos usan el
+manejo HTTP compartido (`400`, `401` y `405` con `Allow: DELETE`).
+
+El abandono efectivo se ejecuta en una transacción PostgreSQL `Serializable`
+con retries. La misma transacción elimina exclusivamente la Membership actual,
+cancela con `resolvedAt` cualquier transferencia `PENDING` de ese usuario
+como destinatario en ese servidor y agrega un único `membership.revoked` a
+la outbox. No cambia `Server.ownerId`, el servidor, sus canales ni otras
+membresías. Un fallo de outbox revierte todos esos cambios.
+
+Después del commit, los endpoints de canales y el check interno consultan la
+Membership actual y rechazan operaciones nuevas. La desconexión realtime no
+está completa: Servers publica la outbox con los campos del payload tanto en
+el envelope como en el nivel superior para compatibilidad, pero todavía deben
+coordinarse las colas y el routing con Messaging. El consumidor actual
+desconecta todas las sesiones del usuario y no limita la revocación al
+`serverId` afectado. No se documenta esa desconexión como implementada.
+
+---
+
+### Transferir ownership
+
+```http
+POST /servers/{serverId}/ownership-transfers
+GET /ownership-transfers/me
+POST /servers/{serverId}/ownership-transfers/{transferId}/accept
+POST /servers/{serverId}/ownership-transfers/{transferId}/reject
+POST /servers/{serverId}/ownership-transfers/{transferId}/cancel
+```
+
+Solo el owner actual puede crear una solicitud hacia otro miembro del servidor.
+La creación devuelve `201` con una transferencia `PENDING` y no cambia
+`Server.ownerId`. Repetirla para el mismo destinatario devuelve `200` con la
+solicitud existente; otra solicitud mientras haya una pendiente devuelve
+`409`. La restricción parcial de PostgreSQL garantiza como máximo una
+transferencia `PENDING` por servidor incluso ante concurrencia.
+
+`GET /ownership-transfers/me` devuelve las solicitudes pendientes donde el
+usuario actual sea emisor o destinatario. El destinatario puede aceptar o
+rechazar; el owner que la inició puede cancelarla mientras siga siendo el
+owner actual. Aceptar cambia `Server.ownerId`, marca la transferencia como
+`ACCEPTED` y persiste `ownership.transferred` en una sola transacción
+`Serializable`. El owner anterior conserva su Membership. Rechazar o cancelar
+solo resuelve la transferencia y no cambia el ownership ni genera ese evento.
+
+Aceptar, rechazar y cancelar son idempotentes al repetir la misma resolución
+autorizada. Intentar resolver una transferencia ya resuelta con un resultado
+distinto devuelve `409`. La aceptación también devuelve `409` si el
+destinatario dejó de ser miembro o si cambió el owner. UUID, identidad, body y
+método inválidos usan Problem Details y los códigos documentados en OpenAPI.
+
+Las resoluciones concurrentes se serializan: una sola transición puede
+confirmarse y los retries observan el estado ganador.
+
+## Endpoint interno de membresía
+
+Endpoint implementado para la integración con Messaging:
+
+```http
+GET /internal/channels/{channelId}/membership?userId={userId}
+```
+
+Respuesta permitida:
+
+```json
+{
+  "allowed": true
+}
+```
+
+Devuelve `200` con `allowed: true` si el usuario es propietario o miembro del
+servidor al que pertenece el canal. Para usuarios ajenos devuelve `200` con
+`allowed: false`. Consulta la membresía actual sin caché, con
+`Cache-Control: private, no-store`. Comparte la regla de acceso de las consultas
+públicas de canales. Aplica a `TEXT` y `VOICE`; no comprueba permisos de envío de
+mensajes ni garantiza acceso futuro después de una baja o eliminación.
+
+`channelId` y `userId` deben ser UUID. `userId` debe aparecer exactamente una vez;
+no se aceptan parámetros adicionales. No requiere cuerpo ni `X-User-Id`: el
+usuario consultado se toma exclusivamente de la query.
+
+Errores mediante las abstracciones HTTP compartidas y Problem Details:
+
+- `400`: identificadores o query inválidos.
+- `404`: canal o servidor inexistente.
+- `405`: método distinto de GET, con `Allow: GET`.
+- `500`: error interno, sin exponer detalles de persistencia.
+
+Messaging debe habilitar el acceso únicamente ante `200` con `allowed: true`.
+Un timeout o error no equivale a una autorización.
+
+**Autenticación pendiente:** todavía no se autentica al servicio llamante. El
+prefijo `/internal` no impone aislamiento por sí solo. Este endpoint debe
+restringirse mediante la red interna y excluirse del Gateway público; antes de
+exponerlo fuera de ese entorno debe acordarse autenticación entre servicios.
+Messaging debe obtener `userId` de su identidad verificada, nunca del usuario
+arbitrario enviado por el cliente. El contrato debe coordinarse y versionarse
+en `discordia-docs` con los consumidores.
+
+La llamada es síncrona porque se necesita una respuesta inmediata antes de habilitar la conexión realtime.
+
+## Eventos de dominio iniciales
+
+Las operaciones de negocio persisten estos eventos en `OutboxEvent`. El relay
+los publica en RabbitMQ con confirmación, reintentos y entrega al menos una vez.
+Los contratos deberán pinnearse en `discordia-docs` antes de que otro servicio
+dependa de ellos.
+
+### `server.created`
+
+```json
+{
+  "eventId": "uuid",
+  "type": "server.created",
+  "occurredAt": "2026-09-16T12:00:00.000Z",
+  "payload": {
+    "serverId": "uuid",
+    "name": "Mi servidor",
+    "iconUrl": "https://media.discordia.test/server-icon.png",
+    "ownerId": "uuid",
+    "createdAt": "2026-09-16T12:00:00.000Z"
+  }
+}
+```
+
+En `server.created`, `iconUrl` también se incluye como `null` cuando el
+servidor se crea sin ícono.
+
+### `membership.added`
+
+```json
+{
+  "eventId": "uuid",
+  "type": "membership.added",
+  "occurredAt": "2026-09-16T12:00:00.000Z",
+  "payload": {
+    "membershipId": "uuid",
+    "serverId": "uuid",
+    "userId": "uuid",
+    "joinedAt": "2026-09-16T12:00:00.000Z"
+  }
+}
+```
+
+### `membership.revoked`
+
+Se persiste una sola vez por abandono efectivo. No se genera cuando
+`leftNow=false` ni al cancelar la transferencia por sí sola.
+
+```json
+{
+  "eventId": "uuid",
+  "type": "membership.revoked",
+  "occurredAt": "2026-09-25T00:00:00.000Z",
+  "payload": {
+    "membershipId": "uuid",
+    "serverId": "uuid",
+    "userId": "uuid",
+    "revokedAt": "2026-09-25T00:00:00.000Z",
+    "reason": "LEFT"
+  }
+}
+```
+
+### `ownership.transferred`
+
+Se persiste solamente cuando una aceptación cambia efectivamente el owner. Un
+retry sobre una transferencia ya `ACCEPTED` no genera otro evento.
+
+```json
+{
+  "eventId": "uuid",
+  "type": "ownership.transferred",
+  "occurredAt": "2026-09-25T00:00:00.000Z",
+  "payload": {
+    "transferId": "uuid",
+    "serverId": "uuid",
+    "previousOwnerId": "uuid",
+    "newOwnerId": "uuid",
+    "transferredAt": "2026-09-25T00:00:00.000Z"
+  }
+}
+```
+
+### `invitation.created`
+
+```json
+{
+  "eventId": "uuid",
+  "type": "invitation.created",
+  "occurredAt": "2026-09-16T12:00:00.000Z",
+  "payload": {
+    "invitationId": "uuid",
+    "serverId": "uuid",
+    "createdBy": "uuid",
+    "expiresAt": "2026-09-20T20:00:00.000Z",
+    "maxUses": 10,
+    "createdAt": "2026-09-16T12:00:00.000Z"
+  }
+}
+```
+
+### `invitation.revoked`
+
+```json
+{
+  "eventId": "uuid",
+  "type": "invitation.revoked",
+  "occurredAt": "2026-09-16T13:00:00.000Z",
+  "payload": {
+    "invitationId": "uuid",
+    "serverId": "uuid",
+    "revokedBy": "uuid",
+    "revokedAt": "2026-09-16T13:00:00.000Z"
+  }
+}
+```
+
+Estos contratos de invitaciones son preliminares, todavía no suponen
+consumidores externos y deberán pinnearse en `discordia-docs`. Deliberadamente
+no contienen `code`, porque es un secreto bearer.
+
+La columna `OutboxEvent.id` corresponde a `eventId`. `occurredAt` conserva el
+momento del evento de dominio y `createdAt` registra cuándo se insertó la fila
+en la outbox. Los timestamps incluidos en el payload se serializan como strings
+ISO 8601.
+
+## Consistencia e idempotencia
+
+- joins duplicados no deben crear memberships duplicadas;
+- el límite de usos de una invitación debe actualizarse atómicamente;
+- los eventos se persisten mediante Transactional Outbox y se publican desde
+  el worker iniciado por el servicio, con confirmación de RabbitMQ y reintentos;
+- los consumidores deben tolerar duplicados y eventos fuera de orden.
+
+# Eliminación de servidor
+
+`DELETE /servers/{serverId}` requiere `X-User-Id` del owner y JSON
+`{ "confirmationName": "Nombre exacto del servidor" }`. El nombre distingue
+mayúsculas y espacios; no se normaliza. Sin confirmación válida no se elimina.
+
+Respuesta `204` sin cuerpo. Errores: `400` para UUID/cuerpo/nombre incorrectos,
+`401` sin identidad válida, `403` para no owners, `404` si ya no existe y `405`
+para otros métodos. La identidad sigue siendo el contrato temporal de desarrollo.
+
+Una transacción `Serializable` valida el servidor, elimina sus canales y categorías, elimina
+el servidor con cascada de membresías/invitaciones y agrega `server.deleted`
+y un `channel.deleted` por cada canal capturado antes del borrado
+a la outbox. Si falla cualquier paso, todos los cambios se revierten. Los conflictos
+de escritura (`P2034` o `TransactionWriteConflict` del adaptador) reintentan
+la operación completa hasta ocho veces en total.
+El evento contiene `serverId`, `deletedBy` y `deletedAt` (ISO), además de su ID
+y fecha de ocurrencia. Los demás servidores no se modifican.
+
+Mensajes y roles no están modelados en este repositorio. El publicador envía los
+eventos al exchange topic durable `discordia.servers` (configurable mediante
+`RABBITMQ_SERVERS_EXCHANGE`) usando el tipo como routing key. Espera publisher
+confirms, usa mensajes persistentes y exige ruteo a una cola (`mandatory`).
+Sin una cola suscripta, o ante error, reintenta con el mismo `eventId` y backoff
+de hasta cinco minutos; `publishedAt` solo se escribe después de la confirmación.
+La entrega es al menos una vez y puede ocurrir fuera de orden.
+
+`channel.deleted` contiene `{ serverId, channelId, deletedBy, deletedAt }`.
+En el JSON de RabbitMQ los campos se incluyen tanto en `payload` como en la raíz,
+compatibles con los consumidores existentes de Messaging. El envelope conserva
+`eventId`, `type` y `occurredAt` (ISO 8601).
+
+El borrado local y el registro/publicación del evento no demuestran limpieza
+remota: el consumidor actual de Messaging solo marca el canal como eliminado.
+La eliminación física de mensajes, índices y reacciones requiere cambios allí.
+Por eso CA 1 completo queda pendiente de verificar esa limpieza remota.
+El endpoint puede ser usado por Web y Mobile; este workspace solo contiene Web.

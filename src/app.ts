@@ -1,0 +1,178 @@
+import http from 'node:http';
+
+import { serveDocs } from './docs/routes.js';
+import { MethodNotAllowedError, NotFoundError } from './http/errors.js';
+import { sendJson } from './http/json.js';
+import { requestPathname } from './http/problem-details.js';
+import { withHttpHandling } from './http/request-handler.js';
+import { prisma } from './infra/database/prisma.js';
+import { loggerFor } from './logging/logger.js';
+import { createChannelsController } from './modules/channels/index.js';
+import { createCategoriesController } from './modules/categories/index.js';
+import {
+  createInvitationsController,
+  type InvitationsDependencies,
+} from './modules/invitations/index.js';
+import { createServersController } from './modules/servers/index.js';
+import { createOwnershipController } from './modules/ownership/index.js';
+import { createMembershipsController } from './modules/memberships/index.js';
+
+const logger = loggerFor('http');
+
+export const createApp = (
+  db = prisma,
+  invitationDependencies: InvitationsDependencies = {},
+): http.Server => {
+  const channelsController = createChannelsController(db);
+  const categoriesController = createCategoriesController(db);
+  const invitationsController = createInvitationsController(db, invitationDependencies);
+  const serversController = createServersController(db);
+  const ownershipController = createOwnershipController(db);
+  const membershipsController = createMembershipsController(db);
+
+  return http.createServer(
+    withHttpHandling(async (req, res) => {
+      const pathname = requestPathname(req);
+      if (await serveDocs(req, res, pathname)) return;
+
+      const membershipRoute = /^\/internal\/channels\/([^/]+)\/membership\/?$/.exec(pathname);
+      if (membershipRoute) {
+        await channelsController.checkMembership(req, res, membershipRoute[1]);
+        return;
+      }
+
+      if (/^\/ownership-transfers\/me\/?$/.test(pathname)) {
+        await ownershipController.listCurrentUserPending(req, res);
+        return;
+      }
+
+      if (/^\/servers\/me\/?$/.test(pathname)) {
+        await serversController.listCurrentUser(req, res);
+        return;
+      }
+
+      const leaveServerRoute = /^\/servers\/([^/]+)\/members\/me\/?$/.exec(pathname);
+      if (leaveServerRoute) {
+        await membershipsController.leave(req, res, leaveServerRoute[1]);
+        return;
+      }
+
+      const serverMembersRoute = /^\/servers\/([^/]+)\/members\/?$/.exec(pathname);
+      if (serverMembersRoute) {
+        await membershipsController.list(req, res, serverMembersRoute[1]);
+        return;
+      }
+
+      if (/^\/servers\/?$/.test(pathname)) {
+        await serversController.create(req, res);
+        return;
+      }
+
+      const serverDetailRoute = /^\/servers\/([^/]+)\/?$/.exec(pathname);
+      if (serverDetailRoute) {
+        await serversController.delete(req, res, serverDetailRoute[1]);
+        return;
+      }
+
+      const ownershipActionRoute =
+        /^\/servers\/([^/]+)\/ownership-transfers\/([^/]+)\/(accept|reject|cancel)\/?$/.exec(
+          pathname,
+        );
+      if (ownershipActionRoute) {
+        const [, serverId, transferId, action] = ownershipActionRoute;
+        if (action === 'accept') {
+          await ownershipController.accept(req, res, serverId, transferId);
+        } else if (action === 'reject') {
+          await ownershipController.reject(req, res, serverId, transferId);
+        } else if (action === 'cancel') {
+          await ownershipController.cancel(req, res, serverId, transferId);
+        }
+        return;
+      }
+
+      const ownershipTransferRoute = /^\/servers\/([^/]+)\/ownership-transfers\/?$/.exec(pathname);
+      if (ownershipTransferRoute) {
+        await ownershipController.create(req, res, ownershipTransferRoute[1]);
+        return;
+      }
+
+      const invitationJoinRoute = /^\/invites\/([^/]+)\/join\/?$/.exec(pathname);
+      if (invitationJoinRoute) {
+        await invitationsController.join(req, res, invitationJoinRoute[1]);
+        return;
+      }
+
+      const invitationPreviewRoute = /^\/invites\/([^/]+)\/?$/.exec(pathname);
+      if (invitationPreviewRoute) {
+        await invitationsController.preview(req, res, invitationPreviewRoute[1]);
+        return;
+      }
+
+      const categoryRoute = /^\/servers\/([^/]+)\/categories\/?$/.exec(pathname);
+      if (categoryRoute) {
+        if (req.method === 'GET') await categoriesController.list(req, res, categoryRoute[1]);
+        else await categoriesController.create(req, res, categoryRoute[1]);
+        return;
+      }
+      const channelDetailRoute = /^\/servers\/([^/]+)\/channels\/([^/]+)\/?$/.exec(pathname);
+      if (channelDetailRoute) {
+        if (req.method === 'DELETE') {
+          await channelsController.delete(req, res, channelDetailRoute[1], channelDetailRoute[2]);
+          return;
+        }
+        await channelsController.update(req, res, channelDetailRoute[1], channelDetailRoute[2]);
+        return;
+      }
+
+      const channelRoute = /^\/servers\/([^/]+)\/channels\/?$/.exec(pathname);
+      if (channelRoute) {
+        if (req.method === 'GET') {
+          await channelsController.list(req, res, channelRoute[1]);
+          return;
+        }
+        await channelsController.create(req, res, channelRoute[1]);
+        return;
+      }
+
+      const invitationRoute = /^\/servers\/([^/]+)\/invites\/?$/.exec(pathname);
+      if (invitationRoute) {
+        await invitationsController.create(req, res, invitationRoute[1]);
+        return;
+      }
+
+      const invitationRevocationRoute = /^\/servers\/([^/]+)\/invites\/([^/]+)\/?$/.exec(pathname);
+      if (invitationRevocationRoute) {
+        await invitationsController.revoke(
+          req,
+          res,
+          invitationRevocationRoute[1],
+          invitationRevocationRoute[2],
+        );
+        return;
+      }
+
+      if (pathname === '/livez') {
+        if (req.method !== 'GET') throw new MethodNotAllowedError(['GET']);
+        sendJson(res, 200, { status: 'ok' });
+        return;
+      }
+
+      if (pathname === '/readyz') {
+        if (req.method !== 'GET') throw new MethodNotAllowedError(['GET']);
+        try {
+          await db.server.findFirst({ select: { id: true } });
+
+          sendJson(res, 200, { status: 'ready' });
+        } catch (error) {
+          logger.error({ err: error }, 'readiness check failed');
+
+          sendJson(res, 503, { status: 'not ready' });
+        }
+
+        return;
+      }
+
+      throw new NotFoundError('route not found');
+    }, logger),
+  );
+};

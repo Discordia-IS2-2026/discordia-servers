@@ -1,0 +1,1395 @@
+import { SERVER_NAME_MAX_LENGTH } from '../modules/servers/servers.constants.js';
+import {
+  DEFAULT_MEMBERS_LIMIT,
+  MAX_MEMBERS_LIMIT,
+} from '../modules/memberships/dtos/list-members.dto.js';
+
+const errorResponse = (description: string) => ({
+  description,
+  content: {
+    'application/problem+json': { schema: { $ref: '#/components/schemas/ProblemDetails' } },
+  },
+});
+
+const statusResponse = (status: string) => ({
+  description: status,
+  content: {
+    'application/json': {
+      schema: {
+        type: 'object',
+        required: ['status'],
+        properties: { status: { type: 'string', enum: [status] } },
+      },
+    },
+  },
+});
+
+export const openapi = {
+  openapi: '3.0.3',
+  info: {
+    title: 'Discordia Servers API',
+    version: '0.1.0',
+    description:
+      'API de servidores, canales e invitaciones. La identidad X-User-Id y la autorización de invitaciones son temporales y no constituyen autenticación ni permisos verificados.',
+  },
+  servers: [{ url: '/', description: 'Servidor actual' }],
+  tags: [
+    { name: 'Servidores' },
+    { name: 'Membresías' },
+    { name: 'Canales' },
+    { name: 'Invitaciones' },
+    { name: 'Salud' },
+  ],
+  paths: {
+    '/servers/{serverId}': {
+      delete: {
+        tags: ['Servidores'],
+        operationId: 'deleteServer',
+        summary: 'Eliminar permanentemente un servidor (solo owner)',
+        description:
+          'Requiere el nombre exacto. Elimina canales, categorías, membresías e invitaciones en una transacción y registra server.deleted y un channel.deleted por canal. La outbox publica en RabbitMQ con confirmación y reintentos. El 204 no confirma la limpieza remota de mensajes o roles.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['confirmationName'],
+                properties: {
+                  confirmationName: {
+                    type: 'string',
+                    minLength: 1,
+                    maxLength: SERVER_NAME_MAX_LENGTH,
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '204': { description: 'Servidor y dependencias locales eliminados' },
+          '400': errorResponse(
+            'UUID o confirmación inválidos; el nombre debe coincidir exactamente',
+          ),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el owner puede eliminar el servidor'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['DELETE'] } } },
+          },
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno; se revierte la transacción'),
+        },
+      },
+    },
+    '/servers/{serverId}/categories': {
+      get: {
+        tags: ['Canales'],
+        operationId: 'listCategories',
+        summary: 'Listar categorías del servidor',
+        description:
+          'Propietario y miembros pueden consultar categorías, incluso vacías, ordenadas por posición e ID. Combinar con GET de canales: categoryId identifica el grupo y null la sección general.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Categorías del servidor',
+            content: {
+              'application/json': {
+                schema: { type: 'array', items: { $ref: '#/components/schemas/Category' } },
+              },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('El usuario no pertenece al servidor'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, POST'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+      post: {
+        tags: ['Canales'],
+        operationId: 'createCategory',
+        summary: 'Crear una categoría',
+        description:
+          'Solo el propietario. Se agrega al final. Nombre de 1 a 100 caracteres sin espacios externos; único por servidor, distinguiendo mayúsculas.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/CreateCategory' } },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Categoría creada',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Category' } } },
+          },
+          '400': errorResponse('UUID o cuerpo inválidos'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el propietario puede crear categorías'),
+          '404': errorResponse('Servidor inexistente'),
+          '409': errorResponse('Nombre duplicado o posiciones agotadas'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, POST'] } } },
+          },
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/internal/channels/{channelId}/membership': {
+      get: {
+        tags: ['Canales'],
+        operationId: 'checkChannelMembership',
+        summary: 'Comprobar acceso de un usuario a un canal',
+        description:
+          'Consulta interna para Messaging. userId es el usuario consultado, no la identidad del servicio llamante. Permite propietario o miembro del servidor, para TEXT y VOICE. Sin autenticación entre servicios por ahora: debe quedar restringida a la red interna y no exponerse mediante el Gateway público. Ante errores, Messaging debe denegar el acceso.',
+        security: [],
+        parameters: [
+          {
+            name: 'channelId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'userId',
+            in: 'query',
+            required: true,
+            description: 'Un único UUID; no se admiten parámetros adicionales.',
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description:
+              'Resultado de la consulta. allowed=false si el usuario no pertenece al servidor.',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['allowed'],
+                  properties: { allowed: { type: 'boolean' } },
+                },
+                examples: {
+                  member: { value: { allowed: true } },
+                  outsider: { value: { allowed: false } },
+                },
+              },
+            },
+          },
+          '400': errorResponse('UUID o query inválidos'),
+          '404': errorResponse('Canal o servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/livez': {
+      get: {
+        tags: ['Salud'],
+        operationId: 'liveness',
+        summary: 'Comprobar que la API está activa',
+        responses: { '200': statusResponse('ok') },
+      },
+    },
+    '/readyz': {
+      get: {
+        tags: ['Salud'],
+        operationId: 'readiness',
+        summary: 'Comprobar la conexión con PostgreSQL',
+        responses: { '200': statusResponse('ready'), '503': statusResponse('not ready') },
+      },
+    },
+    '/servers': {
+      post: {
+        tags: ['Servidores'],
+        operationId: 'createServer',
+        summary: 'Crear un servidor',
+        description: `Crea atómicamente el servidor, la membresía del owner y los canales iniciales general (TEXT) y general-voice (VOICE). El nombre se guarda sin espacios externos y admite hasta ${SERVER_NAME_MAX_LENGTH} caracteres por decisión del equipo. iconUrl es solo una referencia opcional ya obtenida desde el servicio de media. El cuerpo admite hasta 16 KiB.`,
+        security: [{ MockUserId: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/CreateServer' },
+              examples: {
+                withoutIcon: { value: { name: 'Mi servidor' } },
+                withIcon: {
+                  value: {
+                    name: 'Mi servidor',
+                    iconUrl: 'https://media.discordia.test/server-icon.png',
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Servidor creado',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Server' } } },
+          },
+          '400': errorResponse(
+            `JSON o campos inválidos; el nombre debe contener entre 1 y ${SERVER_NAME_MAX_LENGTH} caracteres e iconUrl debe ser un string no vacío o null`,
+          ),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/me': {
+      get: {
+        tags: ['Servidores'],
+        operationId: 'listCurrentUserServers',
+        summary: 'Listar los servidores del usuario actual',
+        description:
+          'Obtiene únicamente los servidores vinculados al usuario autenticado mediante Membership. Se ordenan por fecha de incorporación ascendente y serverId ascendente. Esta consulta no tiene paginación por decisión del alcance actual.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '200': {
+            description: 'Listado de servidores; data queda vacío si no existen memberships',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/ServerList' } },
+            },
+          },
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/members/me': {
+      delete: {
+        tags: ['Membresías'],
+        operationId: 'leaveServer',
+        summary: 'Abandonar un servidor',
+        description:
+          'Elimina atómicamente la Membership del usuario actual, cancela su transferencia de ownership PENDING como destinatario si existe y registra membership.revoked en la outbox. Es idempotente: si ya no pertenece devuelve leftNow=false sin efectos. El owner debe transferir ownership o eliminar el servidor. Las nuevas consultas de canales pierden autorización de inmediato; Servers publica la outbox, pero Messaging todavía debe limitar la desconexión de WebSockets al servidor afectado.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description:
+              'Resultado idempotente: leftNow=true solo cuando esta solicitud eliminó la Membership.',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/LeaveServerResponse' },
+                examples: {
+                  left: {
+                    value: { serverId: '11111111-1111-4111-8111-111111111111', leftNow: true },
+                  },
+                  alreadyAbsent: {
+                    value: {
+                      serverId: '11111111-1111-4111-8111-111111111111',
+                      leftNow: false,
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '400': errorResponse('serverId inválido'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '404': errorResponse('Servidor inexistente'),
+          '409': errorResponse(
+            'El owner debe transferir ownership o eliminar el servidor antes de abandonarlo',
+          ),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['DELETE'] } } },
+          },
+          '500': errorResponse('Error interno; se revierte la transacción'),
+        },
+      },
+    },
+    '/servers/{serverId}/members': {
+      get: {
+        tags: ['Membresías'],
+        operationId: 'listServerMembers',
+        summary: 'Listar miembros de un servidor',
+        description:
+          'Disponible para el owner y los miembros autenticados del servidor. Devuelve metadatos de Membership ordenados de forma estable por joinedAt e id. El owner aparece porque también posee una Membership. No incluye nombres, avatares, email ni otros datos de perfil pertenecientes a Users.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'limit',
+            in: 'query',
+            required: false,
+            description: `Cantidad de miembros por página. Por defecto ${DEFAULT_MEMBERS_LIMIT}; máximo ${MAX_MEMBERS_LIMIT}.`,
+            schema: {
+              type: 'integer',
+              minimum: 1,
+              maximum: MAX_MEMBERS_LIMIT,
+              default: DEFAULT_MEMBERS_LIMIT,
+            },
+          },
+          {
+            name: 'cursor',
+            in: 'query',
+            required: false,
+            description: 'Cursor opaco nextCursor devuelto por la página anterior.',
+            schema: { type: 'string', minLength: 1 },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Página de Memberships del servidor',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/MemberList' } },
+            },
+          },
+          '400': errorResponse('UUID, limit, cursor o query inválidos'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '403': errorResponse('El usuario autenticado no pertenece al servidor'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/channels': {
+      get: {
+        tags: ['Canales'],
+        operationId: 'listChannels',
+        summary: 'Consultar los canales del servidor',
+        description:
+          'Disponible para el propietario y los miembros. Devuelve todos los canales, agrupados por categoryId (sin categoría primero) y ordenados por posición e ID.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Lista de canales; vacía si no hay canales',
+            content: {
+              'application/json': {
+                schema: { type: 'array', items: { $ref: '#/components/schemas/Channel' } },
+              },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '403': errorResponse('El usuario no pertenece al servidor'),
+          '404': errorResponse('Servidor inexistente'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+      post: {
+        tags: ['Canales'],
+        operationId: 'createChannel',
+        summary: 'Crear un canal de texto o voz',
+        description:
+          'Solo el dueño del servidor puede crear canales. El nombre debe ser único dentro del mismo servidor y categoría; la comparación distingue mayúsculas y minúsculas y quita espacios externos. Sin position se agrega al final; con position se desplazan los siguientes canales del mismo grupo. Los canales sin categoría forman su propio grupo. El cuerpo admite hasta 16 KiB.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            description: 'UUID de un servidor existente',
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/CreateChannel' },
+              examples: {
+                text: {
+                  summary: 'Texto al final, sin categoría',
+                  value: { name: 'general', type: 'TEXT' },
+                },
+                voice: {
+                  summary: 'Voz al principio, sin categoría',
+                  value: { name: 'Reuniones', type: 'VOICE', position: 0 },
+                },
+                category: {
+                  summary: 'Dentro de una categoría (reemplazar UUID)',
+                  value: {
+                    name: 'consultas',
+                    type: 'TEXT',
+                    categoryId: '33333333-3333-4333-8333-333333333333',
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Canal creado',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Channel' } } },
+          },
+          '400': errorResponse(
+            'JSON, UUID o campos inválidos; posición posterior al final; categoría inexistente o de otro servidor',
+          ),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '403': errorResponse('El usuario no es el dueño del servidor'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, POST'] } } },
+          },
+          '409': errorResponse(
+            'Nombre duplicado en el mismo servidor y categoría (distinguiendo mayúsculas), referencia modificada o posiciones agotadas',
+          ),
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/channels/{channelId}': {
+      patch: {
+        tags: ['Canales'],
+        operationId: 'updateChannel',
+        summary: 'Editar nombre, tema o categoría de un canal',
+        description:
+          'Solo el propietario del servidor puede editar el canal mientras no existan roles. Los campos omitidos se conservan. topic admite null o texto vacío para quitar el tema. Los nombres son únicos por servidor y categoría y distinguen mayúsculas.',
+        security: [{ MockUserId: [] }],
+        parameters: ['serverId', 'channelId'].map((name) => ({
+          name,
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        })),
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/UpdateChannel' },
+              examples: {
+                editDetails: {
+                  summary: 'Editar nombre y tema',
+                  value: { name: 'anuncios', topic: 'Novedades del servidor' },
+                },
+                moveCategory: {
+                  summary: 'Mover a una categoría existente',
+                  value: { categoryId: '33333333-3333-4333-8333-333333333333' },
+                },
+                removeCategory: {
+                  summary: 'Quitar categoría (sección general)',
+                  value: { categoryId: null },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Canal actualizado',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Channel' } } },
+          },
+          '400': errorResponse('UUID, JSON o campos inválidos'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el propietario puede editar canales'),
+          '404': errorResponse('Servidor o canal inexistente en ese servidor'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PATCH, DELETE'] } } },
+          },
+          '409': errorResponse('Nombre duplicado en la categoría'),
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+      delete: {
+        tags: ['Canales'],
+        operationId: 'deleteChannel',
+        summary: 'Eliminar un canal con confirmación explícita',
+        description:
+          'Solo el propietario puede eliminar canales mientras no existan roles. Elimina el canal permanentemente y reordena su grupo. La eliminación del historial está pendiente de la integración con mensajes.',
+        security: [{ MockUserId: [] }],
+        parameters: ['serverId', 'channelId'].map((name) => ({
+          name,
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        })),
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['confirm'],
+                properties: { confirm: { type: 'boolean', enum: [true] } },
+              },
+            },
+          },
+        },
+        responses: {
+          '204': { description: 'Canal eliminado; sin cuerpo' },
+          '400': errorResponse('Confirmación ausente o inválida; UUID o JSON inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el propietario puede eliminar canales'),
+          '404': errorResponse('Servidor o canal inexistente en ese servidor'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PATCH, DELETE'] } } },
+          },
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/invites': {
+      post: {
+        tags: ['Invitaciones'],
+        operationId: 'createInvitation',
+        summary: 'Crear una invitación',
+        description:
+          'Genera un código bearer criptográficamente seguro. La expiración y el límite de usos son opcionales. La autorización usa temporalmente un checker dummy que permite todas las operaciones. No consume la invitación ni crea membresías.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/CreateInvitation' },
+              examples: {
+                unlimited: { value: {} },
+                limited: {
+                  value: { expiresAt: '2026-10-01T12:00:00.000Z', maxUses: 10 },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Invitación creada',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/Invitation' } },
+            },
+          },
+          '400': errorResponse('UUID, fecha o límite de usos inválido'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '403': errorResponse('El usuario no puede generar invitaciones'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '409': errorResponse('El servidor cambió durante la operación'),
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/invites/{invitationId}': {
+      delete: {
+        tags: ['Invitaciones'],
+        operationId: 'revokeInvitation',
+        summary: 'Revocar una invitación',
+        description:
+          'Asigna revokedAt de manera idempotente. Repetir la operación devuelve el mismo estado sin modificar el timestamp ni emitir otro evento de dominio.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'invitationId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Invitación revocada o estado revocado existente',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/Invitation' } },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '403': errorResponse('El usuario no puede revocar invitaciones'),
+          '404': errorResponse('Servidor o invitación inexistente para ese servidor'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['DELETE'] } } },
+          },
+          '409': errorResponse('El servidor cambió durante la operación'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/ownership-transfers/me': {
+      get: {
+        tags: ['Servidores'],
+        operationId: 'listCurrentUserPendingOwnershipTransfers',
+        summary: 'Consultar transferencias de ownership pendientes del usuario actual',
+        description:
+          'Devuelve las solicitudes de transferencia con estado PENDING donde el usuario autenticado sea el emisor (owner actual) o el destinatario. Incluye nombre e icono del servidor.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '200': {
+            description: 'Listado de transferencias pendientes del usuario actual',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/UserOwnershipTransfers' },
+              },
+            },
+          },
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/ownership-transfers': {
+      post: {
+        tags: ['Servidores'],
+        operationId: 'createOwnershipTransfer',
+        summary: 'Solicitar la transferencia de propiedad del servidor',
+        description:
+          'Solo el propietario actual puede iniciar una transferencia hacia un miembro del servidor. La solicitud se crea con estado PENDING y no modifica el ownership ni las membresías. El destinatario debe aceptar expresamente para convertirse en el nuevo propietario. Solo puede existir una transferencia pendiente por servidor y no existe expiración automática. Repetir la solicitud al mismo destinatario devuelve 200 con la solicitud existente. Iniciar una solicitud hacia otro destinatario mientras existe una pendiente devuelve 409 Conflict. La creación de la solicitud no genera el evento ownership.transferred.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/CreateOwnershipTransfer' },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Solicitud de transferencia de ownership creada',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/OwnershipTransfer' } },
+            },
+          },
+          '200': {
+            description: 'Solicitud de transferencia pendiente idéntica ya existente',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/OwnershipTransfer' } },
+            },
+          },
+          '400': errorResponse(
+            'UUID o cuerpo inválidos, o intento de transferencia de propiedad hacia uno mismo',
+          ),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el propietario actual puede solicitar la transferencia'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '409': errorResponse(
+            'El destinatario no es miembro del servidor o ya existe una transferencia pendiente hacia otra persona',
+          ),
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/ownership-transfers/{transferId}/accept': {
+      post: {
+        tags: ['Servidores'],
+        operationId: 'acceptOwnershipTransfer',
+        summary: 'Aceptar una transferencia de propiedad',
+        description:
+          'Solo el destinatario de la transferencia puede aceptarla. Transfiere Server.ownerId al destinatario, marca la transferencia como ACCEPTED y emite el evento ownership.transferred en la outbox dentro de una única transacción. El owner anterior conserva su Membership como miembro regular. Es idempotente ante reintentos del mismo destinatario.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'transferId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Transferencia aceptada exitosamente o estado aceptado existente',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/OwnershipTransfer' } },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el destinatario de la transferencia puede aceptarla'),
+          '404': errorResponse('Servidor o transferencia de ownership inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '409': errorResponse(
+            'La transferencia ya no está pendiente, el owner cambió previamente o el destinatario dejó de ser miembro',
+          ),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/ownership-transfers/{transferId}/reject': {
+      post: {
+        tags: ['Servidores'],
+        operationId: 'rejectOwnershipTransfer',
+        summary: 'Rechazar una transferencia de propiedad',
+        description:
+          'Solo el destinatario de la transferencia puede rechazarla. Marca la transferencia como REJECTED sin modificar el ownerId del servidor ni emitir eventos. Es idempotente ante reintentos.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'transferId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Transferencia rechazada exitosamente o estado rechazado existente',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/OwnershipTransfer' } },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el destinatario de la transferencia puede rechazarla'),
+          '404': errorResponse('Servidor o transferencia de ownership inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '409': errorResponse('La transferencia ya fue aceptada o cancelada'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/ownership-transfers/{transferId}/cancel': {
+      post: {
+        tags: ['Servidores'],
+        operationId: 'cancelOwnershipTransfer',
+        summary: 'Cancelar una transferencia de propiedad',
+        description:
+          'Solo el owner actual que inició la transferencia puede cancelarla. Marca la transferencia como CANCELLED, liberando el slot de transferencia pendiente del servidor para poder iniciar otra. Es idempotente ante reintentos autorizados.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'transferId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Transferencia cancelada exitosamente o estado cancelado existente',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/OwnershipTransfer' } },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el owner del servidor que la inició puede cancelarla'),
+          '404': errorResponse('Servidor o transferencia de ownership inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '409': errorResponse('La transferencia ya fue aceptada o rechazada'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/invites/{code}/join': {
+      post: {
+        tags: ['Invitaciones'],
+        operationId: 'joinServerByInvitation',
+        summary: 'Unirse a un servidor mediante una invitación',
+        description:
+          'Bloquea únicamente la invitación consumida, valida su disponibilidad y crea atómicamente la Membership, el incremento de uses y membership.added. Repetir el join de un miembro existente devuelve alreadyMember=true sin consumir otro uso, incluso si luego la invitación expiró, fue revocada o se agotó. Los bans prevalecen; la implementación actual de ServerBanChecker nunca bloquea y es temporal.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'code',
+            in: 'path',
+            required: true,
+            description: 'Código bearer base64url de 32 caracteres.',
+            schema: {
+              type: 'string',
+              minLength: 32,
+              maxLength: 32,
+              pattern: '^[A-Za-z0-9_-]{32}$',
+            },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Ingreso realizado o Membership ya existente',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/JoinInvitation' } },
+            },
+          },
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '403': errorResponse('El usuario está baneado del servidor'),
+          '404': errorResponse('Invitación inválida o no disponible'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '409': errorResponse('Un recurso relacionado cambió durante la operación'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/invites/{code}': {
+      get: {
+        tags: ['Invitaciones'],
+        operationId: 'previewInvitation',
+        summary: 'Consultar una invitación sin consumirla',
+        description:
+          'Requiere identidad y devuelve solamente datos públicos mínimos del servidor. No incrementa uses, no crea Membership, no escribe outbox y no modifica la invitación. El POST de join vuelve a validar en una transacción Serializable con reintentos ante conflictos y es la autoridad final: una preview válida puede dejar de estar disponible antes del join.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'code',
+            in: 'path',
+            required: true,
+            description: 'Código bearer base64url de 32 caracteres.',
+            schema: {
+              type: 'string',
+              minLength: 32,
+              maxLength: 32,
+              pattern: '^[A-Za-z0-9_-]{32}$',
+            },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Preview mínima de una invitación disponible',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/InvitationPreview' } },
+            },
+          },
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '404': errorResponse('Invitación inválida o no disponible'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+  },
+  components: {
+    securitySchemes: {
+      MockUserId: {
+        type: 'apiKey',
+        in: 'header',
+        name: 'X-User-Id',
+        description: 'Ingresar el UUID del owner del servidor. Identidad mock temporal.',
+      },
+    },
+    schemas: {
+      CreateCategory: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name'],
+        properties: { name: { type: 'string', minLength: 1, maxLength: 100 } },
+      },
+      Category: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'serverId', 'name', 'position', 'createdAt'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          position: { type: 'integer', minimum: 0 },
+          createdAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      CreateServer: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name'],
+        properties: {
+          name: {
+            type: 'string',
+            minLength: 1,
+            maxLength: SERVER_NAME_MAX_LENGTH,
+            description:
+              'Se quitan los espacios externos. El máximo es una decisión del equipo para US 6.',
+          },
+          iconUrl: {
+            type: 'string',
+            minLength: 1,
+            nullable: true,
+            description:
+              'Referencia opcional persistida sin validar MIME, tamaño ni contenido del archivo.',
+          },
+        },
+      },
+      Server: {
+        type: 'object',
+        required: ['id', 'name', 'iconUrl', 'ownerId', 'createdAt', 'updatedAt'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          iconUrl: { type: 'string', nullable: true },
+          ownerId: { type: 'string', format: 'uuid' },
+          createdAt: { type: 'string', format: 'date-time' },
+          updatedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      ServerListItem: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'name', 'iconUrl', 'ownerId'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          iconUrl: { type: 'string', nullable: true },
+          ownerId: { type: 'string', format: 'uuid' },
+        },
+      },
+      ServerList: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['data'],
+        properties: {
+          data: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/ServerListItem' },
+          },
+        },
+      },
+      UpdateChannel: {
+        type: 'object',
+        additionalProperties: false,
+        minProperties: 1,
+        properties: {
+          name: { type: 'string', minLength: 1, maxLength: 100 },
+          topic: { type: 'string', nullable: true, maxLength: 1024 },
+          categoryId: {
+            type: 'string',
+            format: 'uuid',
+            nullable: true,
+            description:
+              'Categoría destino del mismo servidor; null quita la categoría. Agrega al final del destino y cierra el hueco de origen. Repetir la categoría conserva la posición. Si el nombre final ya existe en destino devuelve 409 sin cambios.',
+          },
+        },
+      },
+      CreateChannel: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name', 'type'],
+        properties: {
+          name: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 100,
+            description:
+              'Se quitan los espacios externos. Debe ser único dentro del servidor y categoría; distingue mayúsculas y minúsculas.',
+          },
+          type: { type: 'string', enum: ['TEXT', 'VOICE'] },
+          categoryId: {
+            type: 'string',
+            format: 'uuid',
+            nullable: true,
+            description:
+              'Opcional. Debe pertenecer al mismo servidor. Null significa sin categoría.',
+          },
+          position: {
+            type: 'integer',
+            minimum: 0,
+            maximum: 2147483647,
+            description:
+              'Opcional, desde 0 hasta el final del grupo. Si se omite, agrega al final.',
+          },
+        },
+      },
+      Channel: {
+        type: 'object',
+        required: [
+          'id',
+          'serverId',
+          'name',
+          'type',
+          'topic',
+          'categoryId',
+          'position',
+          'createdAt',
+        ],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          type: { type: 'string', enum: ['TEXT', 'VOICE'] },
+          topic: { type: 'string', nullable: true, maxLength: 1024 },
+          categoryId: { type: 'string', format: 'uuid', nullable: true },
+          position: { type: 'integer', minimum: 0 },
+          createdAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      CreateInvitation: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          expiresAt: {
+            type: 'string',
+            format: 'date-time',
+            nullable: true,
+            description: 'Opcional. Debe ser estrictamente posterior al momento de creación.',
+          },
+          maxUses: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 2147483647,
+            nullable: true,
+            description: 'Opcional. Null significa sin límite de usos.',
+          },
+        },
+      },
+      Invitation: {
+        type: 'object',
+        required: [
+          'id',
+          'serverId',
+          'code',
+          'createdBy',
+          'expiresAt',
+          'maxUses',
+          'uses',
+          'revokedAt',
+          'createdAt',
+        ],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          code: {
+            type: 'string',
+            minLength: 32,
+            maxLength: 32,
+            description: 'Secreto bearer URL-safe. No se publica en eventos.',
+          },
+          createdBy: { type: 'string', format: 'uuid' },
+          expiresAt: { type: 'string', format: 'date-time', nullable: true },
+          maxUses: { type: 'integer', minimum: 1, nullable: true },
+          uses: { type: 'integer', minimum: 0 },
+          revokedAt: { type: 'string', format: 'date-time', nullable: true },
+          createdAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      InvitationPreview: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['serverId', 'serverName', 'serverIconUrl'],
+        properties: {
+          serverId: { type: 'string', format: 'uuid' },
+          serverName: { type: 'string' },
+          serverIconUrl: { type: 'string', nullable: true },
+        },
+      },
+      JoinInvitation: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['serverId', 'alreadyMember'],
+        properties: {
+          serverId: { type: 'string', format: 'uuid' },
+          alreadyMember: {
+            type: 'boolean',
+            description:
+              'True cuando la Membership ya existía y no se consumió otro uso ni se emitió otro evento.',
+          },
+        },
+      },
+      LeaveServerResponse: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['serverId', 'leftNow'],
+        properties: {
+          serverId: { type: 'string', format: 'uuid' },
+          leftNow: {
+            type: 'boolean',
+            description:
+              'True solo si esta operación eliminó la Membership y generó membership.revoked.',
+          },
+        },
+      },
+      Member: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['membershipId', 'userId', 'joinedAt'],
+        properties: {
+          membershipId: { type: 'string', format: 'uuid' },
+          userId: { type: 'string', format: 'uuid' },
+          joinedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      MemberList: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['data', 'nextCursor'],
+        properties: {
+          data: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/Member' },
+          },
+          nextCursor: {
+            type: 'string',
+            nullable: true,
+            description: 'Cursor opaco para solicitar la página siguiente; null al finalizar.',
+          },
+        },
+      },
+      MembershipRevokedEvent: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['eventId', 'type', 'occurredAt', 'payload'],
+        properties: {
+          eventId: { type: 'string', format: 'uuid' },
+          type: { type: 'string', enum: ['membership.revoked'] },
+          occurredAt: { type: 'string', format: 'date-time' },
+          payload: { $ref: '#/components/schemas/MembershipRevokedPayload' },
+        },
+      },
+      MembershipRevokedPayload: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['membershipId', 'serverId', 'userId', 'revokedAt', 'reason'],
+        properties: {
+          membershipId: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          userId: { type: 'string', format: 'uuid' },
+          revokedAt: { type: 'string', format: 'date-time' },
+          reason: { type: 'string', enum: ['LEFT'] },
+        },
+      },
+      OwnershipTransferredEvent: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['eventId', 'type', 'occurredAt', 'payload'],
+        properties: {
+          eventId: { type: 'string', format: 'uuid' },
+          type: { type: 'string', enum: ['ownership.transferred'] },
+          occurredAt: { type: 'string', format: 'date-time' },
+          payload: { $ref: '#/components/schemas/OwnershipTransferredPayload' },
+        },
+      },
+      OwnershipTransferredPayload: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['transferId', 'serverId', 'previousOwnerId', 'newOwnerId', 'transferredAt'],
+        properties: {
+          transferId: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          previousOwnerId: { type: 'string', format: 'uuid' },
+          newOwnerId: { type: 'string', format: 'uuid' },
+          transferredAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      CreateOwnershipTransfer: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['recipientId'],
+        properties: {
+          recipientId: { type: 'string', format: 'uuid' },
+        },
+      },
+      OwnershipTransfer: {
+        type: 'object',
+        additionalProperties: false,
+        required: [
+          'id',
+          'serverId',
+          'fromOwnerId',
+          'toUserId',
+          'status',
+          'createdAt',
+          'resolvedAt',
+        ],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          fromOwnerId: { type: 'string', format: 'uuid' },
+          toUserId: { type: 'string', format: 'uuid' },
+          status: {
+            type: 'string',
+            enum: ['PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED'],
+          },
+          createdAt: { type: 'string', format: 'date-time' },
+          resolvedAt: { type: 'string', format: 'date-time', nullable: true },
+        },
+      },
+      UserOwnershipTransferItem: {
+        type: 'object',
+        additionalProperties: false,
+        required: [
+          'id',
+          'serverId',
+          'serverName',
+          'serverIconUrl',
+          'fromOwnerId',
+          'toUserId',
+          'status',
+          'createdAt',
+          'resolvedAt',
+        ],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          serverName: { type: 'string' },
+          serverIconUrl: { type: 'string', nullable: true },
+          fromOwnerId: { type: 'string', format: 'uuid' },
+          toUserId: { type: 'string', format: 'uuid' },
+          status: {
+            type: 'string',
+            enum: ['PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED'],
+          },
+          createdAt: { type: 'string', format: 'date-time' },
+          resolvedAt: { type: 'string', format: 'date-time', nullable: true },
+        },
+      },
+      UserOwnershipTransfers: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['data'],
+        properties: {
+          data: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/UserOwnershipTransferItem' },
+          },
+        },
+      },
+      ProblemDetails: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['type', 'title', 'status', 'detail', 'instance'],
+        properties: {
+          type: { type: 'string', enum: ['about:blank'] },
+          title: { type: 'string', description: 'Frase estándar del status HTTP.' },
+          status: { type: 'integer', minimum: 400, maximum: 599 },
+          detail: { type: 'string', description: 'Detalle seguro y específico del error.' },
+          instance: {
+            type: 'string',
+            description: 'Pathname de la solicitud, sin query string.',
+          },
+        },
+      },
+    },
+  },
+};

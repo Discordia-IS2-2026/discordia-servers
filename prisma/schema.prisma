@@ -1,0 +1,117 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Server {
+  id        String   @id @default(uuid())
+  name      String   @db.VarChar(100)
+  iconUrl   String?
+  ownerId   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  memberships Membership[]
+  invitations Invitation[]
+  channels    Channel[]
+  categories  Category[]
+  ownershipTransfers OwnershipTransfer[]
+}
+
+enum OwnershipTransferStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  CANCELLED
+}
+
+model OwnershipTransfer {
+  id          String                  @id @default(uuid())
+  serverId    String
+  fromOwnerId String
+  toUserId    String
+  status      OwnershipTransferStatus @default(PENDING)
+  createdAt   DateTime                @default(now())
+  resolvedAt  DateTime?
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@index([toUserId, status, createdAt])
+  @@index([fromOwnerId, status, createdAt])
+  @@index([serverId, status])
+}
+
+model Membership {
+  id       String   @id @default(uuid())
+  serverId String
+  userId   String
+  joinedAt DateTime @default(now())
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@unique([serverId, userId])
+  @@index([userId])
+}
+
+model Invitation {
+  id        String    @id @default(uuid())
+  serverId  String
+  code      String    @unique
+  createdBy String
+  expiresAt DateTime?
+  maxUses   Int?
+  uses      Int       @default(0)
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@index([serverId])
+}
+
+model Channel {
+  id         String      @id @default(uuid())
+  serverId   String
+  name       String
+  type       ChannelType
+  topic      String?
+  categoryId String?
+  position   Int
+  createdAt  DateTime    @default(now())
+
+  server   Server    @relation(fields: [serverId], references: [id])
+  category Category? @relation(fields: [categoryId], references: [id])
+}
+
+model Category {
+  id        String   @id @default(uuid())
+  serverId  String
+  name      String
+  position  Int
+  createdAt DateTime @default(now())
+
+  server   Server    @relation(fields: [serverId], references: [id])
+  channels Channel[]
+}
+
+model OutboxEvent {
+  id          String    @id @default(uuid())
+  type        String
+  payload     Json
+  occurredAt  DateTime
+  createdAt   DateTime  @default(now())
+  publishedAt DateTime?
+  attempts    Int       @default(0)
+  nextRetryAt DateTime?
+
+  @@index([publishedAt, nextRetryAt, createdAt])
+}
+
+enum ChannelType {
+  TEXT
+  VOICE
+}
