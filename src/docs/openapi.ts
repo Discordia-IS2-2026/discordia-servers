@@ -819,7 +819,7 @@ export const openapi = {
         operationId: 'cancelOwnershipTransfer',
         summary: 'Cancelar una transferencia de propiedad',
         description:
-          'Solo el owner actual que inició la transferencia puede me mediarse y cancelarla. Marca la transferencia como CANCELLED, liberando el slot de transferencia pendiente del servidor para poder iniciar otra.',
+          'Solo el owner actual que inició la transferencia puede cancelarla. Marca la transferencia como CANCELLED, liberando el slot de transferencia pendiente del servidor para poder iniciar otra. Es idempotente ante reintentos autorizados.',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -1193,6 +1193,29 @@ export const openapi = {
           userId: { type: 'string', format: 'uuid' },
           revokedAt: { type: 'string', format: 'date-time' },
           reason: { type: 'string', enum: ['LEFT'] },
+        },
+      },
+      OwnershipTransferredEvent: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['eventId', 'type', 'occurredAt', 'payload'],
+        properties: {
+          eventId: { type: 'string', format: 'uuid' },
+          type: { type: 'string', enum: ['ownership.transferred'] },
+          occurredAt: { type: 'string', format: 'date-time' },
+          payload: { $ref: '#/components/schemas/OwnershipTransferredPayload' },
+        },
+      },
+      OwnershipTransferredPayload: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['transferId', 'serverId', 'previousOwnerId', 'newOwnerId', 'transferredAt'],
+        properties: {
+          transferId: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          previousOwnerId: { type: 'string', format: 'uuid' },
+          newOwnerId: { type: 'string', format: 'uuid' },
+          transferredAt: { type: 'string', format: 'date-time' },
         },
       },
       CreateOwnershipTransfer: {

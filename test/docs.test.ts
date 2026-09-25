@@ -103,6 +103,13 @@ test('Swagger documentation is available without database access', async (t) => 
   assert.deepEqual(spec.components.schemas.MembershipRevokedPayload.properties.reason.enum, [
     'LEFT',
   ]);
+  assert.deepEqual(spec.components.schemas.OwnershipTransferredPayload.required, [
+    'transferId',
+    'serverId',
+    'previousOwnerId',
+    'newOwnerId',
+    'transferredAt',
+  ]);
   assert.equal(
     spec.paths['/invites/{code}/join'].post.parameters[0].schema.pattern,
     '^[A-Za-z0-9_-]{32}$',

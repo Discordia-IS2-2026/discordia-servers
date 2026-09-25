@@ -326,12 +326,36 @@ desconexión como implementada.
 ### Transferir ownership
 
 ```http
-POST /servers/{serverId}/ownership-transfer
+POST /servers/{serverId}/ownership-transfers
+GET /ownership-transfers/me
+POST /servers/{serverId}/ownership-transfers/{transferId}/accept
+POST /servers/{serverId}/ownership-transfers/{transferId}/reject
+POST /servers/{serverId}/ownership-transfers/{transferId}/cancel
 ```
 
-El flujo exacto de aceptación se definirá antes de implementar la historia.
+Solo el owner actual puede crear una solicitud hacia otro miembro del servidor.
+La creación devuelve `201` con una transferencia `PENDING` y no cambia
+`Server.ownerId`. Repetirla para el mismo destinatario devuelve `200` con la
+solicitud existente; otra solicitud mientras haya una pendiente devuelve
+`409`. La restricción parcial de PostgreSQL garantiza como máximo una
+transferencia `PENDING` por servidor incluso ante concurrencia.
 
-Solo el owner actual puede iniciar la transferencia.
+`GET /ownership-transfers/me` devuelve las solicitudes pendientes donde el
+usuario actual sea emisor o destinatario. El destinatario puede aceptar o
+rechazar; el owner que la inició puede cancelarla mientras siga siendo el
+owner actual. Aceptar cambia `Server.ownerId`, marca la transferencia como
+`ACCEPTED` y persiste `ownership.transferred` en una sola transacción
+`Serializable`. El owner anterior conserva su Membership. Rechazar o cancelar
+solo resuelve la transferencia y no cambia el ownership ni genera ese evento.
+
+Aceptar, rechazar y cancelar son idempotentes al repetir la misma resolución
+autorizada. Intentar resolver una transferencia ya resuelta con un resultado
+distinto devuelve `409`. La aceptación también devuelve `409` si el
+destinatario dejó de ser miembro o si cambió el owner. UUID, identidad, body y
+método inválidos usan Problem Details y los códigos documentados en OpenAPI.
+
+Las resoluciones concurrentes se serializan: una sola transición puede
+confirmarse y los retries observan el estado ganador.
 
 ## Endpoint interno de membresía
 
@@ -443,6 +467,26 @@ Se persiste una sola vez por abandono efectivo. No se genera cuando
 }
 ```
 
+### `ownership.transferred`
+
+Se persiste solamente cuando una aceptación cambia efectivamente el owner. Un
+retry sobre una transferencia ya `ACCEPTED` no genera otro evento.
+
+```json
+{
+  "eventId": "uuid",
+  "type": "ownership.transferred",
+  "occurredAt": "2026-09-25T00:00:00.000Z",
+  "payload": {
+    "transferId": "uuid",
+    "serverId": "uuid",
+    "previousOwnerId": "uuid",
+    "newOwnerId": "uuid",
+    "transferredAt": "2026-09-25T00:00:00.000Z"
+  }
+}
+```
+
 ### `invitation.created`
 
 ```json
@@ -486,9 +530,7 @@ momento del evento de dominio y `createdAt` registra cuándo se insertó la fila
 en la outbox. Los timestamps incluidos en el payload se serializan como strings
 ISO 8601.
 
-Otros eventos previstos, aún sin implementar, incluyen
-`ownership.transferred`, `channel.deleted` y
-`server.deleted`.
+Otro evento previsto, aún sin implementar, es `channel.deleted`.
 
 ## Consistencia e idempotencia
 
