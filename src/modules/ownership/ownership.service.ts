@@ -1,13 +1,17 @@
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestError,
   ConflictError,
   ForbiddenError,
   NotFoundError,
 } from '../../http/errors.js';
+import type { OwnershipTransferredEvent } from '../outbox/domain-event.js';
 import type { CreateOwnershipTransferDto } from './dtos/create-ownership-transfer.dto.js';
 import {
   toOwnershipTransferResponse,
+  toUserOwnershipTransferItem,
   type OwnershipTransferResponseDto,
+  type UserOwnershipTransfersResponseDto,
 } from './dtos/ownership-transfer-response.dto.js';
 import type {
   OwnershipRepository,
@@ -24,6 +28,13 @@ const isUniqueConstraintViolation = (error: unknown): boolean =>
 
 export class OwnershipService {
   constructor(private readonly repository: OwnershipRepository) {}
+
+  async listCurrentUserPending(userId: string): Promise<UserOwnershipTransfersResponseDto> {
+    const records = await this.repository.findPendingUserTransfers(userId);
+    return {
+      data: records.map(toUserOwnershipTransferItem),
+    };
+  }
 
   private async validateRequest(
     repository: OwnershipTransactionRepository,
@@ -93,5 +104,131 @@ export class OwnershipService {
         throw error;
       });
     }
+  }
+
+  async accept(
+    serverId: string,
+    transferId: string,
+    currentUserId: string,
+  ): Promise<OwnershipTransferResponseDto> {
+    return this.repository.transaction(async (repository, outbox) => {
+      const transfer = await repository.findTransfer(transferId);
+      if (!transfer || transfer.serverId !== serverId) {
+        throw new NotFoundError('ownership transfer not found');
+      }
+
+      if (currentUserId !== transfer.toUserId) {
+        throw new ForbiddenError('only the intended recipient can accept the transfer');
+      }
+
+      if (transfer.status === 'ACCEPTED') {
+        return toOwnershipTransferResponse(transfer);
+      }
+
+      if (transfer.status === 'REJECTED' || transfer.status === 'CANCELLED') {
+        throw new ConflictError('ownership transfer is no longer pending');
+      }
+
+      const server = await repository.findServer(serverId);
+      if (!server) {
+        throw new NotFoundError('server not found');
+      }
+
+      if (server.ownerId !== transfer.fromOwnerId) {
+        throw new ConflictError('server owner has changed');
+      }
+
+      const recipientMembership = await repository.findMembership(serverId, transfer.toUserId);
+      if (!recipientMembership) {
+        throw new ConflictError('recipient is no longer a server member');
+      }
+
+      const now = new Date();
+      await repository.updateServerOwner(serverId, transfer.toUserId);
+      const updatedTransfer = await repository.updateTransferStatus(transferId, 'ACCEPTED', now);
+
+      const event: OwnershipTransferredEvent = {
+        eventId: randomUUID(),
+        type: 'ownership.transferred',
+        occurredAt: now,
+        payload: {
+          transferId: transfer.id,
+          serverId: transfer.serverId,
+          previousOwnerId: transfer.fromOwnerId,
+          newOwnerId: transfer.toUserId,
+          transferredAt: now.toISOString(),
+        },
+      };
+
+      await outbox.append([event]);
+
+      return toOwnershipTransferResponse(updatedTransfer);
+    });
+  }
+
+  async reject(
+    serverId: string,
+    transferId: string,
+    currentUserId: string,
+  ): Promise<OwnershipTransferResponseDto> {
+    return this.repository.transaction(async (repository) => {
+      const transfer = await repository.findTransfer(transferId);
+      if (!transfer || transfer.serverId !== serverId) {
+        throw new NotFoundError('ownership transfer not found');
+      }
+
+      if (currentUserId !== transfer.toUserId) {
+        throw new ForbiddenError('only the intended recipient can reject the transfer');
+      }
+
+      if (transfer.status === 'REJECTED') {
+        return toOwnershipTransferResponse(transfer);
+      }
+
+      if (transfer.status === 'ACCEPTED' || transfer.status === 'CANCELLED') {
+        throw new ConflictError('ownership transfer is no longer pending');
+      }
+
+      const now = new Date();
+      const updatedTransfer = await repository.updateTransferStatus(transferId, 'REJECTED', now);
+      return toOwnershipTransferResponse(updatedTransfer);
+    });
+  }
+
+  async cancel(
+    serverId: string,
+    transferId: string,
+    currentUserId: string,
+  ): Promise<OwnershipTransferResponseDto> {
+    return this.repository.transaction(async (repository) => {
+      const transfer = await repository.findTransfer(transferId);
+      if (!transfer || transfer.serverId !== serverId) {
+        throw new NotFoundError('ownership transfer not found');
+      }
+
+      const server = await repository.findServer(serverId);
+      if (!server) {
+        throw new NotFoundError('server not found');
+      }
+
+      const isAuthorized =
+        transfer.fromOwnerId === currentUserId && server.ownerId === currentUserId;
+
+      if (!isAuthorized) {
+        throw new ForbiddenError('only the server owner who initiated the transfer can cancel it');
+      }
+
+      if (transfer.status === 'CANCELLED') {
+        return toOwnershipTransferResponse(transfer);
+      }
+
+      if (transfer.status === 'ACCEPTED' || transfer.status === 'REJECTED') {
+        throw new ConflictError('ownership transfer is no longer pending');
+      }
+
+      const now = new Date();
+      const updatedTransfer = await repository.updateTransferStatus(transferId, 'CANCELLED', now);
+      return toOwnershipTransferResponse(updatedTransfer);
+    });
   }
 }

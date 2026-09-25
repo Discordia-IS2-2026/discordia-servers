@@ -59,3 +59,15 @@ export type InvitationRevokedEvent = DomainEvent<InvitationRevokedPayload> & {
 };
 
 export type InvitationDomainEvent = InvitationCreatedEvent | InvitationRevokedEvent;
+
+export type OwnershipTransferredPayload = {
+  transferId: string;
+  serverId: string;
+  previousOwnerId: string;
+  newOwnerId: string;
+  transferredAt: string;
+};
+
+export type OwnershipTransferredEvent = DomainEvent<OwnershipTransferredPayload> & {
+  type: 'ownership.transferred';
+};

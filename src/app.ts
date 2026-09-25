@@ -39,6 +39,11 @@ export const createApp = (
         return;
       }
 
+      if (/^\/ownership-transfers\/me\/?$/.test(pathname)) {
+        await ownershipController.listCurrentUserPending(req, res);
+        return;
+      }
+
       if (/^\/servers\/me\/?$/.test(pathname)) {
         await serversController.listCurrentUser(req, res);
         return;
@@ -52,6 +57,22 @@ export const createApp = (
       const serverDetailRoute = /^\/servers\/([^/]+)\/?$/.exec(pathname);
       if (serverDetailRoute) {
         await serversController.delete(req, res, serverDetailRoute[1]);
+        return;
+      }
+
+      const ownershipActionRoute =
+        /^\/servers\/([^/]+)\/ownership-transfers\/([^/]+)\/(accept|reject|cancel)\/?$/.exec(
+          pathname,
+        );
+      if (ownershipActionRoute) {
+        const [, serverId, transferId, action] = ownershipActionRoute;
+        if (action === 'accept') {
+          await ownershipController.accept(req, res, serverId, transferId);
+        } else if (action === 'reject') {
+          await ownershipController.reject(req, res, serverId, transferId);
+        } else if (action === 'cancel') {
+          await ownershipController.cancel(req, res, serverId, transferId);
+        }
         return;
       }
 

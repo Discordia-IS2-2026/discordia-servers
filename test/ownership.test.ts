@@ -19,12 +19,25 @@ test('POST /servers/{serverId}/ownership-transfers HTTP contract & business rule
 
   const transfers: OwnershipTransfer[] = [];
   let serverExists = true;
+  const outboxEvents: Array<{ type: string; payload: Record<string, unknown> }> = [];
+  let currentServerOwnerId = ownerId;
 
   const tx = {
     server: {
       findUnique: async ({ where }: { where: { id: string } }) => {
         if (!serverExists || where.id !== serverId) return null;
-        return { id: serverId, ownerId };
+        return {
+          id: serverId,
+          ownerId: currentServerOwnerId,
+          name: 'Test Server',
+          iconUrl: 'http://icon.png',
+        };
+      },
+      update: async ({ where, data }: { where: { id: string }; data: { ownerId: string } }) => {
+        if (where.id === serverId) {
+          currentServerOwnerId = data.ownerId;
+        }
+        return { id: serverId, ownerId: currentServerOwnerId };
       },
     },
     membership: {
@@ -35,7 +48,7 @@ test('POST /servers/{serverId}/ownership-transfers HTTP contract & business rule
       }) => {
         const { userId } = where.serverId_userId;
         if (([ownerId, memberId, anotherMemberId] as string[]).includes(userId)) {
-          return { id: randomUUID(), serverId, userId, joinedAt: new Date() };
+          return { id: randomUUID() as string, serverId, userId, joinedAt: new Date() };
         }
         return null;
       },
@@ -45,6 +58,9 @@ test('POST /servers/{serverId}/ownership-transfers HTTP contract & business rule
         return (
           transfers.find((t) => t.serverId === where.serverId && t.status === where.status) ?? null
         );
+      },
+      findUnique: async ({ where }: { where: { id: string } }) => {
+        return transfers.find((t) => t.id === where.id) ?? null;
       },
       create: async ({
         data,
@@ -63,11 +79,50 @@ test('POST /servers/{serverId}/ownership-transfers HTTP contract & business rule
         transfers.push(transfer);
         return transfer;
       },
+      update: async ({
+        where,
+        data,
+      }: {
+        where: { id: string };
+        data: { status: 'ACCEPTED' | 'REJECTED' | 'CANCELLED'; resolvedAt: Date };
+      }) => {
+        const transfer = transfers.find((t) => t.id === where.id);
+        if (transfer) {
+          transfer.status = data.status;
+          transfer.resolvedAt = data.resolvedAt;
+        }
+        return transfer!;
+      },
+    },
+    outboxEvent: {
+      createMany: async ({
+        data,
+      }: {
+        data: Array<{ type: string; payload: Record<string, unknown> }>;
+      }) => {
+        outboxEvents.push(...data);
+        return { count: data.length };
+      },
     },
   };
 
   const db = {
-    $transaction: async (work: (repository: typeof tx) => unknown) => work(tx),
+    $transaction: async (work: (repository: typeof tx, outbox: typeof tx.outboxEvent) => unknown) =>
+      work(tx, tx.outboxEvent),
+    ownershipTransfer: {
+      findMany: async ({
+        where,
+      }: {
+        where: { status: string; OR: Array<{ fromOwnerId?: string; toUserId?: string }> };
+      }) => {
+        const userId = where.OR[0]?.fromOwnerId ?? where.OR[1]?.toUserId;
+        return transfers
+          .filter(
+            (t) => t.status === where.status && (t.fromOwnerId === userId || t.toUserId === userId),
+          )
+          .map((t) => ({ ...t, server: { name: 'Test Server', iconUrl: 'http://icon.png' } }));
+      },
+    },
   } as unknown as PrismaClient;
 
   const app = createApp(db);
@@ -111,6 +166,20 @@ test('POST /servers/{serverId}/ownership-transfers HTTP contract & business rule
       assert.equal(body.status, 'PENDING');
       assert.equal(body.resolvedAt, null);
       assert.equal(transfers.length, 1);
+    },
+  );
+
+  await t.test(
+    'GET /ownership-transfers/me lists pending transfers for owner and recipient',
+    async () => {
+      for (const u of [ownerId, memberId]) {
+        const res = await request('GET', undefined, u, '/ownership-transfers/me');
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        assert.equal(body.data.length, 1);
+        assert.equal(body.data[0].id, transfers[0]!.id);
+        assert.equal(body.data[0].serverName, 'Test Server');
+      }
     },
   );
 
@@ -168,6 +237,166 @@ test('POST /servers/{serverId}/ownership-transfers HTTP contract & business rule
       instance: path,
     });
   });
+
+  await t.test(
+    'non-owner or non-recipient authorization checks for resolution endpoints',
+    async () => {
+      const transferId = transfers[0]!.id;
+      const acceptTarget = `${path}/${transferId}/accept`;
+      const rejectTarget = `${path}/${transferId}/reject`;
+      const cancelTarget = `${path}/${transferId}/cancel`;
+
+      // Accept by non-recipient -> 403
+      const resAccept = await request('POST', undefined, ownerId, acceptTarget);
+      assert.equal(resAccept.status, 403);
+
+      // Reject by non-recipient -> 403
+      const resReject = await request('POST', undefined, ownerId, rejectTarget);
+      assert.equal(resReject.status, 403);
+
+      // Cancel by non-owner -> 403
+      const resCancel = await request('POST', undefined, memberId, cancelTarget);
+      assert.equal(resCancel.status, 403);
+    },
+  );
+
+  await t.test(
+    'recipient accepts transfer: updates server owner, marks ACCEPTED and emits outbox event',
+    async () => {
+      const transferId = transfers[0]!.id;
+      const acceptTarget = `${path}/${transferId}/accept`;
+
+      const res = await request('POST', undefined, memberId, acceptTarget);
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.status, 'ACCEPTED');
+      assert.ok(body.resolvedAt);
+
+      // Server owner updated
+      assert.equal(currentServerOwnerId, memberId);
+
+      // Outbox event appended
+      assert.equal(outboxEvents.length, 1);
+      assert.equal(outboxEvents[0]!.type, 'ownership.transferred');
+      assert.equal(outboxEvents[0]!.payload.previousOwnerId, ownerId);
+      assert.equal(outboxEvents[0]!.payload.newOwnerId, memberId);
+    },
+  );
+
+  await t.test(
+    'repeating accept on an ACCEPTED transfer is idempotent (200) without extra outbox events',
+    async () => {
+      const transferId = transfers[0]!.id;
+      const acceptTarget = `${path}/${transferId}/accept`;
+
+      const res = await request('POST', undefined, memberId, acceptTarget);
+      assert.equal(res.status, 200);
+      assert.equal(outboxEvents.length, 1);
+    },
+  );
+
+  await t.test('attempting to reject an ACCEPTED transfer returns 409 Conflict', async () => {
+    const transferId = transfers[0]!.id;
+    const rejectTarget = `${path}/${transferId}/reject`;
+
+    const resReject = await request('POST', undefined, memberId, rejectTarget);
+    assert.equal(resReject.status, 409);
+  });
+
+  await t.test(
+    'cancelling an ACCEPTED transfer returns 403 (previous owner is no longer owner, and new owner is not initiator)',
+    async () => {
+      const transferId = transfers[0]!.id;
+      const cancelTarget = `${path}/${transferId}/cancel`;
+
+      // Previous owner is no longer current owner -> 403
+      const resPreviousOwner = await request('POST', undefined, ownerId, cancelTarget);
+      assert.equal(resPreviousOwner.status, 403);
+
+      // New owner was not the initiator -> 403
+      const resNewOwner = await request('POST', undefined, memberId, cancelTarget);
+      assert.equal(resNewOwner.status, 403);
+    },
+  );
+
+  await t.test(
+    'rejecting and cancelling PENDING transfers work idempotently and release slot',
+    async () => {
+      // Reset server owner to ownerId for new tests
+      currentServerOwnerId = ownerId;
+      transfers.length = 0;
+      outboxEvents.length = 0;
+
+      // Create new transfer
+      const resCreate = await request('POST', { recipientId: memberId });
+      assert.equal(resCreate.status, 201);
+      const newTransferId = (await resCreate.json()).id;
+
+      // Reject transfer by member
+      const resReject = await request(
+        'POST',
+        undefined,
+        memberId,
+        `${path}/${newTransferId}/reject`,
+      );
+      assert.equal(resReject.status, 200);
+      assert.equal((await resReject.json()).status, 'REJECTED');
+      assert.equal(currentServerOwnerId, ownerId); // owner unchanged
+      assert.equal(outboxEvents.length, 0); // no outbox event
+
+      // Repeating reject -> 200
+      const resRejectRepeat = await request(
+        'POST',
+        undefined,
+        memberId,
+        `${path}/${newTransferId}/reject`,
+      );
+      assert.equal(resRejectRepeat.status, 200);
+
+      // Owner attempting to cancel a REJECTED transfer returns 409 Conflict
+      const resCancelRejected = await request(
+        'POST',
+        undefined,
+        ownerId,
+        `${path}/${newTransferId}/cancel`,
+      );
+      assert.equal(resCancelRejected.status, 409);
+
+      // Create another transfer after reject freed the slot
+      const resCreate2 = await request('POST', { recipientId: anotherMemberId });
+      assert.equal(resCreate2.status, 201);
+      const cancelTransferId = (await resCreate2.json()).id;
+
+      // Cancel transfer by owner
+      const resCancel = await request(
+        'POST',
+        undefined,
+        ownerId,
+        `${path}/${cancelTransferId}/cancel`,
+      );
+      assert.equal(resCancel.status, 200);
+      assert.equal((await resCancel.json()).status, 'CANCELLED');
+      assert.equal(currentServerOwnerId, ownerId);
+
+      // Repeating cancel -> 200 for authorized initiator and current owner
+      const resCancelRepeat = await request(
+        'POST',
+        undefined,
+        ownerId,
+        `${path}/${cancelTransferId}/cancel`,
+      );
+      assert.equal(resCancelRepeat.status, 200);
+
+      // Subsequent user attempting to cancel a CANCELLED transfer returns 403
+      const resCancelUnauthorized = await request(
+        'POST',
+        undefined,
+        memberId,
+        `${path}/${cancelTransferId}/cancel`,
+      );
+      assert.equal(resCancelUnauthorized.status, 403);
+    },
+  );
 
   await t.test('non-existent server returns 404', async () => {
     serverExists = false;

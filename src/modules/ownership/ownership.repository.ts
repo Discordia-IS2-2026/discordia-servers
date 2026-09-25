@@ -1,5 +1,7 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
 import { serializableTransaction } from '../../infra/database/transaction.js';
+import type { OutboxEventRepository } from '../outbox/outbox-event.repository.js';
+import { PrismaOutboxEventRepository } from '../outbox/prisma-outbox-event.repository.js';
 
 export class OwnershipTransactionRepository {
   constructor(private readonly tx: Prisma.TransactionClient) {}
@@ -30,12 +32,53 @@ export class OwnershipTransactionRepository {
       data: { serverId, fromOwnerId, toUserId, status: 'PENDING', resolvedAt: null },
     });
   }
+
+  findTransfer(transferId: string) {
+    return this.tx.ownershipTransfer.findUnique({
+      where: { id: transferId },
+    });
+  }
+
+  updateServerOwner(serverId: string, newOwnerId: string) {
+    return this.tx.server.update({
+      where: { id: serverId },
+      data: { ownerId: newOwnerId },
+    });
+  }
+
+  updateTransferStatus(
+    transferId: string,
+    status: 'ACCEPTED' | 'REJECTED' | 'CANCELLED',
+    resolvedAt: Date,
+  ) {
+    return this.tx.ownershipTransfer.update({
+      where: { id: transferId },
+      data: { status, resolvedAt },
+    });
+  }
 }
 
 export class OwnershipRepository {
   constructor(private readonly db: PrismaClient) {}
 
-  transaction<T>(work: (repository: OwnershipTransactionRepository) => Promise<T>): Promise<T> {
-    return serializableTransaction(this.db, (tx) => work(new OwnershipTransactionRepository(tx)));
+  findPendingUserTransfers(userId: string) {
+    return this.db.ownershipTransfer.findMany({
+      where: {
+        status: 'PENDING',
+        OR: [{ fromOwnerId: userId }, { toUserId: userId }],
+      },
+      include: {
+        server: { select: { name: true, iconUrl: true } },
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  transaction<T>(
+    work: (repository: OwnershipTransactionRepository, outbox: OutboxEventRepository) => Promise<T>,
+  ): Promise<T> {
+    return serializableTransaction(this.db, (tx) =>
+      work(new OwnershipTransactionRepository(tx), new PrismaOutboxEventRepository(tx)),
+    );
   }
 }

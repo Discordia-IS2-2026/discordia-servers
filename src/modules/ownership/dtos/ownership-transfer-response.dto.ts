@@ -21,3 +21,20 @@ export const toOwnershipTransferResponse = (
   createdAt: transfer.createdAt.toISOString(),
   resolvedAt: transfer.resolvedAt?.toISOString() ?? null,
 });
+
+export interface UserOwnershipTransferItemDto extends OwnershipTransferResponseDto {
+  serverName: string;
+  serverIconUrl: string | null;
+}
+
+export interface UserOwnershipTransfersResponseDto {
+  data: UserOwnershipTransferItemDto[];
+}
+
+export const toUserOwnershipTransferItem = (
+  transfer: OwnershipTransfer & { server: { name: string; iconUrl: string | null } },
+): UserOwnershipTransferItemDto => ({
+  ...toOwnershipTransferResponse(transfer),
+  serverName: transfer.server.name,
+  serverIconUrl: transfer.server.iconUrl,
+});

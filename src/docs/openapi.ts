@@ -588,13 +588,39 @@ export const openapi = {
         },
       },
     },
+    '/ownership-transfers/me': {
+      get: {
+        tags: ['Servidores'],
+        operationId: 'listCurrentUserPendingOwnershipTransfers',
+        summary: 'Consultar transferencias de ownership pendientes del usuario actual',
+        description:
+          'Devuelve las solicitudes de transferencia con estado PENDING donde el usuario autenticado sea el emisor (owner actual) o el destinatario. Incluye nombre e icono del servidor.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '200': {
+            description: 'Listado de transferencias pendientes del usuario actual',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/UserOwnershipTransfers' },
+              },
+            },
+          },
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/servers/{serverId}/ownership-transfers': {
       post: {
         tags: ['Servidores'],
         operationId: 'createOwnershipTransfer',
         summary: 'Solicitar la transferencia de propiedad del servidor',
         description:
-          'Solo el propietario actual puede iniciar una transferencia hacia un miembro del servidor. La solicitud se crea con estado PENDING y no modifica el ownership ni las membresías. El destinatario debe aceptar expresamente en la etapa 2 para convertirse en el nuevo propietario. Solo puede existir una transferencia pendiente por servidor y no existe expiración automática. Repetir la solicitud al mismo destinatario devuelve 200 con la solicitud existente. Iniciar una solicitud hacia otro destinatario mientras existe una pendiente devuelve 409 Conflict. La creación de la solicitud no genera el evento ownership.transferred. Las operaciones de aceptación, rechazo, cancelación y abandono de servidor aún no están implementadas en esta etapa.',
+          'Solo el propietario actual puede iniciar una transferencia hacia un miembro del servidor. La solicitud se crea con estado PENDING y no modifica el ownership ni las membresías. El destinatario debe aceptar expresamente para convertirse en el nuevo propietario. Solo puede existir una transferencia pendiente por servidor y no existe expiración automática. Repetir la solicitud al mismo destinatario devuelve 200 con la solicitud existente. Iniciar una solicitud hacia otro destinatario mientras existe una pendiente devuelve 409 Conflict. La creación de la solicitud no genera el evento ownership.transferred.',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -640,6 +666,134 @@ export const openapi = {
           ),
           '413': errorResponse('Cuerpo mayor a 16 KiB'),
           '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/ownership-transfers/{transferId}/accept': {
+      post: {
+        tags: ['Servidores'],
+        operationId: 'acceptOwnershipTransfer',
+        summary: 'Aceptar una transferencia de propiedad',
+        description:
+          'Solo el destinatario de la transferencia puede aceptarla. Transfiere Server.ownerId al destinatario, marca la transferencia como ACCEPTED y emite el evento ownership.transferred en la outbox dentro de una única transacción. El owner anterior conserva su Membership como miembro regular. Es idempotente ante reintentos del mismo destinatario.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'transferId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Transferencia aceptada exitosamente o estado aceptado existente',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/OwnershipTransfer' } },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el destinatario de la transferencia puede aceptarla'),
+          '404': errorResponse('Servidor o transferencia de ownership inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '409': errorResponse(
+            'La transferencia ya no está pendiente, el owner cambió previamente o el destinatario dejó de ser miembro',
+          ),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/ownership-transfers/{transferId}/reject': {
+      post: {
+        tags: ['Servidores'],
+        operationId: 'rejectOwnershipTransfer',
+        summary: 'Rechazar una transferencia de propiedad',
+        description:
+          'Solo el destinatario de la transferencia puede rechazarla. Marca la transferencia como REJECTED sin modificar el ownerId del servidor ni emitir eventos. Es idempotente ante reintentos.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'transferId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Transferencia rechazada exitosamente o estado rechazado existente',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/OwnershipTransfer' } },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el destinatario de la transferencia puede rechazarla'),
+          '404': errorResponse('Servidor o transferencia de ownership inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '409': errorResponse('La transferencia ya fue aceptada o cancelada'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/ownership-transfers/{transferId}/cancel': {
+      post: {
+        tags: ['Servidores'],
+        operationId: 'cancelOwnershipTransfer',
+        summary: 'Cancelar una transferencia de propiedad',
+        description:
+          'Solo el owner actual que inició la transferencia puede me mediarse y cancelarla. Marca la transferencia como CANCELLED, liberando el slot de transferencia pendiente del servidor para poder iniciar otra.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'transferId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Transferencia cancelada exitosamente o estado cancelado existente',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/OwnershipTransfer' } },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el owner del servidor que la inició puede cancelarla'),
+          '404': errorResponse('Servidor o transferencia de ownership inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '409': errorResponse('La transferencia ya fue aceptada o rechazada'),
           '500': errorResponse('Error interno'),
         },
       },
@@ -979,6 +1133,46 @@ export const openapi = {
           },
           createdAt: { type: 'string', format: 'date-time' },
           resolvedAt: { type: 'string', format: 'date-time', nullable: true },
+        },
+      },
+      UserOwnershipTransferItem: {
+        type: 'object',
+        additionalProperties: false,
+        required: [
+          'id',
+          'serverId',
+          'serverName',
+          'serverIconUrl',
+          'fromOwnerId',
+          'toUserId',
+          'status',
+          'createdAt',
+          'resolvedAt',
+        ],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          serverName: { type: 'string' },
+          serverIconUrl: { type: 'string', nullable: true },
+          fromOwnerId: { type: 'string', format: 'uuid' },
+          toUserId: { type: 'string', format: 'uuid' },
+          status: {
+            type: 'string',
+            enum: ['PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED'],
+          },
+          createdAt: { type: 'string', format: 'date-time' },
+          resolvedAt: { type: 'string', format: 'date-time', nullable: true },
+        },
+      },
+      UserOwnershipTransfers: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['data'],
+        properties: {
+          data: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/UserOwnershipTransferItem' },
+          },
         },
       },
       ProblemDetails: {

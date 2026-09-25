@@ -34,6 +34,7 @@ test('Swagger documentation is available without database access', async (t) => 
     '/invites/{code}',
     '/invites/{code}/join',
     '/livez',
+    '/ownership-transfers/me',
     '/readyz',
     '/servers',
     '/servers/me',
@@ -44,6 +45,9 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/invites',
     '/servers/{serverId}/invites/{invitationId}',
     '/servers/{serverId}/ownership-transfers',
+    '/servers/{serverId}/ownership-transfers/{transferId}/accept',
+    '/servers/{serverId}/ownership-transfers/{transferId}/cancel',
+    '/servers/{serverId}/ownership-transfers/{transferId}/reject',
   ]);
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
   assert.ok(spec.paths['/servers/{serverId}/categories'].get.responses['200']);
