@@ -1,0 +1,82 @@
+import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
+import { serializableTransaction } from '../../infra/database/transaction.js';
+import type { OutboxEventRepository } from '../outbox/outbox-event.repository.js';
+import { PrismaOutboxEventRepository } from '../outbox/prisma-outbox-event.repository.js';
+import type { ListMembersInput } from './dtos/list-members.dto.js';
+
+export class MembershipsTransactionRepository {
+  constructor(private readonly tx: Prisma.TransactionClient) {}
+
+  findServer(serverId: string) {
+    return this.tx.server.findUnique({
+      where: { id: serverId },
+      select: { id: true, ownerId: true },
+    });
+  }
+
+  findMembership(serverId: string, userId: string) {
+    return this.tx.membership.findUnique({
+      where: { serverId_userId: { serverId, userId } },
+      select: { id: true, serverId: true, userId: true },
+    });
+  }
+
+  deleteMembership(membershipId: string) {
+    return this.tx.membership.deleteMany({ where: { id: membershipId } });
+  }
+
+  cancelPendingRecipientTransfer(serverId: string, userId: string, resolvedAt: Date) {
+    return this.tx.ownershipTransfer.updateMany({
+      where: { serverId, toUserId: userId, status: 'PENDING' },
+      data: { status: 'CANCELLED', resolvedAt },
+    });
+  }
+}
+
+export class MembershipsRepository {
+  constructor(private readonly db: PrismaClient) {}
+
+  findServer(serverId: string) {
+    return this.db.server.findUnique({
+      where: { id: serverId },
+      select: { id: true, ownerId: true },
+    });
+  }
+
+  findMembership(serverId: string, userId: string) {
+    return this.db.membership.findUnique({
+      where: { serverId_userId: { serverId, userId } },
+      select: { id: true, serverId: true, userId: true },
+    });
+  }
+
+  listMemberships(serverId: string, input: ListMembersInput) {
+    return this.db.membership.findMany({
+      where: {
+        serverId,
+        ...(input.cursor
+          ? {
+              OR: [
+                { joinedAt: { gt: input.cursor.joinedAt } },
+                { joinedAt: input.cursor.joinedAt, id: { gt: input.cursor.id } },
+              ],
+            }
+          : {}),
+      },
+      orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
+      take: input.limit + 1,
+      select: { id: true, userId: true, joinedAt: true },
+    });
+  }
+
+  transaction<T>(
+    work: (
+      repository: MembershipsTransactionRepository,
+      outbox: OutboxEventRepository,
+    ) => Promise<T>,
+  ): Promise<T> {
+    return serializableTransaction(this.db, (tx) =>
+      work(new MembershipsTransactionRepository(tx), new PrismaOutboxEventRepository(tx)),
+    );
+  }
+}

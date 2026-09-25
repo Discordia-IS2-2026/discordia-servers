@@ -34,6 +34,7 @@ test('Swagger documentation is available without database access', async (t) => 
     '/invites/{code}',
     '/invites/{code}/join',
     '/livez',
+    '/ownership-transfers/me',
     '/readyz',
     '/servers',
     '/servers/me',
@@ -43,6 +44,12 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/channels/{channelId}',
     '/servers/{serverId}/invites',
     '/servers/{serverId}/invites/{invitationId}',
+    '/servers/{serverId}/members',
+    '/servers/{serverId}/members/me',
+    '/servers/{serverId}/ownership-transfers',
+    '/servers/{serverId}/ownership-transfers/{transferId}/accept',
+    '/servers/{serverId}/ownership-transfers/{transferId}/cancel',
+    '/servers/{serverId}/ownership-transfers/{transferId}/reject',
   ]);
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
   assert.ok(spec.paths['/servers/{serverId}/categories'].get.responses['200']);
@@ -82,6 +89,44 @@ test('Swagger documentation is available without database access', async (t) => 
   assert.ok(spec.paths['/invites/{code}'].get.responses['401']);
   assert.ok(spec.paths['/servers/me'].get.responses['200']);
   assert.ok(spec.paths['/servers/me'].get.responses['401']);
+  const members = spec.paths['/servers/{serverId}/members'].get;
+  assert.equal(members.operationId, 'listServerMembers');
+  assert.equal(
+    members.parameters.find(({ name }: { name: string }) => name === 'limit').schema.default,
+    50,
+  );
+  assert.equal(
+    members.parameters.find(({ name }: { name: string }) => name === 'limit').schema.maximum,
+    100,
+  );
+  assert.match(members.description, /owner y los miembros autenticados/);
+  assert.ok(members.responses['401'].content['application/problem+json']);
+  assert.ok(members.responses['403'].content['application/problem+json']);
+  assert.match(members.responses['403'].description, /no pertenece al servidor/);
+  assert.deepEqual(spec.components.schemas.Member.required, ['membershipId', 'userId', 'joinedAt']);
+  assert.deepEqual(spec.components.schemas.MemberList.required, ['data', 'nextCursor']);
+  const leave = spec.paths['/servers/{serverId}/members/me'].delete;
+  assert.equal(leave.operationId, 'leaveServer');
+  assert.ok(leave.responses['200'].content['application/json']);
+  assert.ok(leave.responses['409'].content['application/problem+json']);
+  assert.deepEqual(spec.components.schemas.LeaveServerResponse.required, ['serverId', 'leftNow']);
+  assert.deepEqual(spec.components.schemas.MembershipRevokedPayload.required, [
+    'membershipId',
+    'serverId',
+    'userId',
+    'revokedAt',
+    'reason',
+  ]);
+  assert.deepEqual(spec.components.schemas.MembershipRevokedPayload.properties.reason.enum, [
+    'LEFT',
+  ]);
+  assert.deepEqual(spec.components.schemas.OwnershipTransferredPayload.required, [
+    'transferId',
+    'serverId',
+    'previousOwnerId',
+    'newOwnerId',
+    'transferredAt',
+  ]);
   assert.equal(
     spec.paths['/invites/{code}/join'].post.parameters[0].schema.pattern,
     '^[A-Za-z0-9_-]{32}$',

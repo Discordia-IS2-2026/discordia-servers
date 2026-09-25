@@ -45,6 +45,7 @@ test('built application serves critical flows through a real process and Postgre
   const baseUrl = `http://127.0.0.1:${port}`;
   const ownerId = randomUUID();
   const joiningUserId = randomUUID();
+  const serverIds = new Set<string>();
   let stdout = '';
   let stderr = '';
   let exited = false;
@@ -82,19 +83,18 @@ test('built application serves critical flows through a real process and Postgre
         });
       }
 
-      const servers = await prisma.server.findMany({ where: { ownerId }, select: { id: true } });
-      const serverIds = servers.map(({ id }) => id);
-      if (serverIds.length) {
+      const ids = [...serverIds];
+      if (ids.length) {
         await prisma.outboxEvent.deleteMany({
           where: {
-            OR: serverIds.map((serverId) => ({
+            OR: ids.map((serverId) => ({
               payload: { path: ['serverId'], equals: serverId },
             })),
           },
         });
-        await prisma.channel.deleteMany({ where: { serverId: { in: serverIds } } });
-        await prisma.category.deleteMany({ where: { serverId: { in: serverIds } } });
-        await prisma.server.deleteMany({ where: { id: { in: serverIds } } });
+        await prisma.channel.deleteMany({ where: { serverId: { in: ids } } });
+        await prisma.category.deleteMany({ where: { serverId: { in: ids } } });
+        await prisma.server.deleteMany({ where: { id: { in: ids } } });
       }
     } finally {
       await prisma.$disconnect();
@@ -123,6 +123,7 @@ test('built application serves critical flows through a real process and Postgre
   });
   const createdServer = await createServerResponse.json();
   assert.equal(createServerResponse.status, 201, JSON.stringify(createdServer));
+  serverIds.add(createdServer.id);
   assert.equal(
     await prisma.membership.count({ where: { serverId: createdServer.id, userId: ownerId } }),
     1,
@@ -255,6 +256,188 @@ test('built application serves critical flows through a real process and Postgre
     }),
     1,
   );
+
+  await t.test(
+    'accepted transfer lets the previous owner leave without affecting the new owner',
+    async () => {
+      const createTransferResponse = await request(
+        `${baseUrl}/servers/${createdServer.id}/ownership-transfers`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-user-id': ownerId },
+          body: JSON.stringify({ recipientId: joiningUserId }),
+        },
+      );
+      const transfer = await createTransferResponse.json();
+      assert.equal(createTransferResponse.status, 201, JSON.stringify(transfer));
+      assert.equal(transfer.status, 'PENDING');
+      assert.equal(
+        (await prisma.server.findUniqueOrThrow({ where: { id: createdServer.id } })).ownerId,
+        ownerId,
+      );
+
+      const acceptResponse = await request(
+        `${baseUrl}/servers/${createdServer.id}/ownership-transfers/${transfer.id}/accept`,
+        { method: 'POST', headers: { 'x-user-id': joiningUserId } },
+      );
+      const accepted = await acceptResponse.json();
+      assert.equal(acceptResponse.status, 200, JSON.stringify(accepted));
+      assert.equal(accepted.status, 'ACCEPTED');
+      assert.ok(accepted.resolvedAt);
+      assert.equal(
+        (await prisma.server.findUniqueOrThrow({ where: { id: createdServer.id } })).ownerId,
+        joiningUserId,
+      );
+      assert.equal(
+        await prisma.membership.count({
+          where: { serverId: createdServer.id, userId: { in: [ownerId, joiningUserId] } },
+        }),
+        2,
+      );
+      const transferredEvents = await prisma.outboxEvent.findMany({
+        where: {
+          type: 'ownership.transferred',
+          payload: { path: ['transferId'], equals: transfer.id },
+        },
+      });
+      assert.equal(transferredEvents.length, 1);
+      assert.deepEqual(transferredEvents[0]?.payload, {
+        transferId: transfer.id,
+        serverId: createdServer.id,
+        previousOwnerId: ownerId,
+        newOwnerId: joiningUserId,
+        transferredAt: transferredEvents[0]?.occurredAt.toISOString(),
+      });
+
+      const previousOwnerBeforeLeave = await request(`${baseUrl}/servers/me`, {
+        headers: { 'x-user-id': ownerId },
+      });
+      assert.equal(previousOwnerBeforeLeave.status, 200);
+      assert.equal((await previousOwnerBeforeLeave.json()).data[0]?.ownerId, joiningUserId);
+
+      const leaveResponse = await request(`${baseUrl}/servers/${createdServer.id}/members/me`, {
+        method: 'DELETE',
+        headers: { 'x-user-id': ownerId },
+      });
+      assert.equal(leaveResponse.status, 200);
+      assert.deepEqual(await leaveResponse.json(), { serverId: createdServer.id, leftNow: true });
+
+      const previousOwnerServers = await request(`${baseUrl}/servers/me`, {
+        headers: { 'x-user-id': ownerId },
+      });
+      assert.equal(previousOwnerServers.status, 200);
+      assert.deepEqual(await previousOwnerServers.json(), { data: [] });
+      await assertProblemDetails(
+        await request(`${baseUrl}/servers/${createdServer.id}/channels`, {
+          headers: { 'x-user-id': ownerId },
+        }),
+        {
+          status: 403,
+          detail: 'only server members can view channels',
+          instance: `/servers/${createdServer.id}/channels`,
+        },
+      );
+
+      const newOwnerServers = await request(`${baseUrl}/servers/me`, {
+        headers: { 'x-user-id': joiningUserId },
+      });
+      assert.equal(newOwnerServers.status, 200);
+      assert.equal((await newOwnerServers.json()).data[0]?.ownerId, joiningUserId);
+      assert.equal(
+        await prisma.membership.count({
+          where: { serverId: createdServer.id, userId: joiningUserId },
+        }),
+        1,
+      );
+      assert.equal(
+        await prisma.membership.count({ where: { serverId: createdServer.id, userId: ownerId } }),
+        0,
+      );
+      assert.equal(
+        await prisma.outboxEvent.count({
+          where: {
+            type: 'membership.revoked',
+            payload: { path: ['serverId'], equals: createdServer.id },
+          },
+        }),
+        1,
+      );
+    },
+  );
+
+  await t.test('rejected transfer keeps the owner and the owner cannot leave', async () => {
+    const rejectingOwnerId = randomUUID();
+    const rejectingRecipientId = randomUUID();
+    const createResponse = await request(`${baseUrl}/servers`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-user-id': rejectingOwnerId },
+      body: JSON.stringify({ name: 'Rejected transfer community' }),
+    });
+    const server = await createResponse.json();
+    assert.equal(createResponse.status, 201, JSON.stringify(server));
+    serverIds.add(server.id);
+
+    const inviteResponse = await request(`${baseUrl}/servers/${server.id}/invites`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-user-id': rejectingOwnerId },
+      body: JSON.stringify({ maxUses: 1 }),
+    });
+    const invite = await inviteResponse.json();
+    assert.equal(inviteResponse.status, 201, JSON.stringify(invite));
+    const join = await request(`${baseUrl}/invites/${invite.code}/join`, {
+      method: 'POST',
+      headers: { 'x-user-id': rejectingRecipientId },
+    });
+    assert.equal(join.status, 200);
+
+    const createTransfer = await request(`${baseUrl}/servers/${server.id}/ownership-transfers`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-user-id': rejectingOwnerId },
+      body: JSON.stringify({ recipientId: rejectingRecipientId }),
+    });
+    const transfer = await createTransfer.json();
+    assert.equal(createTransfer.status, 201, JSON.stringify(transfer));
+
+    const rejectResponse = await request(
+      `${baseUrl}/servers/${server.id}/ownership-transfers/${transfer.id}/reject`,
+      { method: 'POST', headers: { 'x-user-id': rejectingRecipientId } },
+    );
+    const rejected = await rejectResponse.json();
+    assert.equal(rejectResponse.status, 200, JSON.stringify(rejected));
+    assert.equal(rejected.status, 'REJECTED');
+    assert.ok(rejected.resolvedAt);
+    assert.equal(
+      (await prisma.server.findUniqueOrThrow({ where: { id: server.id } })).ownerId,
+      rejectingOwnerId,
+    );
+    assert.equal(
+      await prisma.outboxEvent.count({
+        where: {
+          type: 'ownership.transferred',
+          payload: { path: ['transferId'], equals: transfer.id },
+        },
+      }),
+      0,
+    );
+
+    await assertProblemDetails(
+      await request(`${baseUrl}/servers/${server.id}/members/me`, {
+        method: 'DELETE',
+        headers: { 'x-user-id': rejectingOwnerId },
+      }),
+      {
+        status: 409,
+        detail: 'the server owner must transfer ownership or delete the server before leaving',
+        instance: `/servers/${server.id}/members/me`,
+      },
+    );
+    assert.equal(
+      await prisma.membership.count({
+        where: { serverId: server.id, userId: rejectingOwnerId },
+      }),
+      1,
+    );
+  });
 
   await assertProblemDetails(await request(`${baseUrl}/does-not-exist?secret=hidden`), {
     status: 404,

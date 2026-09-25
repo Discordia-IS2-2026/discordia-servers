@@ -1,4 +1,8 @@
 import { SERVER_NAME_MAX_LENGTH } from '../modules/servers/servers.constants.js';
+import {
+  DEFAULT_MEMBERS_LIMIT,
+  MAX_MEMBERS_LIMIT,
+} from '../modules/memberships/dtos/list-members.dto.js';
 
 const errorResponse = (description: string) => ({
   description,
@@ -29,7 +33,13 @@ export const openapi = {
       'API de servidores, canales e invitaciones. La identidad X-User-Id y la autorización de invitaciones son temporales y no constituyen autenticación ni permisos verificados.',
   },
   servers: [{ url: '/', description: 'Servidor actual' }],
-  tags: [{ name: 'Servidores' }, { name: 'Canales' }, { name: 'Invitaciones' }, { name: 'Salud' }],
+  tags: [
+    { name: 'Servidores' },
+    { name: 'Membresías' },
+    { name: 'Canales' },
+    { name: 'Invitaciones' },
+    { name: 'Salud' },
+  ],
   paths: {
     '/servers/{serverId}': {
       delete: {
@@ -291,6 +301,111 @@ export const openapi = {
             },
           },
           '401': errorResponse('X-User-Id ausente o inválido'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/members/me': {
+      delete: {
+        tags: ['Membresías'],
+        operationId: 'leaveServer',
+        summary: 'Abandonar un servidor',
+        description:
+          'Elimina atómicamente la Membership del usuario actual, cancela su transferencia de ownership PENDING como destinatario si existe y registra membership.revoked en la outbox. Es idempotente: si ya no pertenece devuelve leftNow=false sin efectos. El owner debe transferir ownership o eliminar el servidor. Las nuevas consultas de canales pierden autorización de inmediato; Servers publica la outbox, pero Messaging todavía debe limitar la desconexión de WebSockets al servidor afectado.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description:
+              'Resultado idempotente: leftNow=true solo cuando esta solicitud eliminó la Membership.',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/LeaveServerResponse' },
+                examples: {
+                  left: {
+                    value: { serverId: '11111111-1111-4111-8111-111111111111', leftNow: true },
+                  },
+                  alreadyAbsent: {
+                    value: {
+                      serverId: '11111111-1111-4111-8111-111111111111',
+                      leftNow: false,
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '400': errorResponse('serverId inválido'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '404': errorResponse('Servidor inexistente'),
+          '409': errorResponse(
+            'El owner debe transferir ownership o eliminar el servidor antes de abandonarlo',
+          ),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['DELETE'] } } },
+          },
+          '500': errorResponse('Error interno; se revierte la transacción'),
+        },
+      },
+    },
+    '/servers/{serverId}/members': {
+      get: {
+        tags: ['Membresías'],
+        operationId: 'listServerMembers',
+        summary: 'Listar miembros de un servidor',
+        description:
+          'Disponible para el owner y los miembros autenticados del servidor. Devuelve metadatos de Membership ordenados de forma estable por joinedAt e id. El owner aparece porque también posee una Membership. No incluye nombres, avatares, email ni otros datos de perfil pertenecientes a Users.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'limit',
+            in: 'query',
+            required: false,
+            description: `Cantidad de miembros por página. Por defecto ${DEFAULT_MEMBERS_LIMIT}; máximo ${MAX_MEMBERS_LIMIT}.`,
+            schema: {
+              type: 'integer',
+              minimum: 1,
+              maximum: MAX_MEMBERS_LIMIT,
+              default: DEFAULT_MEMBERS_LIMIT,
+            },
+          },
+          {
+            name: 'cursor',
+            in: 'query',
+            required: false,
+            description: 'Cursor opaco nextCursor devuelto por la página anterior.',
+            schema: { type: 'string', minLength: 1 },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Página de Memberships del servidor',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/MemberList' } },
+            },
+          },
+          '400': errorResponse('UUID, limit, cursor o query inválidos'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '403': errorResponse('El usuario autenticado no pertenece al servidor'),
+          '404': errorResponse('Servidor inexistente'),
           '405': {
             ...errorResponse('Método no permitido'),
             headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
@@ -584,6 +699,216 @@ export const openapi = {
             headers: { Allow: { schema: { type: 'string', enum: ['DELETE'] } } },
           },
           '409': errorResponse('El servidor cambió durante la operación'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/ownership-transfers/me': {
+      get: {
+        tags: ['Servidores'],
+        operationId: 'listCurrentUserPendingOwnershipTransfers',
+        summary: 'Consultar transferencias de ownership pendientes del usuario actual',
+        description:
+          'Devuelve las solicitudes de transferencia con estado PENDING donde el usuario autenticado sea el emisor (owner actual) o el destinatario. Incluye nombre e icono del servidor.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '200': {
+            description: 'Listado de transferencias pendientes del usuario actual',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/UserOwnershipTransfers' },
+              },
+            },
+          },
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/ownership-transfers': {
+      post: {
+        tags: ['Servidores'],
+        operationId: 'createOwnershipTransfer',
+        summary: 'Solicitar la transferencia de propiedad del servidor',
+        description:
+          'Solo el propietario actual puede iniciar una transferencia hacia un miembro del servidor. La solicitud se crea con estado PENDING y no modifica el ownership ni las membresías. El destinatario debe aceptar expresamente para convertirse en el nuevo propietario. Solo puede existir una transferencia pendiente por servidor y no existe expiración automática. Repetir la solicitud al mismo destinatario devuelve 200 con la solicitud existente. Iniciar una solicitud hacia otro destinatario mientras existe una pendiente devuelve 409 Conflict. La creación de la solicitud no genera el evento ownership.transferred.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/CreateOwnershipTransfer' },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Solicitud de transferencia de ownership creada',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/OwnershipTransfer' } },
+            },
+          },
+          '200': {
+            description: 'Solicitud de transferencia pendiente idéntica ya existente',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/OwnershipTransfer' } },
+            },
+          },
+          '400': errorResponse(
+            'UUID o cuerpo inválidos, o intento de transferencia de propiedad hacia uno mismo',
+          ),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el propietario actual puede solicitar la transferencia'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '409': errorResponse(
+            'El destinatario no es miembro del servidor o ya existe una transferencia pendiente hacia otra persona',
+          ),
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/ownership-transfers/{transferId}/accept': {
+      post: {
+        tags: ['Servidores'],
+        operationId: 'acceptOwnershipTransfer',
+        summary: 'Aceptar una transferencia de propiedad',
+        description:
+          'Solo el destinatario de la transferencia puede aceptarla. Transfiere Server.ownerId al destinatario, marca la transferencia como ACCEPTED y emite el evento ownership.transferred en la outbox dentro de una única transacción. El owner anterior conserva su Membership como miembro regular. Es idempotente ante reintentos del mismo destinatario.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'transferId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Transferencia aceptada exitosamente o estado aceptado existente',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/OwnershipTransfer' } },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el destinatario de la transferencia puede aceptarla'),
+          '404': errorResponse('Servidor o transferencia de ownership inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '409': errorResponse(
+            'La transferencia ya no está pendiente, el owner cambió previamente o el destinatario dejó de ser miembro',
+          ),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/ownership-transfers/{transferId}/reject': {
+      post: {
+        tags: ['Servidores'],
+        operationId: 'rejectOwnershipTransfer',
+        summary: 'Rechazar una transferencia de propiedad',
+        description:
+          'Solo el destinatario de la transferencia puede rechazarla. Marca la transferencia como REJECTED sin modificar el ownerId del servidor ni emitir eventos. Es idempotente ante reintentos.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'transferId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Transferencia rechazada exitosamente o estado rechazado existente',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/OwnershipTransfer' } },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el destinatario de la transferencia puede rechazarla'),
+          '404': errorResponse('Servidor o transferencia de ownership inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '409': errorResponse('La transferencia ya fue aceptada o cancelada'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/ownership-transfers/{transferId}/cancel': {
+      post: {
+        tags: ['Servidores'],
+        operationId: 'cancelOwnershipTransfer',
+        summary: 'Cancelar una transferencia de propiedad',
+        description:
+          'Solo el owner actual que inició la transferencia puede cancelarla. Marca la transferencia como CANCELLED, liberando el slot de transferencia pendiente del servidor para poder iniciar otra. Es idempotente ante reintentos autorizados.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'transferId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Transferencia cancelada exitosamente o estado cancelado existente',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/OwnershipTransfer' } },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el owner del servidor que la inició puede cancelarla'),
+          '404': errorResponse('Servidor o transferencia de ownership inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '409': errorResponse('La transferencia ya fue aceptada o rechazada'),
           '500': errorResponse('Error interno'),
         },
       },
@@ -889,6 +1214,164 @@ export const openapi = {
             type: 'boolean',
             description:
               'True cuando la Membership ya existía y no se consumió otro uso ni se emitió otro evento.',
+          },
+        },
+      },
+      LeaveServerResponse: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['serverId', 'leftNow'],
+        properties: {
+          serverId: { type: 'string', format: 'uuid' },
+          leftNow: {
+            type: 'boolean',
+            description:
+              'True solo si esta operación eliminó la Membership y generó membership.revoked.',
+          },
+        },
+      },
+      Member: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['membershipId', 'userId', 'joinedAt'],
+        properties: {
+          membershipId: { type: 'string', format: 'uuid' },
+          userId: { type: 'string', format: 'uuid' },
+          joinedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      MemberList: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['data', 'nextCursor'],
+        properties: {
+          data: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/Member' },
+          },
+          nextCursor: {
+            type: 'string',
+            nullable: true,
+            description: 'Cursor opaco para solicitar la página siguiente; null al finalizar.',
+          },
+        },
+      },
+      MembershipRevokedEvent: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['eventId', 'type', 'occurredAt', 'payload'],
+        properties: {
+          eventId: { type: 'string', format: 'uuid' },
+          type: { type: 'string', enum: ['membership.revoked'] },
+          occurredAt: { type: 'string', format: 'date-time' },
+          payload: { $ref: '#/components/schemas/MembershipRevokedPayload' },
+        },
+      },
+      MembershipRevokedPayload: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['membershipId', 'serverId', 'userId', 'revokedAt', 'reason'],
+        properties: {
+          membershipId: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          userId: { type: 'string', format: 'uuid' },
+          revokedAt: { type: 'string', format: 'date-time' },
+          reason: { type: 'string', enum: ['LEFT'] },
+        },
+      },
+      OwnershipTransferredEvent: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['eventId', 'type', 'occurredAt', 'payload'],
+        properties: {
+          eventId: { type: 'string', format: 'uuid' },
+          type: { type: 'string', enum: ['ownership.transferred'] },
+          occurredAt: { type: 'string', format: 'date-time' },
+          payload: { $ref: '#/components/schemas/OwnershipTransferredPayload' },
+        },
+      },
+      OwnershipTransferredPayload: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['transferId', 'serverId', 'previousOwnerId', 'newOwnerId', 'transferredAt'],
+        properties: {
+          transferId: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          previousOwnerId: { type: 'string', format: 'uuid' },
+          newOwnerId: { type: 'string', format: 'uuid' },
+          transferredAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      CreateOwnershipTransfer: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['recipientId'],
+        properties: {
+          recipientId: { type: 'string', format: 'uuid' },
+        },
+      },
+      OwnershipTransfer: {
+        type: 'object',
+        additionalProperties: false,
+        required: [
+          'id',
+          'serverId',
+          'fromOwnerId',
+          'toUserId',
+          'status',
+          'createdAt',
+          'resolvedAt',
+        ],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          fromOwnerId: { type: 'string', format: 'uuid' },
+          toUserId: { type: 'string', format: 'uuid' },
+          status: {
+            type: 'string',
+            enum: ['PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED'],
+          },
+          createdAt: { type: 'string', format: 'date-time' },
+          resolvedAt: { type: 'string', format: 'date-time', nullable: true },
+        },
+      },
+      UserOwnershipTransferItem: {
+        type: 'object',
+        additionalProperties: false,
+        required: [
+          'id',
+          'serverId',
+          'serverName',
+          'serverIconUrl',
+          'fromOwnerId',
+          'toUserId',
+          'status',
+          'createdAt',
+          'resolvedAt',
+        ],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          serverName: { type: 'string' },
+          serverIconUrl: { type: 'string', nullable: true },
+          fromOwnerId: { type: 'string', format: 'uuid' },
+          toUserId: { type: 'string', format: 'uuid' },
+          status: {
+            type: 'string',
+            enum: ['PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED'],
+          },
+          createdAt: { type: 'string', format: 'date-time' },
+          resolvedAt: { type: 'string', format: 'date-time', nullable: true },
+        },
+      },
+      UserOwnershipTransfers: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['data'],
+        properties: {
+          data: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/UserOwnershipTransferItem' },
           },
         },
       },

@@ -14,6 +14,8 @@ import {
   type InvitationsDependencies,
 } from './modules/invitations/index.js';
 import { createServersController } from './modules/servers/index.js';
+import { createOwnershipController } from './modules/ownership/index.js';
+import { createMembershipsController } from './modules/memberships/index.js';
 
 const logger = loggerFor('http');
 
@@ -25,6 +27,8 @@ export const createApp = (
   const categoriesController = createCategoriesController(db);
   const invitationsController = createInvitationsController(db, invitationDependencies);
   const serversController = createServersController(db);
+  const ownershipController = createOwnershipController(db);
+  const membershipsController = createMembershipsController(db);
 
   return http.createServer(
     withHttpHandling(async (req, res) => {
@@ -37,8 +41,25 @@ export const createApp = (
         return;
       }
 
+      if (/^\/ownership-transfers\/me\/?$/.test(pathname)) {
+        await ownershipController.listCurrentUserPending(req, res);
+        return;
+      }
+
       if (/^\/servers\/me\/?$/.test(pathname)) {
         await serversController.listCurrentUser(req, res);
+        return;
+      }
+
+      const leaveServerRoute = /^\/servers\/([^/]+)\/members\/me\/?$/.exec(pathname);
+      if (leaveServerRoute) {
+        await membershipsController.leave(req, res, leaveServerRoute[1]);
+        return;
+      }
+
+      const serverMembersRoute = /^\/servers\/([^/]+)\/members\/?$/.exec(pathname);
+      if (serverMembersRoute) {
+        await membershipsController.list(req, res, serverMembersRoute[1]);
         return;
       }
 
@@ -50,6 +71,28 @@ export const createApp = (
       const serverDetailRoute = /^\/servers\/([^/]+)\/?$/.exec(pathname);
       if (serverDetailRoute) {
         await serversController.delete(req, res, serverDetailRoute[1]);
+        return;
+      }
+
+      const ownershipActionRoute =
+        /^\/servers\/([^/]+)\/ownership-transfers\/([^/]+)\/(accept|reject|cancel)\/?$/.exec(
+          pathname,
+        );
+      if (ownershipActionRoute) {
+        const [, serverId, transferId, action] = ownershipActionRoute;
+        if (action === 'accept') {
+          await ownershipController.accept(req, res, serverId, transferId);
+        } else if (action === 'reject') {
+          await ownershipController.reject(req, res, serverId, transferId);
+        } else if (action === 'cancel') {
+          await ownershipController.cancel(req, res, serverId, transferId);
+        }
+        return;
+      }
+
+      const ownershipTransferRoute = /^\/servers\/([^/]+)\/ownership-transfers\/?$/.exec(pathname);
+      if (ownershipTransferRoute) {
+        await ownershipController.create(req, res, ownershipTransferRoute[1]);
         return;
       }
 

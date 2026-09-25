@@ -17,6 +17,7 @@ src/
     categories/          # Creación y listado de categorías con DTOs y autorización
     outbox/               # Eventos, repositorio transaccional, worker y publicador RabbitMQ
     invitations/          # Creación, revocación, validez y autorización temporal de invitaciones
+    memberships/          # Listado paginado, abandono idempotente y eventos de outbox
     servers/              # Controller, service, repository, DTOs y composition root
 prisma/
   schema.prisma           # Modelos y relaciones
@@ -36,11 +37,12 @@ de `src/http/` y el cliente compartido de Prisma.
 Además de `GET /livez` y `GET /readyz`, están implementados `POST /servers`,
 `GET /servers/:serverId/categories`, `POST /servers/:serverId/categories`,
 `GET /internal/channels/:channelId/membership?userId=:userId`,
-`GET /servers/me`, `GET /invites/:code`,
+`GET /servers/me`, `GET /servers/:serverId/members`, `GET /invites/:code`,
 `POST /servers/:serverId/channels`, `GET /servers/:serverId/channels`,
 `PATCH /servers/:serverId/channels/:channelId`,
 `DELETE /servers/:serverId/channels/:channelId`, `POST /servers/:serverId/invites`,
-`DELETE /servers/:serverId/invites/:invitationId` y `POST /invites/:code/join`.
+`DELETE /servers/:serverId/invites/:invitationId`,
+`DELETE /servers/:serverId/members/me` y `POST /invites/:code/join`.
 Sus contratos están documentados en
 [servers-api.md](contracts/servers-api.md) y [channels-api.md](contracts/channels-api.md).
 
@@ -77,8 +79,8 @@ PostgreSQL debe estar disponible antes de aplicar las migraciones y ejecutar
 los endpoints que consultan la base de datos.
 
 La tabla única `OutboxEvent` conserva eventos de dominio en la misma
-transacción que los cambios de negocio. Todavía no existe un worker ni una
-integración con RabbitMQ.
+transacción que los cambios de negocio. Un relay publica los eventos pendientes
+en RabbitMQ con confirmación y reintentos.
 
 ## Errores y logging HTTP
 
