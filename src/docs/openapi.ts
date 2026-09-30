@@ -177,7 +177,7 @@ export const openapi = {
         operationId: 'checkChannelMembership',
         summary: 'Comprobar acceso de un usuario a un canal',
         description:
-          'Consulta interna para Messaging. userId es el usuario consultado, no la identidad del servicio llamante. Permite propietario o miembro del servidor, para TEXT y VOICE. Sin autenticación entre servicios por ahora: debe quedar restringida a la red interna y no exponerse mediante el Gateway público. Ante errores, Messaging debe denegar el acceso.',
+          'Consulta interna para Messaging. userId es el usuario consultado, no la identidad del servicio llamante. Permite propietario o miembro del servidor, para TEXT y VOICE. Devuelve también el serverId del canal, con allowed true o false. Sin autenticación entre servicios por ahora: debe quedar restringida a la red interna y no exponerse mediante el Gateway público. Ante errores, Messaging debe denegar el acceso.',
         security: [],
         parameters: [
           {
@@ -197,7 +197,7 @@ export const openapi = {
         responses: {
           '200': {
             description:
-              'Resultado de la consulta. allowed=false si el usuario no pertenece al servidor.',
+              'Resultado de la consulta y servidor del canal. allowed=false si el usuario no pertenece al servidor.',
             headers: {
               'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
             },
@@ -206,12 +206,23 @@ export const openapi = {
                 schema: {
                   type: 'object',
                   additionalProperties: false,
-                  required: ['allowed'],
-                  properties: { allowed: { type: 'boolean' } },
+                  required: ['allowed', 'serverId'],
+                  properties: {
+                    allowed: { type: 'boolean' },
+                    serverId: {
+                      type: 'string',
+                      format: 'uuid',
+                      description: 'Servidor al que pertenece el canal.',
+                    },
+                  },
                 },
                 examples: {
-                  member: { value: { allowed: true } },
-                  outsider: { value: { allowed: false } },
+                  member: {
+                    value: { allowed: true, serverId: '11111111-1111-4111-8111-111111111111' },
+                  },
+                  outsider: {
+                    value: { allowed: false, serverId: '11111111-1111-4111-8111-111111111111' },
+                  },
                 },
               },
             },
