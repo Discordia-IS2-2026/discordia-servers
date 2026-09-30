@@ -66,7 +66,8 @@ test('internal check-membership HTTP contract', async (t) => {
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('content-type'), 'application/json');
     assert.equal(response.headers.get('cache-control'), 'private, no-store');
-    assert.deepEqual(await response.json(), { allowed });
+    // serverId es siempre el del canal, se permita o no el acceso.
+    assert.deepEqual(await response.json(), { allowed, serverId: channelServerId });
   };
 
   await t.test('allows owners and members for text and voice, denies outsiders', async () => {
@@ -93,9 +94,26 @@ test('internal check-membership HTTP contract', async (t) => {
         headers: { 'x-user-id': ownerId },
       });
       assert.equal(response.status, 200);
-      assert.deepEqual(await response.json(), { allowed: false });
+      assert.deepEqual(await response.json(), { allowed: false, serverId });
     },
   );
+  await t.test('returns the channel serverId with allowed true and allowed false', async () => {
+    const allowedResponse = await request(memberId);
+    assert.deepEqual(await allowedResponse.json(), { allowed: true, serverId });
+
+    const deniedResponse = await request(outsiderId);
+    assert.equal(deniedResponse.status, 200);
+    assert.deepEqual(await deniedResponse.json(), { allowed: false, serverId });
+
+    // Viene del canal consultado, no de la membresía del usuario.
+    channelServerId = '66666666-6666-4666-8666-666666666666';
+    const otherServer = await request(memberId);
+    assert.deepEqual(await otherServer.json(), {
+      allowed: false,
+      serverId: '66666666-6666-4666-8666-666666666666',
+    });
+    channelServerId = serverId;
+  });
   await t.test(
     'rejects missing, repeated, malformed and unknown parameters before database access',
     async () => {
