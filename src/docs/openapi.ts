@@ -94,6 +94,45 @@ export const openapi = {
         },
       },
     },
+    '/servers/{serverId}/categories/{categoryId}': {
+      patch: {
+        tags: ['Categorias'],
+        operationId: 'reorderCategory',
+        summary: 'Reordenar una categoria',
+        description:
+          'Solo el owner. Persiste la posicion y desplaza las categorias intermedias en una transaccion. Los miembros consultan el nuevo orden mediante GET.',
+        security: [{ MockUserId: [] }],
+        parameters: ['serverId', 'categoryId'].map((name) => ({
+          name,
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        })),
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/UpdateCategory' } },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Categoria actualizada',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Category' } } },
+          },
+          '400': errorResponse('Posicion, UUID o cuerpo invalido'),
+          '401': errorResponse('Identidad ausente o invalida'),
+          '403': errorResponse('Solo el owner puede reordenar'),
+          '404': errorResponse('Servidor o categoria inexistente en el servidor'),
+          '405': {
+            ...errorResponse('Metodo no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PATCH'] } } },
+          },
+          '413': errorResponse('Cuerpo demasiado grande'),
+          '415': errorResponse('Se requiere application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/servers/{serverId}/categories': {
       get: {
         tags: ['Canales'],
@@ -1088,6 +1127,19 @@ export const openapi = {
           },
         },
       },
+      UpdateCategory: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['position'],
+        properties: {
+          position: {
+            type: 'integer',
+            minimum: 0,
+            maximum: 2147483647,
+            description: 'Posicion final, desde cero hasta la ultima categoria existente.',
+          },
+        },
+      },
       UpdateChannel: {
         type: 'object',
         additionalProperties: false,
@@ -1095,6 +1147,13 @@ export const openapi = {
         properties: {
           name: { type: 'string', minLength: 1, maxLength: 100 },
           topic: { type: 'string', nullable: true, maxLength: 1024 },
+          position: {
+            type: 'integer',
+            minimum: 0,
+            maximum: 2147483647,
+            description:
+              'Posicion final dentro del grupo destino. Desplaza los canales intermedios. Al cambiar categoria, omitirla agrega al final.',
+          },
           categoryId: {
             type: 'string',
             format: 'uuid',
