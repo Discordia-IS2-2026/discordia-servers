@@ -8,6 +8,21 @@ export class CategoriesTransactionRepository {
     return this.tx.server.findUnique({ where: { id: serverId } });
   }
 
+  findCategory(categoryId: string) {
+    return this.tx.category.findUnique({ where: { id: categoryId } });
+  }
+
+  updatePosition(categoryId: string, position: number) {
+    return this.tx.category.update({ where: { id: categoryId }, data: { position } });
+  }
+
+  shiftRange(serverId: string, from: number, to: number) {
+    return this.tx.category.updateMany({
+      where: { serverId, position: from < to ? { gt: from, lte: to } : { gte: to, lt: from } },
+      data: { position: { increment: from < to ? -1 : 1 } },
+    });
+  }
+
   findMembership(serverId: string, userId: string) {
     return this.tx.membership.findUnique({ where: { serverId_userId: { serverId, userId } } });
   }

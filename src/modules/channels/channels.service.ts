@@ -99,13 +99,24 @@ export class ChannelsService {
         }
       }
       if (moving) {
-        const position = ((await repository.maxPosition({ serverId, categoryId })) ?? -1) + 1;
-        if (position > 2147483647) throw new ConflictError('channel positions are exhausted');
+        const endPosition = ((await repository.maxPosition({ serverId, categoryId })) ?? -1) + 1;
+        if (endPosition > 2147483647) throw new ConflictError('channel positions are exhausted');
+        const position = input.position ?? endPosition;
+        if (position > endPosition)
+          throw new BadRequestError(`position must be between 0 and ${endPosition}`);
         await repository.closePositionGap(
           { serverId, categoryId: channel.categoryId },
           channel.position,
         );
+        if (position < endPosition)
+          await repository.shiftPositions({ serverId, categoryId }, position);
         return toChannelResponse(await repository.update(channelId, { ...input, position }));
+      }
+      if (input.position !== undefined && input.position !== channel.position) {
+        const endPosition = (await repository.maxPosition({ serverId, categoryId })) ?? 0;
+        if (input.position > endPosition)
+          throw new BadRequestError(`position must be between 0 and ${endPosition}`);
+        await repository.shiftRange({ serverId, categoryId }, channel.position, input.position);
       }
       return toChannelResponse(await repository.update(channelId, input));
     });

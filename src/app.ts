@@ -108,6 +108,11 @@ export const createApp = (
         return;
       }
 
+      const categoryDetailRoute = /^\/servers\/([^/]+)\/categories\/([^/]+)\/?$/.exec(pathname);
+      if (categoryDetailRoute) {
+        await categoriesController.update(req, res, categoryDetailRoute[1], categoryDetailRoute[2]);
+        return;
+      }
       const categoryRoute = /^\/servers\/([^/]+)\/categories\/?$/.exec(pathname);
       if (categoryRoute) {
         if (req.method === 'GET') await categoriesController.list(req, res, categoryRoute[1]);
