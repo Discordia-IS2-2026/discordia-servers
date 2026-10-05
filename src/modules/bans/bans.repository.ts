@@ -1,0 +1,88 @@
+import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
+import { serializableTransaction } from '../../infra/database/transaction.js';
+import type { OutboxEventRepository } from '../outbox/outbox-event.repository.js';
+import { PrismaOutboxEventRepository } from '../outbox/prisma-outbox-event.repository.js';
+import type { CreateBanDto } from './dtos/create-ban.dto.js';
+import type { ListBansInput } from './dtos/list-bans.dto.js';
+
+export class BansTransactionRepository {
+  constructor(private readonly tx: Prisma.TransactionClient) {}
+
+  findServer(serverId: string) {
+    return this.tx.server.findUnique({
+      where: { id: serverId },
+      select: { id: true, ownerId: true },
+    });
+  }
+
+  async createBanIfAbsent(serverId: string, bannedBy: string, input: CreateBanDto) {
+    const result = await this.tx.serverBan.createMany({
+      data: { serverId, userId: input.userId, bannedBy, reason: input.reason },
+      skipDuplicates: true,
+    });
+    const ban = await this.tx.serverBan.findUniqueOrThrow({
+      where: { serverId_userId: { serverId, userId: input.userId } },
+    });
+
+    return { ban, created: result.count === 1 };
+  }
+
+  deleteBan(serverId: string, userId: string) {
+    return this.tx.serverBan.deleteMany({ where: { serverId, userId } });
+  }
+
+  findMembership(serverId: string, userId: string) {
+    return this.tx.membership.findUnique({
+      where: { serverId_userId: { serverId, userId } },
+      select: { id: true },
+    });
+  }
+
+  deleteMembership(membershipId: string) {
+    return this.tx.membership.deleteMany({ where: { id: membershipId } });
+  }
+
+  cancelPendingRecipientTransfer(serverId: string, userId: string, resolvedAt: Date) {
+    return this.tx.ownershipTransfer.updateMany({
+      where: { serverId, toUserId: userId, status: 'PENDING' },
+      data: { status: 'CANCELLED', resolvedAt },
+    });
+  }
+}
+
+export class BansRepository {
+  constructor(private readonly db: PrismaClient) {}
+
+  findServer(serverId: string) {
+    return this.db.server.findUnique({
+      where: { id: serverId },
+      select: { id: true, ownerId: true },
+    });
+  }
+
+  listBans(serverId: string, input: ListBansInput) {
+    return this.db.serverBan.findMany({
+      where: {
+        serverId,
+        ...(input.cursor
+          ? {
+              OR: [
+                { createdAt: { gt: input.cursor.createdAt } },
+                { createdAt: input.cursor.createdAt, id: { gt: input.cursor.id } },
+              ],
+            }
+          : {}),
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: input.limit + 1,
+    });
+  }
+
+  transaction<T>(
+    work: (repository: BansTransactionRepository, outbox: OutboxEventRepository) => Promise<T>,
+  ): Promise<T> {
+    return serializableTransaction(this.db, (tx) =>
+      work(new BansTransactionRepository(tx), new PrismaOutboxEventRepository(tx)),
+    );
+  }
+}

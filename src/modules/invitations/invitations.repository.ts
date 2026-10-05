@@ -40,6 +40,13 @@ export class InvitationsTransactionRepository {
     return this.tx.membership.findUnique({ where: { serverId_userId: { serverId, userId } } });
   }
 
+  findBan(serverId: string, userId: string) {
+    return this.tx.serverBan.findUnique({
+      where: { serverId_userId: { serverId, userId } },
+      select: { id: true },
+    });
+  }
+
   async createMembershipIfAbsent(serverId: string, userId: string) {
     const result = await this.tx.membership.createMany({
       data: { serverId, userId },
