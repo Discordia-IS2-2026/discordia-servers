@@ -1,4 +1,5 @@
 import { channelDeletedEvent } from '../outbox/deletion-events.js';
+import { serverOrderUpdatedEvent } from '../outbox/server-order-events.js';
 import {
   BadRequestError,
   ConflictError,
@@ -73,7 +74,7 @@ export class ChannelsService {
     userId: string,
     input: UpdateChannelInput,
   ): Promise<ChannelResponseDto> {
-    return this.repository.transaction(async (repository) => {
+    return this.repository.transaction(async (repository, outbox) => {
       const server = await repository.findServer(serverId);
       if (!server) throw new NotFoundError('server not found');
       if (server.ownerId !== userId) {
@@ -110,7 +111,9 @@ export class ChannelsService {
         );
         if (position < endPosition)
           await repository.shiftPositions({ serverId, categoryId }, position);
-        return toChannelResponse(await repository.update(channelId, { ...input, position }));
+        const updated = await repository.update(channelId, { ...input, position });
+        await outbox.append([serverOrderUpdatedEvent(serverId)]);
+        return toChannelResponse(updated);
       }
       if (input.position !== undefined && input.position !== channel.position) {
         const endPosition = (await repository.maxPosition({ serverId, categoryId })) ?? 0;
@@ -118,7 +121,11 @@ export class ChannelsService {
           throw new BadRequestError(`position must be between 0 and ${endPosition}`);
         await repository.shiftRange({ serverId, categoryId }, channel.position, input.position);
       }
-      return toChannelResponse(await repository.update(channelId, input));
+      const updated = await repository.update(channelId, input);
+      if (input.position !== undefined && input.position !== channel.position) {
+        await outbox.append([serverOrderUpdatedEvent(serverId)]);
+      }
+      return toChannelResponse(updated);
     });
   }
 

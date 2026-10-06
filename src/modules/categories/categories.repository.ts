@@ -1,5 +1,7 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
 import { serializableTransaction } from '../../infra/database/transaction.js';
+import type { OutboxEventRepository } from '../outbox/outbox-event.repository.js';
+import { PrismaOutboxEventRepository } from '../outbox/prisma-outbox-event.repository.js';
 
 export class CategoriesTransactionRepository {
   constructor(private readonly tx: Prisma.TransactionClient) {}
@@ -54,7 +56,14 @@ export class CategoriesTransactionRepository {
 export class CategoriesRepository {
   constructor(private readonly db: PrismaClient) {}
 
-  transaction<T>(work: (repository: CategoriesTransactionRepository) => Promise<T>): Promise<T> {
-    return serializableTransaction(this.db, (tx) => work(new CategoriesTransactionRepository(tx)));
+  transaction<T>(
+    work: (
+      repository: CategoriesTransactionRepository,
+      outbox: OutboxEventRepository,
+    ) => Promise<T>,
+  ): Promise<T> {
+    return serializableTransaction(this.db, (tx) =>
+      work(new CategoriesTransactionRepository(tx), new PrismaOutboxEventRepository(tx)),
+    );
   }
 }

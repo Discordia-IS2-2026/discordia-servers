@@ -8,6 +8,7 @@ import type { CategoriesRepository } from './categories.repository.js';
 import { toCategoryResponse, type CategoryResponseDto } from './dtos/category-response.dto.js';
 import type { CreateCategoryInput } from './dtos/create-category.dto.js';
 import type { UpdateCategoryInput } from './dtos/update-category.dto.js';
+import { serverOrderUpdatedEvent } from '../outbox/server-order-events.js';
 
 export class CategoriesService {
   constructor(private readonly repository: CategoriesRepository) {}
@@ -18,7 +19,7 @@ export class CategoriesService {
     userId: string,
     input: UpdateCategoryInput,
   ): Promise<CategoryResponseDto> {
-    return this.repository.transaction(async (repository) => {
+    return this.repository.transaction(async (repository, outbox) => {
       const server = await repository.findServer(serverId);
       if (!server) throw new NotFoundError('server not found');
       if (server.ownerId !== userId)
@@ -31,7 +32,10 @@ export class CategoriesService {
         throw new BadRequestError(`position must be between 0 and ${endPosition}`);
       if (input.position !== category.position)
         await repository.shiftRange(serverId, category.position, input.position);
-      return toCategoryResponse(await repository.updatePosition(categoryId, input.position));
+      const updated = await repository.updatePosition(categoryId, input.position);
+      if (input.position !== category.position)
+        await outbox.append([serverOrderUpdatedEvent(serverId)]);
+      return toCategoryResponse(updated);
     });
   }
 

@@ -97,7 +97,13 @@ test('reordering HTTP contract preserves groups and denies unauthorized writes',
       return { ...row };
     },
   });
+  const events: Array<{ type: string; payload: { serverId: string } }> = [];
   const tx = {
+    outboxEvent: {
+      createMany: async ({ data }: { data: typeof events }) => {
+        events.push(...data);
+      },
+    },
     server: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         where.id === serverId ? { id: serverId, ownerId } : null,
@@ -162,6 +168,7 @@ test('reordering HTTP contract preserves groups and denies unauthorized writes',
     },
   );
   await t.test('reorders categories in both directions without moving their channels', async () => {
+    const beforeEvents = events.length;
     const category = categories[2]!;
     assert.equal((await request(`/categories/${category.id}`, { position: 0 })).status, 200);
     assert.deepEqual(
@@ -175,6 +182,12 @@ test('reordering HTTP contract preserves groups and denies unauthorized writes',
     );
     assert.equal(target.categoryId, categories[0]!.id);
     assert.equal(foreign.position, 0);
+    assert.equal(events.length, beforeEvents + 2);
+    assert.ok(
+      events.every(
+        (event) => event.type === 'server.order.updated' && event.payload.serverId === serverId,
+      ),
+    );
     const response = await fetch(`${base}/categories`, { headers: { 'x-user-id': memberId } });
     assert.equal(response.status, 200);
     assert.deepEqual(
@@ -186,6 +199,7 @@ test('reordering HTTP contract preserves groups and denies unauthorized writes',
     'rejects invalid positions, identity and foreign resources without changing order',
     async () => {
       const before = JSON.stringify({ channels, categories });
+      const beforeEvents = events.length;
       for (const path of [`/channels/${channels[0]!.id}`, `/categories/${categories[0]!.id}`]) {
         for (const position of [-1, 1.5, '0', null, 2147483648, 99])
           assert.equal((await request(path, { position })).status, 400);
@@ -211,6 +225,7 @@ test('reordering HTTP contract preserves groups and denies unauthorized writes',
         400,
       );
       assert.equal(JSON.stringify({ channels, categories }), before);
+      assert.equal(events.length, beforeEvents);
     },
   );
 });
