@@ -74,6 +74,13 @@ export class ChannelsTransactionRepository {
     });
   }
 
+  shiftRange(group: ChannelGroup, from: number, to: number) {
+    return this.tx.channel.updateMany({
+      where: { ...group, position: from < to ? { gt: from, lte: to } : { gte: to, lt: from } },
+      data: { position: { increment: from < to ? -1 : 1 } },
+    });
+  }
+
   create(serverId: string, input: CreateChannelInput, position: number) {
     return this.tx.channel.create({ data: { serverId, ...input, position } });
   }

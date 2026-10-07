@@ -198,6 +198,63 @@ test('categories and channel movement against PostgreSQL', async (t) => {
     assert.equal((await group(second.id))[0]?.position, 0);
   });
   await t.test(
+    'reorders existing channels and categories and persists member-visible positions',
+    async () => {
+      const category = await createCategory('Reordering');
+      const items = await Promise.all(
+        [0, 1, 2].map((index) => createChannel(`reorder-${index}`, category.id)),
+      );
+      const before = await group(category.id);
+      const last = before[2]!;
+      const edit = (body: unknown, user = ownerId) =>
+        request('PATCH', `${channels}/${last.id}`, body, user);
+      assert.equal((await edit({ position: 0 })).status, 200);
+      assert.deepEqual(
+        (await group(category.id)).map((row) => row.id),
+        [last.id, before[0]!.id, before[1]!.id],
+      );
+      assert.equal((await edit({ position: 2 })).status, 200);
+      assert.deepEqual(
+        (await group(category.id)).map((row) => row.id),
+        before.map((row) => row.id),
+      );
+      const current = await snapshot();
+      assert.equal((await edit({ position: 0 }, memberId)).status, 403);
+      assert.equal((await edit({ position: 3 })).status, 400);
+      assert.deepEqual(await snapshot(), current);
+      const categoryPath = `${categories}/${category.id}`;
+      const originalPosition = category.position;
+      assert.equal((await request('PATCH', categoryPath, { position: 0 })).status, 200);
+      const list = await (await request('GET', categories, undefined, memberId)).json();
+      assert.equal(list[0].id, category.id);
+      assert.deepEqual(
+        list.map((row: { position: number }) => row.position),
+        list.map((_: unknown, index: number) => index),
+      );
+      assert.equal(
+        (await request('PATCH', categoryPath, { position: originalPosition })).status,
+        200,
+      );
+      assert.equal((await request('PATCH', categoryPath, { position: 0 }, memberId)).status, 403);
+      assert.equal(
+        (await request('PATCH', `${categories}/${foreign.id}`, { position: 0 })).status,
+        404,
+      );
+      assert.deepEqual(await snapshot(), current);
+      const responses = await Promise.all(
+        items.map((item) => request('PATCH', `${channels}/${item.id}`, { position: 0 })),
+      );
+      assert.deepEqual(
+        responses.map((response) => response.status),
+        [200, 200, 200],
+      );
+      assert.deepEqual(
+        (await group(category.id)).map((row) => row.position),
+        [0, 1, 2],
+      );
+    },
+  );
+  await t.test(
     'concurrent category creation and channel moves preserve uniqueness and ordering',
     async () => {
       const responses = await Promise.all(

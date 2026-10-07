@@ -26,7 +26,15 @@ export class RabbitMQOutboxPublisher implements OutboxPublisher {
     private readonly exchange: string,
     private readonly timeoutMs = 10_000,
     private readonly connector: typeof connect = connect,
+    private readonly options: {
+      routingKey?: (event: DomainEvent) => string;
+      mandatory?: boolean;
+    } = {},
   ) {}
+
+  async start(): Promise<void> {
+    await this.getChannel();
+  }
 
   private async getChannel(): Promise<ConfirmChannel> {
     if (this.channel) return this.channel;
@@ -95,11 +103,11 @@ export class RabbitMQOutboxPublisher implements OutboxPublisher {
       try {
         channel.publish(
           this.exchange,
-          event.type,
+          this.options.routingKey?.(event) ?? event.type,
           serializeEvent(event),
           {
             persistent: true,
-            mandatory: true,
+            mandatory: this.options.mandatory ?? true,
             contentType: 'application/json',
             messageId: event.eventId,
             type: event.type,

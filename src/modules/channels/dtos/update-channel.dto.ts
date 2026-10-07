@@ -5,6 +5,7 @@ export interface UpdateChannelInput {
   name?: string;
   topic?: string | null;
   categoryId?: string | null;
+  position?: number;
 }
 
 export const parseUpdateChannel = (body: unknown): UpdateChannelInput => {
@@ -13,10 +14,26 @@ export const parseUpdateChannel = (body: unknown): UpdateChannelInput => {
   }
   const data = body as Record<string, unknown>;
   const keys = Object.keys(data);
-  if (!keys.length || keys.some((key) => !['name', 'topic', 'categoryId'].includes(key))) {
-    throw new BadRequestError('body must contain name, topic or categoryId and no unknown fields');
+  if (
+    !keys.length ||
+    keys.some((key) => !['name', 'topic', 'categoryId', 'position'].includes(key))
+  ) {
+    throw new BadRequestError(
+      'body must contain name, topic, categoryId or position and no unknown fields',
+    );
   }
   const input: UpdateChannelInput = {};
+  if ('position' in data) {
+    if (
+      typeof data.position !== 'number' ||
+      !Number.isInteger(data.position) ||
+      data.position < 0 ||
+      data.position > 2147483647
+    ) {
+      throw new BadRequestError('position must be an integer between 0 and 2147483647');
+    }
+    input.position = data.position;
+  }
   if ('categoryId' in data) {
     if (data.categoryId !== null && !isUuid(data.categoryId)) {
       throw new BadRequestError('categoryId must be a UUID or null');
