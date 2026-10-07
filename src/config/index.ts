@@ -9,6 +9,7 @@ export interface AppConfig {
   logLevel: string;
   port: number;
   healthPort: number;
+  jwtSecret: string;
   database: {
     url: string;
   };
@@ -50,6 +51,7 @@ export const config: AppConfig = {
   logLevel: process.env.LOG_LEVEL ?? 'info',
   port: intFromEnv('PORT', 4020),
   healthPort: intFromEnv('HEALTH_PORT', 4021),
+  jwtSecret: process.env.JWT_SECRET ?? '',
 
   database: {
     url: requiredEnv('DATABASE_URL'),
