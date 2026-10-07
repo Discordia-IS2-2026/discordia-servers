@@ -10,12 +10,15 @@ export interface AppConfig {
   port: number;
   healthPort: number;
   jwtSecret: string;
+  redisUrl: string;
+  rabbitAuthPort: number;
   database: {
     url: string;
   };
   rabbitmq: {
     url: string;
     exchange: string;
+    managementUrl: string;
   };
 }
 
@@ -52,6 +55,8 @@ export const config: AppConfig = {
   port: intFromEnv('PORT', 4020),
   healthPort: intFromEnv('HEALTH_PORT', 4021),
   jwtSecret: process.env.JWT_SECRET ?? '',
+  redisUrl: process.env.REDIS_URL ?? 'redis://localhost:6379',
+  rabbitAuthPort: intFromEnv('RABBITMQ_AUTH_PORT', 4022),
 
   database: {
     url: requiredEnv('DATABASE_URL'),
@@ -59,5 +64,6 @@ export const config: AppConfig = {
   rabbitmq: {
     url: requiredEnv('RABBITMQ_URL'),
     exchange: process.env.RABBITMQ_SERVERS_EXCHANGE ?? 'discordia.servers',
+    managementUrl: process.env.RABBITMQ_MANAGEMENT_URL ?? 'http://localhost:15672',
   },
 };

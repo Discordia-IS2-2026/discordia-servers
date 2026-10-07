@@ -16,12 +16,15 @@ import {
 import { createServersController } from './modules/servers/index.js';
 import { createOwnershipController } from './modules/ownership/index.js';
 import { createMembershipsController } from './modules/memberships/index.js';
+import { config } from './config/index.js';
+import { issueSubscription, type RevocationCheck } from './realtime/protocol.js';
 
 const logger = loggerFor('http');
 
 export const createApp = (
   db = prisma,
   invitationDependencies: InvitationsDependencies = {},
+  realtimeDependencies: { secret?: string; isRevoked?: RevocationCheck } = {},
 ): http.Server => {
   const channelsController = createChannelsController(db);
   const categoriesController = createCategoriesController(db);
@@ -34,6 +37,25 @@ export const createApp = (
     withHttpHandling(async (req, res) => {
       const pathname = requestPathname(req);
       if (await serveDocs(req, res, pathname)) return;
+
+      const realtimeRoute = /^\/servers\/([^/]+)\/realtime\/?$/.exec(pathname);
+      if (realtimeRoute) {
+        if (req.method !== 'GET') throw new MethodNotAllowedError(['GET']);
+        const authorization = req.headers.authorization;
+        res.setHeader('cache-control', 'no-store');
+        sendJson(
+          res,
+          200,
+          await issueSubscription(
+            db,
+            realtimeDependencies.secret ?? config.jwtSecret,
+            realtimeRoute[1]!,
+            authorization?.startsWith('Bearer ') ? authorization.slice(7) : '',
+            realtimeDependencies.isRevoked,
+          ),
+        );
+        return;
+      }
 
       const membershipRoute = /^\/internal\/channels\/([^/]+)\/membership\/?$/.exec(pathname);
       if (membershipRoute) {

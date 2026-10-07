@@ -55,6 +55,7 @@ test('built application serves critical flows through a real process and Postgre
       ...process.env,
       NODE_ENV: 'test',
       PORT: String(port),
+      RABBITMQ_AUTH_PORT: '0',
       LOG_LEVEL: 'silent',
       RABBITMQ_URL: process.env.RABBITMQ_URL ?? 'amqp://unused',
     },
