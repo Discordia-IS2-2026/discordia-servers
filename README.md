@@ -88,6 +88,12 @@ Los eventos anteriores pendientes se publican al iniciar. Servidores/canales
 borrados antes de este cambio no tienen sus nuevos `channel.deleted`: este cambio
 no reconstruye identificadores históricos que ya no están en PostgreSQL.
 
+`npm run test:e2e` ejecuta la aplicación compilada con PostgreSQL, Redis y
+RabbitMQ Management reales. Requiere ejecutar `npm run build` y configurar
+`JWT_SECRET`, `REDIS_URL`, `RABBITMQ_URL` y `RABBITMQ_MANAGEMENT_URL`, además de
+`DATABASE_URL`. El job E2E de CI levanta esas dependencias y usa un secreto
+exclusivo de pruebas.
+
 Pruebas: `npm test`, `npm run test:integration` (PostgreSQL) y
 `npm run test:messaging` (PostgreSQL + RabbitMQ; crea y elimina un schema aislado).
 

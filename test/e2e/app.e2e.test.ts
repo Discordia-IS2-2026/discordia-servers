@@ -26,10 +26,15 @@ const request = (url: string, init: RequestInit = {}): Promise<Response> => {
   return fetch(url, { ...init, headers });
 };
 
-const waitUntilReady = async (url: string, processExited: () => boolean): Promise<void> => {
+const waitUntilReady = async (
+  url: string,
+  processExited: () => boolean,
+  startupOutput: () => string,
+): Promise<void> => {
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
-    if (processExited()) throw new Error('application process exited during startup');
+    if (processExited())
+      throw new Error(`application process exited during startup\n${startupOutput()}`);
     try {
       if ((await request(`${url}/livez`)).status === 200) return;
     } catch {
@@ -37,7 +42,7 @@ const waitUntilReady = async (url: string, processExited: () => boolean): Promis
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  throw new Error('application did not become ready within 10 seconds');
+  throw new Error(`application did not become ready within 10 seconds\n${startupOutput()}`);
 };
 
 test('built application serves critical flows through a real process and PostgreSQL', async (t) => {
@@ -102,7 +107,12 @@ test('built application serves critical flows through a real process and Postgre
     }
   });
 
-  await waitUntilReady(baseUrl, () => exited);
+  await waitUntilReady(
+    baseUrl,
+    () => exited,
+    () =>
+      `exitCode: ${child.exitCode}\nsignal: ${child.signalCode}\nstdout:\n${stdout}\nstderr:\n${stderr}`,
+  );
   assert.equal((await request(`${baseUrl}/livez`)).status, 200);
   assert.equal((await request(`${baseUrl}/readyz`)).status, 200);
 
