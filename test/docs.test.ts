@@ -74,7 +74,12 @@ test('Swagger documentation is available without database access', async (t) => 
     'boolean',
   );
   const membershipSchema = membership.responses['200'].content['application/json'].schema;
-  assert.deepEqual(membershipSchema.required, ['allowed', 'serverId']);
+  assert.deepEqual(membershipSchema.required, [
+    'allowed',
+    'serverId',
+    'channelType',
+    'permissions',
+  ]);
   assert.deepEqual(membershipSchema.properties.serverId, {
     type: 'string',
     format: 'uuid',

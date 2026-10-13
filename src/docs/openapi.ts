@@ -216,7 +216,7 @@ export const openapi = {
         operationId: 'checkChannelMembership',
         summary: 'Comprobar acceso de un usuario a un canal',
         description:
-          'Consulta interna para Messaging. userId es el usuario consultado, no la identidad del servicio llamante. Permite propietario o miembro del servidor, para TEXT y VOICE. Devuelve también el serverId del canal, con allowed true o false. Sin autenticación entre servicios por ahora: debe quedar restringida a la red interna y no exponerse mediante el Gateway público. Ante errores, Messaging debe denegar el acceso.',
+          'Consulta interna para Messaging. userId es el usuario consultado, no la identidad del servicio llamante. Permite propietario o miembro del servidor, para TEXT y VOICE. Devuelve también el serverId y el channelType (TEXT|VOICE) del canal, con allowed true o false (contrato v2, aditivo). Sin autenticación entre servicios por ahora: debe quedar restringida a la red interna y no exponerse mediante el Gateway público. Ante errores, Messaging debe denegar el acceso.',
         security: [],
         parameters: [
           {
@@ -245,7 +245,7 @@ export const openapi = {
                 schema: {
                   type: 'object',
                   additionalProperties: false,
-                  required: ['allowed', 'serverId'],
+                  required: ['allowed', 'serverId', 'channelType', 'permissions'],
                   properties: {
                     allowed: { type: 'boolean' },
                     serverId: {
@@ -253,14 +253,35 @@ export const openapi = {
                       format: 'uuid',
                       description: 'Servidor al que pertenece el canal.',
                     },
+                    channelType: {
+                      type: 'string',
+                      enum: ['TEXT', 'VOICE'],
+                      description: 'Tipo del canal (v2). Voice exige VOICE.',
+                    },
+                    permissions: {
+                      type: 'array',
+                      items: { type: 'string' },
+                      description:
+                        'Permisos efectivos del usuario en el canal (v2), p. ej. CONNECT_VOICE. Vacío si no tiene acceso.',
+                    },
                   },
                 },
                 examples: {
                   member: {
-                    value: { allowed: true, serverId: '11111111-1111-4111-8111-111111111111' },
+                    value: {
+                      allowed: true,
+                      serverId: '11111111-1111-4111-8111-111111111111',
+                      channelType: 'VOICE',
+                      permissions: ['VIEW_CHANNEL', 'SEND_MESSAGES', 'CONNECT_VOICE'],
+                    },
                   },
                   outsider: {
-                    value: { allowed: false, serverId: '11111111-1111-4111-8111-111111111111' },
+                    value: {
+                      allowed: false,
+                      serverId: '11111111-1111-4111-8111-111111111111',
+                      channelType: 'VOICE',
+                      permissions: [],
+                    },
                   },
                 },
               },

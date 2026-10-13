@@ -1,3 +1,4 @@
+import { effectivePermissions } from './effective-permissions.js';
 import { channelDeletedEvent } from '../outbox/deletion-events.js';
 import { serverOrderUpdatedEvent } from '../outbox/server-order-events.js';
 import {
@@ -34,9 +35,14 @@ export class ChannelsService {
     return this.repository.transaction(async (repository) => {
       const channel = await repository.findChannel(input.channelId);
       if (!channel) throw new NotFoundError('channel not found');
+      const allowed = await this.canViewChannels(repository, channel.serverId, input.userId);
       return {
-        allowed: await this.canViewChannels(repository, channel.serverId, input.userId),
+        allowed,
         serverId: channel.serverId,
+        //Voice lo usa para verificar que el canal sea de voz.
+        channelType: channel.type,
+        //permisos efectivos. Ver effective-permissions.ts (provisorio hasta tener roles).
+        permissions: effectivePermissions(allowed),
       };
     });
   }

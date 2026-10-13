@@ -1,7 +1,7 @@
 import http from 'node:http';
 
 import { serveDocs } from './docs/routes.js';
-import { MethodNotAllowedError, NotFoundError } from './http/errors.js';
+import { MethodNotAllowedError, NotFoundError, UnauthorizedError } from './http/errors.js';
 import { sendJson } from './http/json.js';
 import { requestPathname } from './http/problem-details.js';
 import { withHttpHandling } from './http/request-handler.js';
@@ -37,6 +37,18 @@ export const createApp = (
     withHttpHandling(async (req, res) => {
       const pathname = requestPathname(req);
       if (await serveDocs(req, res, pathname)) return;
+
+      // Token entre servicios: si INTERNAL_SERVICE_TOKEN está definido,
+      // las rutas /internal/* exigen el header x-internal-token. Si no se define,
+      // el comportamiento es el de siempre (red interna, docker-compose).
+      const internalToken = process.env.INTERNAL_SERVICE_TOKEN;
+      if (
+        internalToken &&
+        pathname.startsWith('/internal/') &&
+        req.headers['x-internal-token'] !== internalToken
+      ) {
+        throw new UnauthorizedError('a valid x-internal-token is required');
+      }
 
       const realtimeRoute = /^\/servers\/([^/]+)\/realtime\/?$/.exec(pathname);
       if (realtimeRoute) {

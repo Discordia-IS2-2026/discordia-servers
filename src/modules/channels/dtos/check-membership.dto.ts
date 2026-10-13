@@ -8,10 +8,14 @@ export interface CheckMembershipInput {
 
 export interface CheckMembershipResponseDto {
   allowed: boolean;
-  /** Servidor al que pertenece el canal (lo usa Messaging para sus eventos). */
+  /*Servidor al que pertenece el canal (lo usa Messaging para sus eventos). */
   serverId: string;
+  /*tipo del canal; Voice exige 'VOICE'. */
+  channelType: 'TEXT' | 'VOICE';
+  /*permisos efectivos del usuario en el canal (vacío si no tiene acceso). */
+  permissions: string[];
 }
-
+  
 export const parseCheckMembership = (
   channelId: string | undefined,
   query: URLSearchParams,

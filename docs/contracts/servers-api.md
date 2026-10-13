@@ -411,7 +411,9 @@ Respuesta permitida:
 ```json
 {
   "allowed": true,
-  "serverId": "11111111-1111-4111-8111-111111111111"
+  "serverId": "11111111-1111-4111-8111-111111111111",
+  "channelType": "VOICE",
+  "permissions": ["VIEW_CHANNEL", "SEND_MESSAGES", "CONNECT_VOICE"]
 }
 ```
 
@@ -419,7 +421,12 @@ Devuelve `200` con `allowed: true` si el usuario es propietario o miembro del
 servidor al que pertenece el canal. Para usuarios ajenos devuelve `200` con
 `allowed: false`. En ambos casos incluye `serverId`, el servidor al que pertenece
 el canal: Messaging lo agrega a sus eventos de mensajes y lo trata como opcional,
-así que el campo es aditivo. Consulta la membresía actual sin caché, con
+así que el campo es aditivo. También incluye `channelType` (`TEXT` | `VOICE`), contrato v2
+aditivo que usa Voice para exigir que el canal sea de voz, y `permissions`, los permisos
+efectivos del usuario en el canal (`[]` si `allowed` es `false`). Voice exige `CONNECT_VOICE`
+para unirse. La lógica vive en `src/modules/channels/effective-permissions.ts` y hoy es
+provisoria (miembros y dueños reciben el conjunto básico) hasta que existan roles: al
+implementarlos solo cambia esa función. Consulta la membresía actual sin caché, con
 `Cache-Control: private, no-store`. Comparte la regla de acceso de las consultas
 públicas de canales. Aplica a `TEXT` y `VOICE`; no comprueba permisos de envío de
 mensajes ni garantiza acceso futuro después de una baja o eliminación.

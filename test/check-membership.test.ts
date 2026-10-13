@@ -14,6 +14,7 @@ const ownerId = '22222222-2222-4222-8222-222222222222';
 const channelId = '33333333-3333-4333-8333-333333333333';
 const memberId = '44444444-4444-4444-8444-444444444444';
 const outsiderId = '55555555-5555-4555-8555-555555555555';
+const PERMS = ['VIEW_CHANNEL', 'SEND_MESSAGES', 'CONNECT_VOICE'];
 
 test('internal check-membership HTTP contract', async (t) => {
   let member = true;
@@ -67,7 +68,12 @@ test('internal check-membership HTTP contract', async (t) => {
     assert.equal(response.headers.get('content-type'), 'application/json');
     assert.equal(response.headers.get('cache-control'), 'private, no-store');
     // serverId es siempre el del canal, se permita o no el acceso.
-    assert.deepEqual(await response.json(), { allowed, serverId: channelServerId });
+    assert.deepEqual(await response.json(), {
+      allowed,
+      serverId: channelServerId,
+      channelType: type,
+      permissions: allowed ? PERMS : [],
+    });
   };
 
   await t.test('allows owners and members for text and voice, denies outsiders', async () => {
@@ -94,16 +100,31 @@ test('internal check-membership HTTP contract', async (t) => {
         headers: { 'x-user-id': ownerId },
       });
       assert.equal(response.status, 200);
-      assert.deepEqual(await response.json(), { allowed: false, serverId });
+      assert.deepEqual(await response.json(), {
+        allowed: false,
+        serverId,
+        channelType: type,
+        permissions: [],
+      });
     },
   );
   await t.test('returns the channel serverId with allowed true and allowed false', async () => {
     const allowedResponse = await request(memberId);
-    assert.deepEqual(await allowedResponse.json(), { allowed: true, serverId });
+    assert.deepEqual(await allowedResponse.json(), {
+      allowed: true,
+      serverId,
+      channelType: type,
+      permissions: PERMS,
+    });
 
     const deniedResponse = await request(outsiderId);
     assert.equal(deniedResponse.status, 200);
-    assert.deepEqual(await deniedResponse.json(), { allowed: false, serverId });
+    assert.deepEqual(await deniedResponse.json(), {
+      allowed: false,
+      serverId,
+      channelType: type,
+      permissions: [],
+    });
 
     // Viene del canal consultado, no de la membresía del usuario.
     channelServerId = '66666666-6666-4666-8666-666666666666';
@@ -111,6 +132,8 @@ test('internal check-membership HTTP contract', async (t) => {
     assert.deepEqual(await otherServer.json(), {
       allowed: false,
       serverId: '66666666-6666-4666-8666-666666666666',
+      channelType: type,
+      permissions: [],
     });
     channelServerId = serverId;
   });
@@ -176,4 +199,37 @@ test('internal check-membership HTTP contract', async (t) => {
     assert.equal(JSON.stringify(problem).includes('private'), false);
     failure = false;
   });
+});
+
+test('check-membership exige x-internal-token solo si INTERNAL_SERVICE_TOKEN está definido', async (t) => {
+  const tx = {
+    channel: { findUnique: async () => ({ id: channelId, serverId, type: 'VOICE' }) },
+    server: { findUnique: async () => ({ id: serverId, ownerId }) },
+    membership: { findUnique: async () => null },
+  };
+  const db = {
+    $transaction: async (work: (repository: typeof tx) => unknown) => work(tx),
+  } as unknown as PrismaClient;
+  const app = createApp(db);
+  app.listen(0, '127.0.0.1');
+  await once(app, 'listening');
+  process.env.INTERNAL_SERVICE_TOKEN = 'secreto';
+  t.after(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        delete process.env.INTERNAL_SERVICE_TOKEN;
+        app.close((error) => (error ? reject(error) : resolve()));
+      }),
+  );
+  const url = `http://127.0.0.1:${(app.address() as AddressInfo).port}/internal/channels/${channelId}/membership?userId=${ownerId}`;
+  assert.equal((await fetch(url)).status, 401);
+  assert.equal((await fetch(url, { headers: { 'x-internal-token': 'mal' } })).status, 401);
+  assert.equal((await fetch(url, { headers: { 'x-internal-token': 'secreto' } })).status, 200);
+});
+
+import { effectivePermissions } from '../src/modules/channels/effective-permissions.js';
+
+test('effectivePermissions: quien puede ver el canal recibe CONNECT_VOICE; quien no, nada', () => {
+  assert.ok(effectivePermissions(true).includes('CONNECT_VOICE'));
+  assert.deepEqual(effectivePermissions(false), []);
 });
