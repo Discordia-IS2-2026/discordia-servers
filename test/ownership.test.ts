@@ -398,6 +398,36 @@ test('POST /servers/{serverId}/ownership-transfers HTTP contract & business rule
     },
   );
 
+  await t.test(
+    'accepting a CANCELLED transfer returns 409 and leaves the owner unchanged',
+    async () => {
+      currentServerOwnerId = ownerId;
+      transfers.length = 0;
+      outboxEvents.length = 0;
+
+      const resCreate = await request('POST', { recipientId: memberId });
+      assert.equal(resCreate.status, 201);
+      const transferId = (await resCreate.json()).id;
+
+      const resCancel = await request('POST', undefined, ownerId, `${path}/${transferId}/cancel`);
+      assert.equal(resCancel.status, 200);
+      assert.equal((await resCancel.json()).status, 'CANCELLED');
+
+      const acceptTarget = `${path}/${transferId}/accept`;
+      const resAccept = await request('POST', undefined, memberId, acceptTarget);
+      assert.equal(resAccept.status, 409);
+      await assertProblemDetails(resAccept, {
+        status: 409,
+        detail: 'ownership transfer is no longer pending',
+        instance: acceptTarget,
+      });
+
+      assert.equal(currentServerOwnerId, ownerId);
+      assert.equal(outboxEvents.length, 0);
+      assert.equal(transfers[0]!.status, 'CANCELLED');
+    },
+  );
+
   await t.test('non-existent server returns 404', async () => {
     serverExists = false;
     const res = await request('POST', { recipientId: memberId });

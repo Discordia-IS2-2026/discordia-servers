@@ -1,4 +1,5 @@
 import { channelDeletedEvent } from '../outbox/deletion-events.js';
+import { serverOrderUpdatedEvent } from '../outbox/server-order-events.js';
 import {
   BadRequestError,
   ConflictError,
@@ -33,7 +34,10 @@ export class ChannelsService {
     return this.repository.transaction(async (repository) => {
       const channel = await repository.findChannel(input.channelId);
       if (!channel) throw new NotFoundError('channel not found');
-      return { allowed: await this.canViewChannels(repository, channel.serverId, input.userId) };
+      return {
+        allowed: await this.canViewChannels(repository, channel.serverId, input.userId),
+        serverId: channel.serverId,
+      };
     });
   }
 
@@ -70,7 +74,7 @@ export class ChannelsService {
     userId: string,
     input: UpdateChannelInput,
   ): Promise<ChannelResponseDto> {
-    return this.repository.transaction(async (repository) => {
+    return this.repository.transaction(async (repository, outbox) => {
       const server = await repository.findServer(serverId);
       if (!server) throw new NotFoundError('server not found');
       if (server.ownerId !== userId) {
@@ -96,15 +100,32 @@ export class ChannelsService {
         }
       }
       if (moving) {
-        const position = ((await repository.maxPosition({ serverId, categoryId })) ?? -1) + 1;
-        if (position > 2147483647) throw new ConflictError('channel positions are exhausted');
+        const endPosition = ((await repository.maxPosition({ serverId, categoryId })) ?? -1) + 1;
+        if (endPosition > 2147483647) throw new ConflictError('channel positions are exhausted');
+        const position = input.position ?? endPosition;
+        if (position > endPosition)
+          throw new BadRequestError(`position must be between 0 and ${endPosition}`);
         await repository.closePositionGap(
           { serverId, categoryId: channel.categoryId },
           channel.position,
         );
-        return toChannelResponse(await repository.update(channelId, { ...input, position }));
+        if (position < endPosition)
+          await repository.shiftPositions({ serverId, categoryId }, position);
+        const updated = await repository.update(channelId, { ...input, position });
+        await outbox.append([serverOrderUpdatedEvent(serverId)]);
+        return toChannelResponse(updated);
       }
-      return toChannelResponse(await repository.update(channelId, input));
+      if (input.position !== undefined && input.position !== channel.position) {
+        const endPosition = (await repository.maxPosition({ serverId, categoryId })) ?? 0;
+        if (input.position > endPosition)
+          throw new BadRequestError(`position must be between 0 and ${endPosition}`);
+        await repository.shiftRange({ serverId, categoryId }, channel.position, input.position);
+      }
+      const updated = await repository.update(channelId, input);
+      if (input.position !== undefined && input.position !== channel.position) {
+        await outbox.append([serverOrderUpdatedEvent(serverId)]);
+      }
+      return toChannelResponse(updated);
     });
   }
 

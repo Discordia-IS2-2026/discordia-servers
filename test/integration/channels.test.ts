@@ -106,10 +106,15 @@ test('channel creation against PostgreSQL', async (t) => {
       const response = await fetch(url, { headers });
       assert.equal(response.status, 200);
       const rows = await response.json();
-      const checkMembership = async (id: string, user: string, allowed: boolean) => {
+      const checkMembership = async (
+        id: string,
+        user: string,
+        allowed: boolean,
+        channelServerId = serverId,
+      ) => {
         const result = await fetch(`${baseUrl}/internal/channels/${id}/membership?userId=${user}`);
         assert.equal(result.status, 200);
-        assert.deepEqual(await result.json(), { allowed });
+        assert.deepEqual(await result.json(), { allowed, serverId: channelServerId });
       };
       assert.deepEqual(
         rows.map((row: { type: string }) => row.type),
@@ -122,7 +127,7 @@ test('channel creation against PostgreSQL', async (t) => {
       }
       assert.equal((await request({ name: 'forbidden', type: 'TEXT' }, memberId)).status, 403);
       const other = await prisma.channel.findFirstOrThrow({ where: { serverId: otherServerId } });
-      await checkMembership(other.id, memberId, false);
+      await checkMembership(other.id, memberId, false, otherServerId);
       await prisma.membership.delete({
         where: { serverId_userId: { serverId, userId: memberId } },
       });

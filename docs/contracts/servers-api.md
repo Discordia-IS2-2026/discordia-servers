@@ -532,13 +532,16 @@ Respuesta permitida:
 
 ```json
 {
-  "allowed": true
+  "allowed": true,
+  "serverId": "11111111-1111-4111-8111-111111111111"
 }
 ```
 
 Devuelve `200` con `allowed: true` si el usuario es propietario o miembro del
 servidor al que pertenece el canal. Para usuarios ajenos devuelve `200` con
-`allowed: false`. Consulta la membresía actual sin caché, con
+`allowed: false`. En ambos casos incluye `serverId`, el servidor al que pertenece
+el canal: Messaging lo agrega a sus eventos de mensajes y lo trata como opcional,
+así que el campo es aditivo. Consulta la membresía actual sin caché, con
 `Cache-Control: private, no-store`. Comparte la regla de acceso de las consultas
 públicas de canales. Aplica a `TEXT` y `VOICE`; no comprueba permisos de envío de
 mensajes ni garantiza acceso futuro después de una baja o eliminación.

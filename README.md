@@ -1,5 +1,32 @@
 # discordia-servers
 
+## Actualización de canales y categorías en tiempo real
+
+Servers publica `server.order.updated` mediante la outbox al guardar movimientos.
+Los avisos se publican directamente en el exchange topic `discordia.realtime`,
+con routing key `server.<serverId>.order.updated`. Cada Web/Mobile crea su propia
+cola temporal exclusiva y recibe una copia. Otros servidores no reciben el aviso.
+Servers no consume estos eventos ni los reenvía por Socket.IO.
+
+`GET /servers/:serverId/realtime` requiere un access JWT y membresía vigente y
+entrega la suscripción autorizada, con una cola distinta por cliente. Web STOMP
+conecta directamente al broker en `ws://localhost:15674/ws`. RabbitMQ delega
+autenticación y permisos en los callbacks privados del puerto `RABBITMQ_AUTH_PORT`
+(default 4022). El JWT debe coincidir con `JWT_SECRET` de gateway/users; Redis
+comprueba revocación. El cliente solo puede leer su cola y vincularla a la clave
+exacta de su servidor; no puede publicar eventos ni leer otras colas.
+
+Antes de publicar un aviso, se cierran las conexiones que perdieron membresía,
+vencieron o fueron revocadas, incluyendo conexiones con permisos cacheados en el
+broker. Se usa `RABBITMQ_MANAGEMENT_URL` y las credenciales internas de
+`RABBITMQ_URL`. Estas credenciales internas no se entregan al front.
+
+Web/Mobile recuperan el estado por REST después de confirmar la suscripción, al
+reconectar y al recibir el aviso, sin consultas periódicas de listas. Los avisos
+son transitorios: no tener espectadores es válido (`mandatory: false`); abrir
+el servidor siempre recupera el estado actual por REST. Se toleran duplicados.
+Messaging conserva mensajes, reacciones y los eventos de eliminación de canales.
+
 ## Eliminación de canales y servidores: integración con Messaging
 
 Al borrar un canal se guarda `channel.deleted` en la misma transacción que elimina
@@ -61,5 +88,18 @@ Los eventos anteriores pendientes se publican al iniciar. Servidores/canales
 borrados antes de este cambio no tienen sus nuevos `channel.deleted`: este cambio
 no reconstruye identificadores históricos que ya no están en PostgreSQL.
 
+`npm run test:e2e` ejecuta la aplicación compilada con PostgreSQL, Redis y
+RabbitMQ Management reales. Requiere ejecutar `npm run build` y configurar
+`JWT_SECRET`, `REDIS_URL`, `RABBITMQ_URL` y `RABBITMQ_MANAGEMENT_URL`, además de
+`DATABASE_URL`. El job E2E de CI levanta esas dependencias y usa un secreto
+exclusivo de pruebas.
+
 Pruebas: `npm test`, `npm run test:integration` (PostgreSQL) y
 `npm run test:messaging` (PostgreSQL + RabbitMQ; crea y elimina un schema aislado).
+
+`npm run test:realtime` prueba el stack real de gateway, Servers y RabbitMQ Web
+STOMP. Requiere `JWT_SECRET` igual al del stack y `DATABASE_URL` apuntando a su
+base de Servers. Se pueden configurar `REALTIME_TEST_API_URL` y
+`REALTIME_TEST_BROKER_URL`. Crea dos servidores temporales y comprueba múltiples
+clientes, aislamiento por servidor, rechazo de otras colas/comodines/publicación
+y revocación de miembros. Elimina sus fixtures al finalizar.
