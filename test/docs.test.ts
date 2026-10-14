@@ -47,6 +47,7 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/invites/{invitationId}',
     '/servers/{serverId}/members',
     '/servers/{serverId}/members/me',
+    '/servers/{serverId}/members/{membershipId}/roles/{roleId}',
     '/servers/{serverId}/ownership-transfers',
     '/servers/{serverId}/ownership-transfers/{transferId}/accept',
     '/servers/{serverId}/ownership-transfers/{transferId}/cancel',
@@ -54,6 +55,20 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/roles',
   ]);
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
+  const assignment = spec.paths['/servers/{serverId}/members/{membershipId}/roles/{roleId}'];
+  assert.deepEqual(
+    assignment.parameters.map((parameter: { name: string }) => parameter.name),
+    ['serverId', 'membershipId', 'roleId'],
+  );
+  for (const method of ['put', 'delete']) {
+    assert.ok(assignment[method].responses['204']);
+    assert.equal(assignment[method].responses['204'].content, undefined);
+    assert.equal(assignment[method].requestBody, undefined);
+    assert.deepEqual(assignment[method].security, [{ MockUserId: [] }]);
+    for (const status of ['400', '401', '403', '404', '405', '409', '500']) {
+      assert.ok(assignment[method].responses[status].content['application/problem+json']);
+    }
+  }
   const createRole = spec.paths['/servers/{serverId}/roles'].post;
   assert.equal(createRole.operationId, 'createRole');
   assert.equal(

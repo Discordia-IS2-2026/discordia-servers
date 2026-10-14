@@ -431,10 +431,53 @@ La posición mayor representa el final del orden; la autoridad entre roles será
 definida en futuras US. El índice `(serverId, position)` facilita consultar el orden.
 Los roles se eliminan por cascade cuando se elimina su servidor.
 
-No hay asignación a Membership, edición de permisos, reordenamiento, eliminación
+No hay edición de permisos, reordenamiento, eliminación
 individual, ADMINISTRATOR ni MANAGE_ROLES todavía. No se genera `role.created`
 porque no hay un consumidor identificado. Roles permanece preparado en su propio
 módulo para futuras US.
+
+## Asignar y quitar roles a miembros
+
+```http
+PUT /servers/{serverId}/members/{membershipId}/roles/{roleId}
+DELETE /servers/{serverId}/members/{membershipId}/roles/{roleId}
+X-User-Id: <UUID del actor>
+```
+
+Ambos endpoints no requieren body y responden `204` sin contenido. PUT es
+idempotente: asignar otra vez el mismo rol no duplica la relación. DELETE también:
+una relación ya ausente es éxito, siempre que servidor, Membership y Role existan.
+`membershipId` identifica la fila Membership, no el userId externo.
+
+Solo el owner actual puede administrar estas relaciones (`403` para otros
+usuarios). Las comprobaciones viven en RolesService y reutilizan una validación
+owner-only local para creación, asignación y remoción. La identidad sigue siendo
+`getUserId`/X-User-Id; falta identidad devuelve `401`, UUID inválido `400` y método
+incorrecto `405` con `Allow: PUT, DELETE`. Errores usan Problem Details.
+
+Membership y Role deben pertenecer al servidor de la ruta. Recursos ausentes o
+de otro servidor devuelven `404` (`membership not found` o `role not found`),
+sin escribir. La autorización, las validaciones y la mutación usan la misma
+transacción serializable con retries del módulo. Un cambio de FK durante la
+operación se traduce por el handler HTTP existente a `409`.
+
+`MembershipRole` persiste el vínculo con PK compuesta `(membershipId, roleId)`.
+PUT utiliza `createMany` con `skipDuplicates`; DELETE elimina exclusivamente el
+vínculo indicado. Ambos FKs tienen cascade: eliminar Membership o Role borra
+sus relaciones. El índice `roleId` facilita el cascade y futuras consultas.
+No se elimina el rol ni se afectan otros miembros al quitar una asignación.
+
+Los permisos derivados son la unión de los permisos de los roles asignados.
+`unionRolePermissions` en `src/modules/roles/role-permissions.ts` produce strings
+únicos ordenados, sin mutar los roles. Se puede consultar Membership incluyendo
+`roles: { include: { role: true } }` y pasar sus roles a este helper. Quitar un rol
+conserva un permiso si otro rol todavía lo concede. Sin roles, la unión es `[]`.
+
+Esta US persiste la fuente de permisos; aún no conecta el cálculo con Channels,
+Voice ni Bans, ni cambia los permisos provisionales de check-membership. No hay
+ADMINISTRATOR, MANAGE_ROLES, overrides, jerarquía avanzada ni rol por defecto.
+No se emiten eventos Outbox: invalidación de permisos/sesiones deberá definirse
+cuando se integren los consumidores reales.
 
 ## Endpoint interno de membresía
 
@@ -647,7 +690,7 @@ El evento contiene `serverId`, `deletedBy` y `deletedAt` (ISO), además de su ID
 y fecha de ocurrencia. Los demás servidores no se modifican.
 
 Mensajes no están modelados en este repositorio. Roles se persisten desde SCRUM-25,
-sin asignación a miembros ni cálculo de permisos todavía. El publicador envía los
+con asignación a miembros y unión de permisos de roles, aún sin integrarlos a la autorización. El publicador envía los
 eventos al exchange topic durable `discordia.servers` (configurable mediante
 `RABBITMQ_SERVERS_EXCHANGE`) usando el tipo como routing key. Espera publisher
 confirms, usa mensajes persistentes y exige ruteo a una cola (`mandatory`).
