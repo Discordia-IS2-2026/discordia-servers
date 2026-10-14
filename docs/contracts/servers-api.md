@@ -431,8 +431,9 @@ La posición mayor representa el final del orden; la autoridad entre roles será
 definida en futuras US. El índice `(serverId, position)` facilita consultar el orden.
 Los roles se eliminan por cascade cuando se elimina su servidor.
 
-No hay edición de permisos, reordenamiento, eliminación
-individual, ADMINISTRATOR ni MANAGE_ROLES todavía. No se genera `role.created`
+SCRUM-26 agrega edición y ADMINISTRATOR para editar permisos; crear y asignar
+roles siguen siendo owner-only. No hay reordenamiento, eliminación
+individual ni MANAGE_ROLES todavía. No se genera `role.created`
 porque no hay un consumidor identificado. Roles permanece preparado en su propio
 módulo para futuras US.
 
@@ -475,9 +476,66 @@ conserva un permiso si otro rol todavía lo concede. Sin roles, la unión es `[]
 
 Esta US persiste la fuente de permisos; aún no conecta el cálculo con Channels,
 Voice ni Bans, ni cambia los permisos provisionales de check-membership. No hay
-ADMINISTRATOR, MANAGE_ROLES, overrides, jerarquía avanzada ni rol por defecto.
+MANAGE_ROLES, overrides, jerarquía avanzada ni rol por defecto. ADMINISTRATOR
+solo amplía la autorización de edición de permisos descrita en SCRUM-26.
 No se emiten eventos Outbox: invalidación de permisos/sesiones deberá definirse
 cuando se integren los consumidores reales.
+
+## Editar permisos de un rol (SCRUM-26)
+
+```http
+PUT /servers/{serverId}/roles/{roleId}/permissions
+Content-Type: application/json
+X-User-Id: <UUID del actor>
+
+{ "permissions": ["VIEW_CHANNEL", "SEND_MESSAGES"] }
+```
+
+El PUT reemplaza todos los permisos y devuelve `200` con RoleResponseDto:
+`{ id, serverId, name, position, permissions, createdAt, updatedAt }`, con fechas
+ISO y updatedAt actualizado por Prisma. `[]` es válido. Duplicados se eliminan
+y el resultado se ordena, como hace el helper de unión de permisos.
+
+El catálogo `VALID_PERMISSIONS` vive en `src/modules/roles/permissions.ts`:
+ADMINISTRATOR, VIEW_CHANNEL, SEND_MESSAGES y CONNECT_VOICE. Los nombres son
+exactos y case-sensitive; no se aceptan strings arbitrarios ni campos extra.
+Los identificadores provisionales de Voice se importan del mismo catálogo,
+conservando su comportamiento actual. La migración agrega el CHECK PostgreSQL
+`Role_permissions_valid`, específico de SQL y no representado por Prisma:
+también rechaza strings desconocidos al escribir directamente en la DB.
+Ampliar el catálogo requiere actualizar código, contrato y constraint mediante
+una nueva migración. Si hubiera permisos desconocidos históricos, la migración
+fallará para que se revise su correspondencia; no se borran ni reescriben datos.
+
+La operación autoriza al owner por Server.ownerId, incluso sin Membership;
+en otro caso exige Membership vigente en el servidor y ADMINISTRATOR en la unión
+de sus roles actuales. Roles de otro servidor no se incluyen. No confía en
+permisos del cliente ni crea un rol especial para el owner.
+
+Antes de escribir se verifica que el rol pertenezca al servidor. Si el actor
+tiene ese mismo rol asignado, el rol contiene ADMINISTRATOR y el nuevo conjunto
+lo elimina, responde `403`. La regla aplica incluso al owner y a quien conserva
+ADMINISTRATOR mediante otro rol. Mantenerlo en el rol propio está permitido.
+No se agrega una regla de último administrador global.
+
+Autorización, lectura de asignaciones, CA2 y actualización ocurren dentro de
+la misma transacción serializable con retries, sin locks manuales. No se copian
+permisos a Membership/MembershipRole ni se alteran sus filas: Role.permissions
+es la fuente de verdad. Las siguientes lecturas de todos los miembros asignados
+observan el nuevo conjunto y conservan permisos que también aporta otro rol.
+ADMINISTRATOR adquirido por cualquier rol habilita esta edición inmediatamente;
+si deja de pertenecer a la unión, las siguientes requests son rechazadas.
+
+Errores Problem Details: UUID/body/permiso inválido `400`, identidad ausente
+`401`, falta de autoridad o CA2 `403`, servidor/rol inexistente o rol ajeno `404`,
+método incorrecto `405` (`Allow: PUT`), body demasiado grande `413`, content-type
+incorrecto `415`, error inesperado `500` genérico. Un cambio de FK se maneja
+con el `409` existente del handler HTTP.
+
+No modifica autorización de creación/asignación, Channels, Voice ni Bans;
+no implementa MANAGE_ROLES, BAN_MEMBERS, overrides, invalidación de sesiones/cache
+ni eventos Outbox. La aplicación inmediata en esta US se refiere a permisos
+derivados desde roles actuales y a la autorización de este endpoint.
 
 ## Endpoint interno de membresía
 

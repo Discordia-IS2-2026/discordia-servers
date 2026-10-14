@@ -53,8 +53,23 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/ownership-transfers/{transferId}/cancel',
     '/servers/{serverId}/ownership-transfers/{transferId}/reject',
     '/servers/{serverId}/roles',
+    '/servers/{serverId}/roles/{roleId}/permissions',
   ]);
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
+  const editPermissions = spec.paths['/servers/{serverId}/roles/{roleId}/permissions'].put;
+  assert.equal(editPermissions.operationId, 'updateRolePermissions');
+  assert.equal(
+    editPermissions.responses['200'].content['application/json'].schema.$ref,
+    '#/components/schemas/Role',
+  );
+  assert.deepEqual(spec.components.schemas.UpdateRolePermissions.required, ['permissions']);
+  assert.equal(spec.components.schemas.UpdateRolePermissions.additionalProperties, false);
+  assert.deepEqual(
+    spec.components.schemas.UpdateRolePermissions.properties.permissions.items.enum,
+    ['ADMINISTRATOR', 'VIEW_CHANNEL', 'SEND_MESSAGES', 'CONNECT_VOICE'],
+  );
+  for (const status of ['400', '401', '403', '404', '405', '500'])
+    assert.ok(editPermissions.responses[status].content['application/problem+json']);
   const assignment = spec.paths['/servers/{serverId}/members/{membershipId}/roles/{roleId}'];
   assert.deepEqual(
     assignment.parameters.map((parameter: { name: string }) => parameter.name),

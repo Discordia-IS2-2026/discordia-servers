@@ -15,7 +15,7 @@ src/
     channels/
       index.ts            # Composition root de canales
     categories/          # Creación y listado de categorías con DTOs y autorización
-    roles/                # Creación y asignación/remoción owner-only; unión de permisos
+    roles/                # Creación/asignación owner-only; edición owner/ADMINISTRATOR
     outbox/               # Eventos, repositorio transaccional, worker y publicador RabbitMQ
     invitations/          # Creación, revocación, validez y autorización temporal de invitaciones
     memberships/          # Listado paginado, abandono idempotente y eventos de outbox
@@ -38,6 +38,7 @@ de `src/http/` y el cliente compartido de Prisma.
 Además de `GET /livez` y `GET /readyz`, están implementados `POST /servers`,
 `GET /servers/:serverId/categories`, `POST /servers/:serverId/categories`,
 `POST /servers/:serverId/roles`,
+`PUT /servers/:serverId/roles/:roleId/permissions`,
 `PUT /servers/:serverId/members/:membershipId/roles/:roleId`,
 `DELETE /servers/:serverId/members/:membershipId/roles/:roleId`,
 `GET /internal/channels/:channelId/membership?userId=:userId`,
