@@ -4,6 +4,7 @@ import { RolesRepository } from './roles.repository.js';
 import { RolesService } from './roles.service.js';
 
 export { unionRolePermissions } from './role-permissions.js';
+export { effectivePermissions } from './effective-permissions.js';
 
 export const createRolesController = (db: PrismaClient): RolesController =>
   new RolesController(new RolesService(new RolesRepository(db)));

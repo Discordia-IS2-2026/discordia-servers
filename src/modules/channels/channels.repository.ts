@@ -29,6 +29,18 @@ export class ChannelsTransactionRepository {
     return this.tx.membership.findUnique({ where: { serverId_userId: { serverId, userId } } });
   }
 
+  findMembershipWithRoles(serverId: string, userId: string) {
+    return this.tx.membership.findUnique({
+      where: { serverId_userId: { serverId, userId } },
+      include: {
+        roles: {
+          where: { role: { serverId } },
+          include: { role: { select: { permissions: true } } },
+        },
+      },
+    });
+  }
+
   list(serverId: string) {
     return this.tx.channel.findMany({
       where: { serverId },

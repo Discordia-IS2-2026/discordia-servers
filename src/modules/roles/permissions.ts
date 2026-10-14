@@ -12,5 +12,7 @@ export const VALID_PERMISSIONS = Object.freeze([
 
 export type Permission = (typeof VALID_PERMISSIONS)[number];
 
+export const ALL_PERMISSIONS: readonly Permission[] = Object.freeze([...VALID_PERMISSIONS].sort());
+
 export const isPermission = (value: unknown): value is Permission =>
   typeof value === 'string' && VALID_PERMISSIONS.some((permission) => permission === value);

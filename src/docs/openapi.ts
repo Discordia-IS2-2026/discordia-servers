@@ -354,7 +354,7 @@ export const openapi = {
         operationId: 'checkChannelMembership',
         summary: 'Comprobar acceso de un usuario a un canal',
         description:
-          'Consulta interna para Messaging. userId es el usuario consultado, no la identidad del servicio llamante. Permite propietario o miembro del servidor, para TEXT y VOICE. Devuelve también el serverId y el channelType (TEXT|VOICE) del canal, con allowed true o false (contrato v2, aditivo). Sin autenticación entre servicios por ahora: debe quedar restringida a la red interna y no exponerse mediante el Gateway público. Ante errores, Messaging debe denegar el acceso.',
+          'Consulta interna de permisos efectivos reales desde roles actuales, sin caché. userId es el usuario consultado, no la identidad del servicio llamante. Owner o miembro con ADMINISTRATOR recibe todo el catálogo; otros miembros reciben la unión de sus roles. Sin roles o sin Membership devuelve permissions=[]. allowed equivale a poseer VIEW_CHANNEL, incluso si existen otros permisos. Conserva serverId y channelType sin filtrar permisos por TEXT/VOICE. Los consumidores deben exigir allowed y el permiso de cada operación; no se invalidan sesiones existentes. Debe restringirse a la red interna y excluirse del Gateway público. Ante errores se debe denegar acceso.',
         security: [],
         parameters: [
           {
@@ -374,7 +374,7 @@ export const openapi = {
         responses: {
           '200': {
             description:
-              'Resultado de la consulta y servidor del canal. allowed=false si el usuario no pertenece al servidor.',
+              'Permisos actuales y servidor del canal. allowed=false si falta VIEW_CHANNEL, aunque exista Membership.',
             headers: {
               'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
             },
@@ -385,7 +385,10 @@ export const openapi = {
                   additionalProperties: false,
                   required: ['allowed', 'serverId', 'channelType', 'permissions'],
                   properties: {
-                    allowed: { type: 'boolean' },
+                    allowed: {
+                      type: 'boolean',
+                      description: 'True si y solo si permissions incluye VIEW_CHANNEL.',
+                    },
                     serverId: {
                       type: 'string',
                       format: 'uuid',
@@ -398,9 +401,9 @@ export const openapi = {
                     },
                     permissions: {
                       type: 'array',
-                      items: { type: 'string' },
+                      items: { type: 'string', enum: [...VALID_PERMISSIONS] },
                       description:
-                        'Permisos efectivos del usuario en el canal (v2), p. ej. CONNECT_VOICE. Vacío si no tiene acceso.',
+                        'Unión de roles sin duplicados; owner o ADMINISTRATOR recibe todo el catálogo. Puede ser no vacío con allowed=false si falta VIEW_CHANNEL.',
                     },
                   },
                 },
@@ -419,6 +422,14 @@ export const openapi = {
                       serverId: '11111111-1111-4111-8111-111111111111',
                       channelType: 'VOICE',
                       permissions: [],
+                    },
+                  },
+                  noViewPermission: {
+                    value: {
+                      allowed: false,
+                      serverId: '11111111-1111-4111-8111-111111111111',
+                      channelType: 'TEXT',
+                      permissions: ['SEND_MESSAGES'],
                     },
                   },
                 },

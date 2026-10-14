@@ -1,4 +1,5 @@
-import { effectivePermissions } from './effective-permissions.js';
+import { effectivePermissions } from '../roles/effective-permissions.js';
+import { PERMISSION_VIEW_CHANNEL } from '../roles/permissions.js';
 import { channelDeletedEvent } from '../outbox/deletion-events.js';
 import { serverOrderUpdatedEvent } from '../outbox/server-order-events.js';
 import {
@@ -35,14 +36,21 @@ export class ChannelsService {
     return this.repository.transaction(async (repository) => {
       const channel = await repository.findChannel(input.channelId);
       if (!channel) throw new NotFoundError('channel not found');
-      const allowed = await this.canViewChannels(repository, channel.serverId, input.userId);
+      const server = await repository.findServer(channel.serverId);
+      if (!server) throw new NotFoundError('server not found');
+      const isOwner = server.ownerId === input.userId;
+      const membership = isOwner
+        ? null
+        : await repository.findMembershipWithRoles(channel.serverId, input.userId);
+      const permissions = effectivePermissions({
+        isOwner,
+        roles: membership?.roles.map(({ role }) => role) ?? [],
+      });
       return {
-        allowed,
+        allowed: permissions.includes(PERMISSION_VIEW_CHANNEL),
         serverId: channel.serverId,
-        //Voice lo usa para verificar que el canal sea de voz.
         channelType: channel.type,
-        //permisos efectivos. Ver effective-permissions.ts (provisorio hasta tener roles).
-        permissions: effectivePermissions(allowed),
+        permissions,
       };
     });
   }
