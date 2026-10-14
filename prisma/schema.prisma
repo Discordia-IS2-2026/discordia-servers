@@ -20,6 +20,21 @@ model Server {
   channels    Channel[]
   categories  Category[]
   ownershipTransfers OwnershipTransfer[]
+  roles       Role[]
+}
+
+model Role {
+  id          String   @id @default(uuid())
+  serverId    String
+  name        String
+  position    Int
+  permissions String[] @default([])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@index([serverId, position])
 }
 
 enum OwnershipTransferStatus {
