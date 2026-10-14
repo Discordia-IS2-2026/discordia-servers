@@ -16,6 +16,7 @@ import {
 import { createServersController } from './modules/servers/index.js';
 import { createOwnershipController } from './modules/ownership/index.js';
 import { createMembershipsController } from './modules/memberships/index.js';
+import { createRolesController } from './modules/roles/index.js';
 import { config } from './config/index.js';
 import { issueSubscription, type RevocationCheck } from './realtime/protocol.js';
 
@@ -32,6 +33,7 @@ export const createApp = (
   const serversController = createServersController(db);
   const ownershipController = createOwnershipController(db);
   const membershipsController = createMembershipsController(db);
+  const rolesController = createRolesController(db);
 
   return http.createServer(
     withHttpHandling(async (req, res) => {
@@ -66,6 +68,12 @@ export const createApp = (
             realtimeDependencies.isRevoked,
           ),
         );
+        return;
+      }
+
+      const rolesRoute = /^\/servers\/([^/]+)\/roles\/?$/.exec(pathname);
+      if (rolesRoute) {
+        await rolesController.create(req, res, rolesRoute[1]);
         return;
       }
 
