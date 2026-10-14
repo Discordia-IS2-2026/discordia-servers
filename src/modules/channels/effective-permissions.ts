@@ -1,19 +1,29 @@
 /**
- * Permisos efectivos de un usuario sobre un canal (contrato check-membership v2).
+ * Permisos temporales que devuelve check-membership para un canal.
  *
- * Versión PROVISORIA: quien puede ver el canal (dueño o
- * miembro) recibe el conjunto básico, y quien no puede ver el canal no recibe ninguno.
+ * Hoy solo recibe un booleano: true si el usuario es dueño o miembro del servidor.
+ * No consulta sus roles ni los permisos guardados en Role.permissions.
  *
- * Cuando existan roles, solo hay que reemplazar el cuerpo de esta función (y, para el baneo o
- * la suspensión, devolver `[]`): el contrato HTTP, el DTO y los tests de contrato no cambian.
+ * Ejemplo: X es miembro y su rol tiene permissions: []. Aun así, esta función
+ * devuelve VIEW_CHANNEL, SEND_MESSAGES y CONNECT_VOICE por ser miembro. Para alguien ajeno,
+ * devuelve []. Tampoco distingue entre canales de texto y de voz.
  *
- * Los nombres de permiso son los que consumen otros servicios:
- *  - CONNECT_VOICE: lo exige `discordia-voice` para unirse a un canal de voz
- *    (configurable allá con VOICE_CONNECT_PERMISSION).
+ * Los roles ya existen, pero falta conectar sus permisos con este cálculo.
+ * Editar un rol todavía no cambia esta respuesta. ADMINISTRATOR se usa para
+ * autorizar la edición de permisos de roles, no se agrega aquí automáticamente.
+ * Voice debe comprobar también que el canal sea VOICE antes de permitir entrar, por ejemplo.
  */
-export const PERMISSION_VIEW_CHANNEL = 'VIEW_CHANNEL';
-export const PERMISSION_SEND_MESSAGES = 'SEND_MESSAGES';
-export const PERMISSION_CONNECT_VOICE = 'CONNECT_VOICE';
+import {
+  PERMISSION_VIEW_CHANNEL,
+  PERMISSION_SEND_MESSAGES,
+  PERMISSION_CONNECT_VOICE,
+} from '../roles/permissions.js';
+
+export {
+  PERMISSION_VIEW_CHANNEL,
+  PERMISSION_SEND_MESSAGES,
+  PERMISSION_CONNECT_VOICE,
+} from '../roles/permissions.js';
 
 export const effectivePermissions = (canView: boolean): string[] =>
   canView ? [PERMISSION_VIEW_CHANNEL, PERMISSION_SEND_MESSAGES, PERMISSION_CONNECT_VOICE] : [];

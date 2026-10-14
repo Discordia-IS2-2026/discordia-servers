@@ -1,4 +1,5 @@
 import { SERVER_NAME_MAX_LENGTH } from '../modules/servers/servers.constants.js';
+import { VALID_PERMISSIONS } from '../modules/roles/permissions.js';
 import {
   DEFAULT_MEMBERS_LIMIT,
   MAX_MEMBERS_LIMIT,
@@ -42,6 +43,48 @@ export const openapi = {
     { name: 'Salud' },
   ],
   paths: {
+    '/servers/{serverId}/roles/{roleId}/permissions': {
+      put: {
+        tags: ['Roles'],
+        operationId: 'updateRolePermissions',
+        summary: 'Reemplazar los permisos de un rol',
+        description:
+          'Owner o miembro con ADMINISTRATOR efectivo. Reemplaza el conjunto completo; [] es válido y duplicados se normalizan y ordenan. No permite quitar ADMINISTRATOR de un rol asignado al propio actor, incluso si es owner o tiene otro rol administrador. Cambia los permisos derivados al leer los roles actuales; sin integración con Channels/Voice/Bans ni invalidación de sesiones.',
+        security: [{ MockUserId: [] }],
+        parameters: ['serverId', 'roleId'].map((name) => ({
+          name,
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        })),
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/UpdateRolePermissions' } },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Rol actualizado',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Role' } } },
+          },
+          '400': errorResponse('UUID, body o permiso inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse(
+            'Sin autoridad administrativa o remoción de ADMINISTRATOR del propio rol',
+          ),
+          '404': errorResponse('Servidor o rol inexistente; incluye rol de otro servidor'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PUT'] } } },
+          },
+          '409': errorResponse('Un recurso referenciado cambió durante la operación'),
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/servers/{serverId}/members/{membershipId}/roles/{roleId}': {
       parameters: ['serverId', 'membershipId', 'roleId'].map((name) => ({
         name,
@@ -1170,6 +1213,19 @@ export const openapi = {
       },
     },
     schemas: {
+      UpdateRolePermissions: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['permissions'],
+        properties: {
+          permissions: {
+            type: 'array',
+            items: { type: 'string', enum: [...VALID_PERMISSIONS] },
+            description:
+              'Reemplazo completo. Vacío permitido; duplicados se normalizan y el resultado se ordena.',
+          },
+        },
+      },
       CreateRole: {
         type: 'object',
         additionalProperties: false,
@@ -1194,8 +1250,8 @@ export const openapi = {
           position: { type: 'integer', minimum: 0, maximum: 2147483647 },
           permissions: {
             type: 'array',
-            items: { type: 'string' },
-            description: 'Permisos iniciales vacíos en SCRUM-25.',
+            items: { type: 'string', enum: [...VALID_PERMISSIONS] },
+            description: 'Permisos del catálogo. Inicialmente vacíos; editables mediante SCRUM-26.',
           },
           createdAt: { type: 'string', format: 'date-time' },
           updatedAt: { type: 'string', format: 'date-time' },

@@ -3,10 +3,25 @@ import { BadRequestError, MethodNotAllowedError } from '../../http/errors.js';
 import { getUserId, isUuid } from '../../http/identity.js';
 import { readJson, sendJson } from '../../http/json.js';
 import { parseCreateRole } from './dtos/create-role.dto.js';
+import { parseUpdateRolePermissions } from './dtos/update-role-permissions.dto.js';
 import type { RolesService } from './roles.service.js';
 
 export class RolesController {
   constructor(private readonly service: RolesService) {}
+
+  async updatePermissions(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+    roleId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'PUT') throw new MethodNotAllowedError(['PUT']);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    if (!isUuid(roleId)) throw new BadRequestError('roleId must be a UUID');
+    const userId = getUserId(req.headers);
+    const input = parseUpdateRolePermissions(await readJson(req));
+    sendJson(res, 200, await this.service.updatePermissions(serverId, roleId, userId, input));
+  }
 
   async membershipRole(
     req: IncomingMessage,

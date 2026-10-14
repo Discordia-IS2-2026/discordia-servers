@@ -16,6 +16,22 @@ export class RolesTransactionRepository {
     return this.tx.role.findUnique({ where: { id: roleId } });
   }
 
+  findMemberRoles(serverId: string, userId: string) {
+    return this.tx.membership.findUnique({
+      where: { serverId_userId: { serverId, userId } },
+      include: {
+        roles: {
+          where: { role: { serverId } },
+          include: { role: { select: { id: true, permissions: true } } },
+        },
+      },
+    });
+  }
+
+  updatePermissions(roleId: string, permissions: readonly string[]) {
+    return this.tx.role.update({ where: { id: roleId }, data: { permissions: [...permissions] } });
+  }
+
   assign(membershipId: string, roleId: string) {
     return this.tx.membershipRole.createMany({
       data: [{ membershipId, roleId }],

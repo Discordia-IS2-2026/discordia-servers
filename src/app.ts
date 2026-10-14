@@ -85,6 +85,19 @@ export const createApp = (
         return;
       }
 
+      const rolePermissionsRoute = /^\/servers\/([^/]+)\/roles\/([^/]+)\/permissions\/?$/.exec(
+        pathname,
+      );
+      if (rolePermissionsRoute) {
+        await rolesController.updatePermissions(
+          req,
+          res,
+          rolePermissionsRoute[1],
+          rolePermissionsRoute[2],
+        );
+        return;
+      }
+
       const rolesRoute = /^\/servers\/([^/]+)\/roles\/?$/.exec(pathname);
       if (rolesRoute) {
         await rolesController.create(req, res, rolesRoute[1]);

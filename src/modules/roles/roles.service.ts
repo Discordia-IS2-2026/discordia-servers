@@ -2,12 +2,47 @@ import { ConflictError, ForbiddenError, NotFoundError } from '../../http/errors.
 import type { CreateRoleInput } from './dtos/create-role.dto.js';
 import { toRoleResponse, type RoleResponseDto } from './dtos/role-response.dto.js';
 import type { RolesRepository, RolesTransactionRepository } from './roles.repository.js';
+import type { UpdateRolePermissionsInput } from './dtos/update-role-permissions.dto.js';
+import { PERMISSION_ADMINISTRATOR } from './permissions.js';
+import { unionRolePermissions } from './role-permissions.js';
 
 // Initial permissions on newly created roles; this does not define a server default role.
 export const DEFAULT_ROLE_PERMISSIONS: readonly string[] = Object.freeze([]);
 
 export class RolesService {
   constructor(private readonly repository: RolesRepository) {}
+
+  updatePermissions(
+    serverId: string,
+    roleId: string,
+    userId: string,
+    input: UpdateRolePermissionsInput,
+  ): Promise<RoleResponseDto> {
+    return this.repository.transaction(async (repository) => {
+      const server = await repository.findServer(serverId);
+      if (!server) throw new NotFoundError('server not found');
+      const membership = await repository.findMemberRoles(serverId, userId);
+      const actorRoles = membership?.roles.map(({ role }) => role) ?? [];
+      if (
+        server.ownerId !== userId &&
+        !unionRolePermissions(actorRoles).includes(PERMISSION_ADMINISTRATOR)
+      ) {
+        throw new ForbiddenError(
+          'only the server owner or an administrator can edit role permissions',
+        );
+      }
+      const role = await repository.findRole(roleId);
+      if (!role || role.serverId !== serverId) throw new NotFoundError('role not found');
+      if (
+        actorRoles.some((assignedRole) => assignedRole.id === roleId) &&
+        role.permissions.includes(PERMISSION_ADMINISTRATOR) &&
+        !input.permissions.includes(PERMISSION_ADMINISTRATOR)
+      ) {
+        throw new ForbiddenError('cannot remove ADMINISTRATOR from your own assigned role');
+      }
+      return toRoleResponse(await repository.updatePermissions(roleId, input.permissions));
+    });
+  }
 
   private async requireOwner(
     repository: RolesTransactionRepository,
