@@ -37,10 +37,51 @@ export const openapi = {
     { name: 'Servidores' },
     { name: 'Membresías' },
     { name: 'Canales' },
+    { name: 'Roles' },
     { name: 'Invitaciones' },
     { name: 'Salud' },
   ],
   paths: {
+    '/servers/{serverId}/roles': {
+      post: {
+        tags: ['Roles'],
+        operationId: 'createRole',
+        summary: 'Crear un rol (solo owner)',
+        description:
+          'SCRUM-25: crea un rol al final del orden del servidor con permissions vacío. La autorización y la creación se ejecutan en una transacción serializable. No asigna roles, no calcula permisos efectivos y no genera eventos.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateRole' } } },
+        },
+        responses: {
+          '201': {
+            description: 'Rol creado',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Role' } } },
+          },
+          '400': errorResponse('UUID, nombre o body inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el owner puede crear roles'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '409': errorResponse('Posiciones agotadas o recurso referenciado modificado'),
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/servers/{serverId}': {
       delete: {
         tags: ['Servidores'],
@@ -1075,6 +1116,37 @@ export const openapi = {
       },
     },
     schemas: {
+      CreateRole: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name'],
+        properties: {
+          name: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 100,
+            description: 'Se aplica trim antes de validar y persistir.',
+          },
+        },
+      },
+      Role: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'serverId', 'name', 'position', 'permissions', 'createdAt', 'updatedAt'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          position: { type: 'integer', minimum: 0, maximum: 2147483647 },
+          permissions: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Permisos iniciales vacíos en SCRUM-25.',
+          },
+          createdAt: { type: 'string', format: 'date-time' },
+          updatedAt: { type: 'string', format: 'date-time' },
+        },
+      },
       CreateCategory: {
         type: 'object',
         additionalProperties: false,

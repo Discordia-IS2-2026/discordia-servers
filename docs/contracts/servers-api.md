@@ -398,6 +398,44 @@ método inválidos usan Problem Details y los códigos documentados en OpenAPI.
 Las resoluciones concurrentes se serializan: una sola transición puede
 confirmarse y los retries observan el estado ganador.
 
+## Crear rol (SCRUM-25)
+
+```http
+POST /servers/{serverId}/roles
+Content-Type: application/json
+X-User-Id: <UUID del actor>
+
+{ "name": "Moderadores" }
+```
+
+Solo `Server.ownerId` puede crear roles por ahora. Otros miembros o usuarios
+ajenos reciben `403`; servidor inexistente, `404`. Identidad ausente/inválida
+devuelve `401`. UUID, body, nombres vacíos o mayores a 100 caracteres tras trim
+y campos desconocidos devuelven `400`. Solo se permite POST (`405`, `Allow: POST`).
+Los errores usan Problem Details.
+
+Responde `201` con `{ id, serverId, name, position, permissions, createdAt, updatedAt }`.
+Los timestamps son ISO strings. El nombre se persiste con trim; el límite de 100
+sigue la convención de Categories. No se exige unicidad del nombre en esta US.
+
+`Role` tiene esos campos en PostgreSQL; `permissions` es `String[]` (`TEXT[]`),
+compatible con los identificadores de permisos por strings de check-membership.
+El conjunto inicial `DEFAULT_ROLE_PERMISSIONS` está explícitamente vacío (`[]`).
+Esto no define un rol por defecto del servidor ni modifica los permisos provisionales
+del endpoint de check-membership.
+
+La validación de owner, lectura del máximo y creación se ejecutan dentro de
+`serializableTransaction`, con retries ante conflictos. El primer rol tiene
+posición 0 y los siguientes `maxPosition + 1`, calculado solo para ese servidor.
+La posición mayor representa el final del orden; la autoridad entre roles será
+definida en futuras US. El índice `(serverId, position)` facilita consultar el orden.
+Los roles se eliminan por cascade cuando se elimina su servidor.
+
+No hay asignación a Membership, edición de permisos, reordenamiento, eliminación
+individual, ADMINISTRATOR ni MANAGE_ROLES todavía. No se genera `role.created`
+porque no hay un consumidor identificado. Roles permanece preparado en su propio
+módulo para futuras US.
+
 ## Endpoint interno de membresía
 
 Endpoint implementado para la integración con Messaging:
@@ -608,7 +646,8 @@ la operación completa hasta ocho veces en total.
 El evento contiene `serverId`, `deletedBy` y `deletedAt` (ISO), además de su ID
 y fecha de ocurrencia. Los demás servidores no se modifican.
 
-Mensajes y roles no están modelados en este repositorio. El publicador envía los
+Mensajes no están modelados en este repositorio. Roles se persisten desde SCRUM-25,
+sin asignación a miembros ni cálculo de permisos todavía. El publicador envía los
 eventos al exchange topic durable `discordia.servers` (configurable mediante
 `RABBITMQ_SERVERS_EXCHANGE`) usando el tipo como routing key. Espera publisher
 confirms, usa mensajes persistentes y exige ruteo a una cola (`mandatory`).
