@@ -59,8 +59,13 @@ export const createTimestampCursorCodec = (field: string, invalidMessage: string
   return { decode, encode };
 };
 
-export const parsePageQuery = (query: URLSearchParams, limits: PageLimits): PageQuery => {
-  if ([...query.keys()].some((key) => key !== 'limit' && key !== 'cursor')) {
+export const parsePageQuery = (
+  query: URLSearchParams,
+  limits: PageLimits,
+  extraKeys: readonly string[] = [],
+): PageQuery => {
+  const allowedKeys = ['limit', 'cursor', ...extraKeys];
+  if ([...query.keys()].some((key) => !allowedKeys.includes(key))) {
     throw new BadRequestError('query contains unknown fields');
   }
 
