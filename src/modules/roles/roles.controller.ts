@@ -8,6 +8,25 @@ import type { RolesService } from './roles.service.js';
 export class RolesController {
   constructor(private readonly service: RolesService) {}
 
+  async membershipRole(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+    membershipId: string | undefined,
+    roleId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'PUT' && req.method !== 'DELETE')
+      throw new MethodNotAllowedError(['PUT', 'DELETE']);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    if (!isUuid(membershipId)) throw new BadRequestError('membershipId must be a UUID');
+    if (!isUuid(roleId)) throw new BadRequestError('roleId must be a UUID');
+    const userId = getUserId(req.headers);
+    if (req.method === 'PUT') await this.service.assign(serverId, membershipId, roleId, userId);
+    else await this.service.remove(serverId, membershipId, roleId, userId);
+    res.writeHead(204);
+    res.end();
+  }
+
   async create(
     req: IncomingMessage,
     res: ServerResponse,

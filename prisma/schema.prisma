@@ -33,6 +33,7 @@ model Role {
   updatedAt   DateTime @updatedAt
 
   server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  memberships MembershipRole[]
 
   @@index([serverId, position])
 }
@@ -67,9 +68,21 @@ model Membership {
   joinedAt DateTime @default(now())
 
   server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  roles MembershipRole[]
 
   @@unique([serverId, userId])
   @@index([userId])
+}
+
+model MembershipRole {
+  membershipId String
+  roleId       String
+
+  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([membershipId, roleId])
+  @@index([roleId])
 }
 
 model Invitation {

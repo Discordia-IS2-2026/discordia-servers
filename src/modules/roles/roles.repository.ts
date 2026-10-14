@@ -8,6 +8,25 @@ export class RolesTransactionRepository {
     return this.tx.server.findUnique({ where: { id: serverId } });
   }
 
+  findMembership(membershipId: string) {
+    return this.tx.membership.findUnique({ where: { id: membershipId } });
+  }
+
+  findRole(roleId: string) {
+    return this.tx.role.findUnique({ where: { id: roleId } });
+  }
+
+  assign(membershipId: string, roleId: string) {
+    return this.tx.membershipRole.createMany({
+      data: [{ membershipId, roleId }],
+      skipDuplicates: true,
+    });
+  }
+
+  removeAssignment(membershipId: string, roleId: string) {
+    return this.tx.membershipRole.deleteMany({ where: { membershipId, roleId } });
+  }
+
   async maxPosition(serverId: string) {
     const { _max } = await this.tx.role.aggregate({
       where: { serverId },

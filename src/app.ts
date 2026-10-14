@@ -71,6 +71,20 @@ export const createApp = (
         return;
       }
 
+      const membershipRoleRoute = /^\/servers\/([^/]+)\/members\/([^/]+)\/roles\/([^/]+)\/?$/.exec(
+        pathname,
+      );
+      if (membershipRoleRoute) {
+        await rolesController.membershipRole(
+          req,
+          res,
+          membershipRoleRoute[1],
+          membershipRoleRoute[2],
+          membershipRoleRoute[3],
+        );
+        return;
+      }
+
       const rolesRoute = /^\/servers\/([^/]+)\/roles\/?$/.exec(pathname);
       if (rolesRoute) {
         await rolesController.create(req, res, rolesRoute[1]);

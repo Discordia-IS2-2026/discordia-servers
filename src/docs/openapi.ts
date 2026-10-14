@@ -42,6 +42,60 @@ export const openapi = {
     { name: 'Salud' },
   ],
   paths: {
+    '/servers/{serverId}/members/{membershipId}/roles/{roleId}': {
+      parameters: ['serverId', 'membershipId', 'roleId'].map((name) => ({
+        name,
+        in: 'path',
+        required: true,
+        schema: { type: 'string', format: 'uuid' },
+      })),
+      put: {
+        tags: ['Roles'],
+        operationId: 'assignMemberRole',
+        summary: 'Asignar un rol a un miembro (solo owner)',
+        description:
+          'Sin body. Idempotente: una relación existente devuelve 204 sin duplicarla. Membership y Role deben pertenecer al servidor. No emite eventos ni modifica permisos de otros módulos.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '204': { description: 'Rol asignado o relación ya existente; sin body' },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el owner puede asignar roles'),
+          '404': errorResponse(
+            'Servidor, membership o rol inexistente; incluye recursos de otro servidor',
+          ),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PUT, DELETE'] } } },
+          },
+          '409': errorResponse('Un recurso referenciado cambió durante la operación'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+      delete: {
+        tags: ['Roles'],
+        operationId: 'removeMemberRole',
+        summary: 'Quitar un rol a un miembro (solo owner)',
+        description:
+          'Sin body. Idempotente: si no existe la relación devuelve 204. Valida que Membership y Role aún existan en el servidor. Elimina exclusivamente esa asignación, no el rol ni otras asignaciones. No emite eventos.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '204': { description: 'Asignación eliminada o ya ausente; sin body' },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el owner puede quitar roles'),
+          '404': errorResponse(
+            'Servidor, membership o rol inexistente; incluye recursos de otro servidor',
+          ),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PUT, DELETE'] } } },
+          },
+          '409': errorResponse('Un recurso referenciado cambió durante la operación'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/servers/{serverId}/roles': {
       post: {
         tags: ['Roles'],
