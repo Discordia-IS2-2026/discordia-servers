@@ -16,6 +16,7 @@ src/
       index.ts            # Composition root de canales
     categories/          # Creación y listado de categorías con DTOs y autorización
     roles/                # Creación/asignación owner-only; edición owner/ADMINISTRATOR
+                          # Cálculo puro de permisos efectivos para check-membership
     outbox/               # Eventos, repositorio transaccional, worker y publicador RabbitMQ
     invitations/          # Creación, revocación, validez y autorización temporal de invitaciones
     memberships/          # Listado paginado, abandono idempotente y eventos de outbox

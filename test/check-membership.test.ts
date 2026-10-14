@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import type { PrismaClient } from '../src/generated/prisma/client.js';
 import { assertProblemDetails } from './helpers/problem-details.js';
+import { ALL_PERMISSIONS } from '../src/modules/roles/permissions.js';
 
 process.env.DATABASE_URL ??= 'postgresql://test:test@localhost:5432/test';
 process.env.RABBITMQ_URL ??= 'amqp://localhost';
@@ -14,7 +15,7 @@ const ownerId = '22222222-2222-4222-8222-222222222222';
 const channelId = '33333333-3333-4333-8333-333333333333';
 const memberId = '44444444-4444-4444-8444-444444444444';
 const outsiderId = '55555555-5555-4555-8555-555555555555';
-const PERMS = ['VIEW_CHANNEL', 'SEND_MESSAGES', 'CONNECT_VOICE'];
+const PERMS = ['VIEW_CHANNEL'];
 
 test('internal check-membership HTTP contract', async (t) => {
   let member = true;
@@ -24,6 +25,7 @@ test('internal check-membership HTTP contract', async (t) => {
   let transactions = 0;
   let channelServerId = serverId;
   let type = 'TEXT';
+  let rolePermissions: string[][] = [PERMS];
   const tx = {
     channel: {
       findUnique: async () =>
@@ -39,7 +41,11 @@ test('internal check-membership HTTP contract', async (t) => {
         member &&
         where.serverId_userId.serverId === serverId &&
         where.serverId_userId.userId === memberId
-          ? { serverId, userId: memberId }
+          ? {
+              serverId,
+              userId: memberId,
+              roles: rolePermissions.map((permissions) => ({ role: { permissions } })),
+            }
           : null,
     },
   };
@@ -62,7 +68,11 @@ test('internal check-membership HTTP contract', async (t) => {
   const base = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
   const path = `/internal/channels/${channelId}/membership`;
   const request = (userId: string) => fetch(`${base}${path}?userId=${userId}`);
-  const expectAllowed = async (userId: string, allowed: boolean) => {
+  const expectAllowed = async (
+    userId: string,
+    allowed: boolean,
+    permissions: readonly string[] = userId === ownerId ? ALL_PERMISSIONS : allowed ? PERMS : [],
+  ) => {
     const response = await request(userId);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('content-type'), 'application/json');
@@ -72,7 +82,7 @@ test('internal check-membership HTTP contract', async (t) => {
       allowed,
       serverId: channelServerId,
       channelType: type,
-      permissions: allowed ? PERMS : [],
+      permissions,
     });
   };
 
@@ -84,6 +94,32 @@ test('internal check-membership HTTP contract', async (t) => {
       await expectAllowed(outsiderId, false);
     }
   });
+  await t.test(
+    'roles determine access without implicit membership or channel-type permissions',
+    async () => {
+      for (const channelType of ['TEXT', 'VOICE']) {
+        type = channelType;
+        for (const [roles, permissions, allowed] of [
+          [[], [], false],
+          [[['SEND_MESSAGES']], ['SEND_MESSAGES'], false],
+          [[['VIEW_CHANNEL']], ['VIEW_CHANNEL'], true],
+          [
+            [
+              ['VIEW_CHANNEL', 'SEND_MESSAGES'],
+              ['SEND_MESSAGES', 'CONNECT_VOICE'],
+            ],
+            ['CONNECT_VOICE', 'SEND_MESSAGES', 'VIEW_CHANNEL'],
+            true,
+          ],
+          [[['SEND_MESSAGES'], ['ADMINISTRATOR']], ALL_PERMISSIONS, true],
+        ] as const) {
+          rolePermissions = roles.map((permissions) => [...permissions]);
+          await expectAllowed(memberId, allowed, permissions);
+        }
+      }
+      rolePermissions = [PERMS];
+    },
+  );
   await t.test('uses channel server membership and reflects membership removal', async () => {
     channelServerId = outsiderId;
     await expectAllowed(memberId, false);
@@ -225,11 +261,4 @@ test('check-membership exige x-internal-token solo si INTERNAL_SERVICE_TOKEN est
   assert.equal((await fetch(url)).status, 401);
   assert.equal((await fetch(url, { headers: { 'x-internal-token': 'mal' } })).status, 401);
   assert.equal((await fetch(url, { headers: { 'x-internal-token': 'secreto' } })).status, 200);
-});
-
-import { effectivePermissions } from '../src/modules/channels/effective-permissions.js';
-
-test('effectivePermissions: quien puede ver el canal recibe CONNECT_VOICE; quien no, nada', () => {
-  assert.ok(effectivePermissions(true).includes('CONNECT_VOICE'));
-  assert.deepEqual(effectivePermissions(false), []);
 });

@@ -118,6 +118,19 @@ test('Swagger documentation is available without database access', async (t) => 
     'boolean',
   );
   const membershipSchema = membership.responses['200'].content['application/json'].schema;
+  assert.deepEqual(
+    membershipSchema.properties.permissions.items.enum,
+    spec.components.schemas.UpdateRolePermissions.properties.permissions.items.enum,
+  );
+  assert.deepEqual(
+    membership.responses['200'].content['application/json'].examples.noViewPermission.value
+      .permissions,
+    ['SEND_MESSAGES'],
+  );
+  assert.equal(
+    membership.responses['200'].content['application/json'].examples.noViewPermission.value.allowed,
+    false,
+  );
   assert.deepEqual(membershipSchema.required, [
     'allowed',
     'serverId',

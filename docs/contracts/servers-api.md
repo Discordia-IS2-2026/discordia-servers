@@ -421,8 +421,8 @@ sigue la convención de Categories. No se exige unicidad del nombre en esta US.
 `Role` tiene esos campos en PostgreSQL; `permissions` es `String[]` (`TEXT[]`),
 compatible con los identificadores de permisos por strings de check-membership.
 El conjunto inicial `DEFAULT_ROLE_PERMISSIONS` está explícitamente vacío (`[]`).
-Esto no define un rol por defecto del servidor ni modifica los permisos provisionales
-del endpoint de check-membership.
+Esto no define un rol por defecto del servidor. Un rol vacío no aporta permisos
+a check-membership.
 
 La validación de owner, lectura del máximo y creación se ejecutan dentro de
 `serializableTransaction`, con retries ante conflictos. El primer rol tiene
@@ -474,10 +474,12 @@ Los permisos derivados son la unión de los permisos de los roles asignados.
 `roles: { include: { role: true } }` y pasar sus roles a este helper. Quitar un rol
 conserva un permiso si otro rol todavía lo concede. Sin roles, la unión es `[]`.
 
-Esta US persiste la fuente de permisos; aún no conecta el cálculo con Channels,
-Voice ni Bans, ni cambia los permisos provisionales de check-membership. No hay
+La asignación persiste la fuente de permisos; check-membership ya consulta estos
+roles actuales. Aún no hay integración completa con consumidores Voice/Messaging
+ni con Bans. No hay
 MANAGE_ROLES, overrides, jerarquía avanzada ni rol por defecto. ADMINISTRATOR
-solo amplía la autorización de edición de permisos descrita en SCRUM-26.
+habilita la edición de permisos descrita en SCRUM-26 y concede todo el catálogo
+en check-membership. Creación y asignación de roles siguen siendo owner-only.
 No se emiten eventos Outbox: invalidación de permisos/sesiones deberá definirse
 cuando se integren los consumidores reales.
 
@@ -499,8 +501,8 @@ y el resultado se ordena, como hace el helper de unión de permisos.
 El catálogo `VALID_PERMISSIONS` vive en `src/modules/roles/permissions.ts`:
 ADMINISTRATOR, VIEW_CHANNEL, SEND_MESSAGES y CONNECT_VOICE. Los nombres son
 exactos y case-sensitive; no se aceptan strings arbitrarios ni campos extra.
-Los identificadores provisionales de Voice se importan del mismo catálogo,
-conservando su comportamiento actual. La migración agrega el CHECK PostgreSQL
+Check-membership usa el mismo catálogo para los permisos de canales y voz,
+sin filtrar por tipo de canal. La migración agrega el CHECK PostgreSQL
 `Role_permissions_valid`, específico de SQL y no representado por Prisma:
 también rechaza strings desconocidos al escribir directamente en la DB.
 Ampliar el catálogo requiere actualizar código, contrato y constraint mediante
@@ -532,10 +534,11 @@ método incorrecto `405` (`Allow: PUT`), body demasiado grande `413`, content-ty
 incorrecto `415`, error inesperado `500` genérico. Un cambio de FK se maneja
 con el `409` existente del handler HTTP.
 
-No modifica autorización de creación/asignación, Channels, Voice ni Bans;
+La edición no modifica autorización de creación/asignación, Voice ni Bans;
 no implementa MANAGE_ROLES, BAN_MEMBERS, overrides, invalidación de sesiones/cache
 ni eventos Outbox. La aplicación inmediata en esta US se refiere a permisos
-derivados desde roles actuales y a la autorización de este endpoint.
+derivados desde roles actuales, a la autorización de este endpoint y a las
+siguientes consultas de check-membership. No invalida conexiones existentes.
 
 ## Endpoint interno de membresía
 
@@ -556,19 +559,33 @@ Respuesta permitida:
 }
 ```
 
-Devuelve `200` con `allowed: true` si el usuario es propietario o miembro del
-servidor al que pertenece el canal. Para usuarios ajenos devuelve `200` con
-`allowed: false`. En ambos casos incluye `serverId`, el servidor al que pertenece
-el canal: Messaging lo agrega a sus eventos de mensajes y lo trata como opcional,
-así que el campo es aditivo. También incluye `channelType` (`TEXT` | `VOICE`), contrato v2
-aditivo que usa Voice para exigir que el canal sea de voz, y `permissions`, los permisos
-efectivos del usuario en el canal (`[]` si `allowed` es `false`). Voice exige `CONNECT_VOICE`
-para unirse. La lógica vive en `src/modules/channels/effective-permissions.ts` y hoy es
-provisoria (miembros y dueños reciben el conjunto básico) hasta que existan roles: al
-implementarlos solo cambia esa función. Consulta la membresía actual sin caché, con
-`Cache-Control: private, no-store`. Comparte la regla de acceso de las consultas
-públicas de canales. Aplica a `TEXT` y `VOICE`; no comprueba permisos de envío de
-mensajes ni garantiza acceso futuro después de una baja o eliminación.
+Devuelve permisos efectivos reales leyendo ownership, Membership, MembershipRole
+y Role.permissions dentro de la misma transacción serializable. Incluye siempre
+`serverId` y `channelType` (`TEXT` | `VOICE`) del canal consultado.
+
+- Owner: todos los permisos del catálogo, aun sin Membership.
+- Miembro con ADMINISTRATOR en cualquiera de sus roles: todo el catálogo.
+- Miembro común: unión sin duplicados de los permisos de sus roles.
+- Miembro sin roles o usuario sin Membership: `permissions: []`.
+
+`allowed` significa exactamente `permissions.includes('VIEW_CHANNEL')`. Por ejemplo,
+`permissions: ['SEND_MESSAGES']` devuelve `allowed: false`, conservando ese permiso
+en la respuesta. No hay permisos implícitos por pertenencia. Los miembros sin roles
+pierden acceso por este endpoint intencionalmente; el rol por defecto queda para una
+US posterior. No se filtra SEND_MESSAGES ni CONNECT_VOICE según el tipo de canal.
+
+El helper puro vive en `src/modules/roles/effective-permissions.ts`, reutiliza
+unionRolePermissions y ALL_PERMISSIONS derivado de VALID_PERMISSIONS. Las queries
+de ChannelsRepository se acotan por serverId y userId y filtran roles del mismo
+servidor. No consulta Users ni usa caché: `Cache-Control: private, no-store`.
+Editar Role.permissions o quitar una asignación se refleja en el siguiente check
+sin copiar permisos a Membership/MembershipRole ni producir eventos Outbox.
+
+La forma del contrato v2 no cambia, pero sí su semántica: antes Membership bastaba
+para allowed=true; ahora se requiere VIEW_CHANNEL. No hay overrides por canal ni
+categoría; la unión es a nivel servidor. Los GET públicos de canales/categorías
+conservan sus reglas de pertenencia actuales; filtrarlos por permisos es otro alcance.
+No se invalidan sesiones existentes ni se garantiza autorización futura.
 
 `channelId` y `userId` deben ser UUID. `userId` debe aparecer exactamente una vez;
 no se aceptan parámetros adicionales. No requiere cuerpo ni `X-User-Id`: el
@@ -583,6 +600,9 @@ Errores mediante las abstracciones HTTP compartidas y Problem Details:
 
 Messaging debe habilitar el acceso únicamente ante `200` con `allowed: true`.
 Un timeout o error no equivale a una autorización.
+Además, cada consumidor deberá exigir el permiso de su operación: SEND_MESSAGES
+para enviar; para voz, allowed=true, channelType=VOICE y CONNECT_VOICE. Esta US
+no modifica Messaging ni Voice ni confirma que ya hagan esas comprobaciones.
 
 **Autenticación pendiente:** todavía no se autentica al servicio llamante. El
 prefijo `/internal` no impone aislamiento por sí solo. Este endpoint debe

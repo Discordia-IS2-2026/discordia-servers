@@ -71,7 +71,10 @@ implementan notificaciones en tiempo real ni pantallas web/mobile aquí.
 
 La consulta requiere `X-User-Id`. El propietario y los miembros actuales
 del servidor pueden consultar todos sus canales. Solo el propietario puede
-crearlos; todavía no existen roles ni restricciones de visibilidad por canal.
+crearlos. Este listado mantiene la regla de pertenencia y no filtra por roles.
+El endpoint interno check-membership sí calcula permisos reales desde roles:
+allowed exige VIEW_CHANNEL, y miembros sin roles reciben permissions=[] y
+allowed=false. No hay overrides de visibilidad por canal.
 Un canal creado queda disponible en la siguiente consulta, sin suscripción
 ni actualización automática. Las respuestas usan `Cache-Control: private, no-store`.
 
