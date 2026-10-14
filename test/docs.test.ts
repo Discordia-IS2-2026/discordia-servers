@@ -51,8 +51,22 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/ownership-transfers/{transferId}/accept',
     '/servers/{serverId}/ownership-transfers/{transferId}/cancel',
     '/servers/{serverId}/ownership-transfers/{transferId}/reject',
+    '/servers/{serverId}/roles',
   ]);
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
+  const createRole = spec.paths['/servers/{serverId}/roles'].post;
+  assert.equal(createRole.operationId, 'createRole');
+  assert.equal(
+    createRole.responses['201'].content['application/json'].schema.$ref,
+    '#/components/schemas/Role',
+  );
+  assert.deepEqual(spec.components.schemas.CreateRole.required, ['name']);
+  assert.equal(spec.components.schemas.CreateRole.additionalProperties, false);
+  assert.equal(spec.components.schemas.CreateRole.properties.name.maxLength, 100);
+  assert.equal(spec.components.schemas.Role.properties.permissions.items.type, 'string');
+  for (const status of ['400', '401', '403', '404', '405', '409', '500']) {
+    assert.ok(createRole.responses[status].content['application/problem+json']);
+  }
   assert.ok(spec.paths['/servers/{serverId}/categories'].get.responses['200']);
   assert.ok(spec.paths['/servers/{serverId}/categories'].post.responses['201']);
   assert.ok(spec.paths['/servers/{serverId}/categories/{categoryId}'].patch.responses['200']);
