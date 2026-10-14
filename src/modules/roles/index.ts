@@ -1,0 +1,7 @@
+import type { PrismaClient } from '../../generated/prisma/client.js';
+import { RolesController } from './roles.controller.js';
+import { RolesRepository } from './roles.repository.js';
+import { RolesService } from './roles.service.js';
+
+export const createRolesController = (db: PrismaClient): RolesController =>
+  new RolesController(new RolesService(new RolesRepository(db)));
