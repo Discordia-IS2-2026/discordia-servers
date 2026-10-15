@@ -42,6 +42,7 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/bans',
     '/servers/{serverId}/bans/{userId}',
     '/servers/{serverId}/categories',
+    '/servers/{serverId}/categories/{categoryId}',
     '/servers/{serverId}/channels',
     '/servers/{serverId}/channels/{channelId}',
     '/servers/{serverId}/invites',
@@ -56,6 +57,11 @@ test('Swagger documentation is available without database access', async (t) => 
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
   assert.ok(spec.paths['/servers/{serverId}/categories'].get.responses['200']);
   assert.ok(spec.paths['/servers/{serverId}/categories'].post.responses['201']);
+  assert.ok(spec.paths['/servers/{serverId}/categories/{categoryId}'].patch.responses['200']);
+  assert.ok(spec.paths['/servers/{serverId}/categories/{categoryId}'].patch.responses['403']);
+  assert.deepEqual(spec.components.schemas.UpdateCategory.required, ['position']);
+  assert.equal(spec.components.schemas.UpdateCategory.properties.position.minimum, 0);
+  assert.equal(spec.components.schemas.UpdateChannel.properties.position.minimum, 0);
   assert.equal(spec.components.schemas.UpdateChannel.properties.categoryId.nullable, true);
   assert.deepEqual(
     spec.paths['/servers/{serverId}/channels/{channelId}'].patch.requestBody.content[
@@ -69,6 +75,13 @@ test('Swagger documentation is available without database access', async (t) => 
     membership.responses['200'].content['application/json'].schema.properties.allowed.type,
     'boolean',
   );
+  const membershipSchema = membership.responses['200'].content['application/json'].schema;
+  assert.deepEqual(membershipSchema.required, ['allowed', 'serverId']);
+  assert.deepEqual(membershipSchema.properties.serverId, {
+    type: 'string',
+    format: 'uuid',
+    description: 'Servidor al que pertenece el canal.',
+  });
   assert.deepEqual(membership.security, []);
   for (const status of ['400', '404', '405', '500']) {
     assert.ok(membership.responses[status].content['application/problem+json']);
