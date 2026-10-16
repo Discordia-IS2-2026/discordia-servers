@@ -484,8 +484,6 @@ segunda barrera con `requireStaff()`. Un `X-User-Role` ausente o distinto de
 con `Allow: GET`. La respuesta lleva `Cache-Control: private, no-store`. Es una
 lectura pura: no modifica datos ni genera eventos.
 
----
-
 ### Transferir ownership
 
 ```http
