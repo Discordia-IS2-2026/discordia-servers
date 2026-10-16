@@ -2,7 +2,7 @@ import { ALL_PERMISSIONS, PERMISSION_ADMINISTRATOR } from './permissions.js';
 import { unionRolePermissions } from './role-permissions.js';
 
 // The caller reads current membership/roles. No membership means no roles here.
-// These are server-wide permissions; consumers must also check channelType.
+// Server-wide base before channel overrides; consumers must also check channelType.
 export const effectivePermissions = ({
   isOwner,
   roles,

@@ -4,11 +4,45 @@ import { getUserId, isUuid } from '../../http/identity.js';
 import { readJson, sendJson } from '../../http/json.js';
 import type { ChannelsService } from './channels.service.js';
 import { parseCheckMembership } from './dtos/check-membership.dto.js';
+import { parseChannelRolePermissions } from './dtos/channel-role-permissions.dto.js';
 import { parseCreateChannel } from './dtos/create-channel.dto.js';
 import { parseUpdateChannel } from './dtos/update-channel.dto.js';
 
 export class ChannelsController {
   constructor(private readonly service: ChannelsService) {}
+
+  async rolePermissions(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+    channelId: string | undefined,
+    roleId: string | undefined,
+  ): Promise<void> {
+    if (!['GET', 'PUT', 'DELETE'].includes(req.method ?? ''))
+      throw new MethodNotAllowedError(['GET', 'PUT', 'DELETE']);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    if (!isUuid(channelId)) throw new BadRequestError('channelId must be a UUID');
+    if (!isUuid(roleId)) throw new BadRequestError('roleId must be a UUID');
+    const userId = getUserId(req.headers);
+    if (req.method === 'GET')
+      sendJson(
+        res,
+        200,
+        await this.service.getRolePermissions(serverId, channelId, roleId, userId),
+      );
+    else if (req.method === 'PUT') {
+      const input = parseChannelRolePermissions(await readJson(req));
+      sendJson(
+        res,
+        200,
+        await this.service.putRolePermissions(serverId, channelId, roleId, userId, input),
+      );
+    } else {
+      await this.service.deleteRolePermissions(serverId, channelId, roleId, userId);
+      res.writeHead(204);
+      res.end();
+    }
+  }
 
   async checkMembership(
     req: IncomingMessage,

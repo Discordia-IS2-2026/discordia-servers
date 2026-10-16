@@ -13,7 +13,7 @@ export interface CheckMembershipResponseDto {
   serverId: string;
   /*tipo del canal; Voice exige 'VOICE'. */
   channelType: 'TEXT' | 'VOICE';
-  /* Permisos derivados de roles; pueden existir aunque falte VIEW_CHANNEL. */
+  /* Permisos base + overrides de este canal; pueden existir sin VIEW_CHANNEL. */
   permissions: string[];
 }
 

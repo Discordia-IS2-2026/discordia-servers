@@ -25,6 +25,40 @@ export class ChannelsTransactionRepository {
     return this.tx.channel.findUnique({ where: { id: channelId } });
   }
 
+  findRole(roleId: string) {
+    return this.tx.role.findUnique({ where: { id: roleId } });
+  }
+
+  findChannelRolePermissions(channelId: string, serverId: string, roleIds: readonly string[]) {
+    return this.tx.channelRolePermission.findMany({
+      where: { channelId, serverId, roleId: { in: [...roleIds] } },
+      select: { allow: true, deny: true },
+    });
+  }
+
+  findRolePermissionOverride(channelId: string, roleId: string) {
+    return this.tx.channelRolePermission.findUnique({
+      where: { channelId_roleId: { channelId, roleId } },
+    });
+  }
+
+  putRolePermissionOverride(
+    channelId: string,
+    roleId: string,
+    serverId: string,
+    input: { allow: string[]; deny: string[] },
+  ) {
+    return this.tx.channelRolePermission.upsert({
+      where: { channelId_roleId: { channelId, roleId } },
+      create: { channelId, roleId, serverId, ...input },
+      update: input,
+    });
+  }
+
+  deleteRolePermissionOverride(channelId: string, roleId: string) {
+    return this.tx.channelRolePermission.deleteMany({ where: { channelId, roleId } });
+  }
+
   findMembership(serverId: string, userId: string) {
     return this.tx.membership.findUnique({ where: { serverId_userId: { serverId, userId } } });
   }
@@ -35,7 +69,7 @@ export class ChannelsTransactionRepository {
       include: {
         roles: {
           where: { role: { serverId } },
-          include: { role: { select: { permissions: true } } },
+          include: { role: { select: { id: true, permissions: true } } },
         },
       },
     });
