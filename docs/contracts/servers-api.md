@@ -568,6 +568,52 @@ en `discordia-docs` con los consumidores.
 
 La llamada es síncrona porque se necesita una respuesta inmediata antes de habilitar la conexión realtime.
 
+## Endpoint interno de validación de menciones
+
+Endpoint previsto para la integración con Messaging (US de menciones — CA1):
+
+```http
+GET /internal/servers/{serverId}/mentions?userIds={csv}
+```
+
+Respuesta permitida:
+
+```json
+{
+  "userIds": ["11111111-1111-4111-8111-111111111111"]
+}
+```
+
+Devuelve la **intersección** entre los `userIds` pedidos y los miembros reales del
+servidor: los ids que no son miembros (o no existen) se filtran. El owner también
+califica porque tiene su propia `Membership`. Consulta la membresía actual sin
+caché, con `Cache-Control: private, no-store`.
+
+`serverId` debe ser UUID y `userIds` es una lista separada por comas de UUID; se
+deduplica y no se admiten parámetros adicionales. No requiere cuerpo ni
+`X-User-Id`: es una consulta interna, no una operación del usuario autenticado.
+
+Errores mediante las abstracciones HTTP compartidas y Problem Details:
+
+- `400`: `serverId`, `userIds` o query inválidos.
+- `404`: servidor inexistente.
+- `405`: método distinto de GET, con `Allow: GET`.
+- `500`: error interno, sin exponer detalles de persistencia.
+
+Messaging lo llama al enviar un mensaje para validar los tokens `<@userId>` del
+`content` antes de publicarlos como `mentions` (ver
+`discordia-messaging/docs/contracts/mensajeria.contract.md`). La validación es
+**fail-soft**: ante timeout o error, Messaging persiste el mensaje con `mentions`
+vacío en lugar de fallar el envío.
+
+Es el **punto de extensión para roles y `@everyone`**: cuando exista el épico de
+roles, este mismo endpoint expandirá `<@&roleId>` y `@everyone` al conjunto de
+usuarios notificados, sin cambiar el contrato de Messaging.
+
+**Autenticación pendiente:** igual que el endpoint de membresía, todavía no se
+autentica al servicio llamante; debe restringirse a la red interna y excluirse del
+Gateway público.
+
 ## Eventos de dominio iniciales
 
 Las operaciones de negocio persisten estos eventos en `OutboxEvent`. El relay
