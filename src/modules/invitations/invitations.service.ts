@@ -149,7 +149,7 @@ export class InvitationsService {
 
       const existingMembership = await repository.findMembership(invitation.serverId, userId);
       if (existingMembership) {
-        if (await this.banChecker.isBanned(userId, invitation.serverId)) {
+        if (await this.banChecker.isBanned(userId, invitation.serverId, repository)) {
           throw new ForbiddenError('user is banned from this server');
         }
         return { serverId: invitation.serverId, alreadyMember: true };
@@ -158,7 +158,7 @@ export class InvitationsService {
       if (!isInvitationActive(invitation, this.now())) {
         throw new NotFoundError('invitation is invalid or unavailable');
       }
-      if (await this.banChecker.isBanned(userId, invitation.serverId)) {
+      if (await this.banChecker.isBanned(userId, invitation.serverId, repository)) {
         throw new ForbiddenError('user is banned from this server');
       }
 

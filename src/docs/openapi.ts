@@ -1,8 +1,15 @@
 import { SERVER_NAME_MAX_LENGTH } from '../modules/servers/servers.constants.js';
+import { MAX_BAN_REASON_LENGTH } from '../modules/bans/dtos/create-ban.dto.js';
+import { DEFAULT_BANS_LIMIT, MAX_BANS_LIMIT } from '../modules/bans/dtos/list-bans.dto.js';
 import {
   DEFAULT_MEMBERS_LIMIT,
   MAX_MEMBERS_LIMIT,
 } from '../modules/memberships/dtos/list-members.dto.js';
+import {
+  DEFAULT_STAFF_SERVERS_LIMIT,
+  MAX_STAFF_SERVERS_LIMIT,
+  MAX_STAFF_SERVERS_QUERY_LENGTH,
+} from '../modules/staff/dtos/list-staff-servers.dto.js';
 
 const errorResponse = (description: string) => ({
   description,
@@ -36,11 +43,71 @@ export const openapi = {
   tags: [
     { name: 'Servidores' },
     { name: 'Membresías' },
+    { name: 'Baneos' },
     { name: 'Canales' },
     { name: 'Invitaciones' },
     { name: 'Salud' },
+    { name: 'Staff' },
   ],
   paths: {
+    '/staff/servers': {
+      get: {
+        tags: ['Staff'],
+        operationId: 'listPlatformServers',
+        summary: 'Listar todos los servidores de la plataforma (solo staff)',
+        description:
+          'Requiere X-User-Role: staff. El Gateway ya exige el rol en /staff/*; el servicio lo vuelve a validar como segunda barrera. Ordenado de forma estable por createdAt descendente e id descendente. memberCount se calcula en la misma consulta. status vale siempre active hasta que SCRUM-84 agregue la columna.',
+        security: [{ MockUserRole: [] }],
+        parameters: [
+          {
+            name: 'q',
+            in: 'query',
+            required: false,
+            description:
+              'Filtra por nombre que contenga el texto, sin distinguir mayúsculas. Se recortan espacios; vacío equivale a no filtrar. Los caracteres % y _ se buscan literalmente.',
+            schema: { type: 'string', maxLength: MAX_STAFF_SERVERS_QUERY_LENGTH },
+          },
+          {
+            name: 'limit',
+            in: 'query',
+            required: false,
+            description: `Cantidad de servidores por página. Por defecto ${DEFAULT_STAFF_SERVERS_LIMIT}; máximo ${MAX_STAFF_SERVERS_LIMIT}.`,
+            schema: {
+              type: 'integer',
+              minimum: 1,
+              maximum: MAX_STAFF_SERVERS_LIMIT,
+              default: DEFAULT_STAFF_SERVERS_LIMIT,
+            },
+          },
+          {
+            name: 'cursor',
+            in: 'query',
+            required: false,
+            description:
+              'Cursor opaco nextCursor devuelto por la página anterior. Debe reenviarse con el mismo q.',
+            schema: { type: 'string', minLength: 1 },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Página de servidores de la plataforma',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/StaffServerList' } },
+            },
+          },
+          '400': errorResponse('q, limit, cursor o query inválidos'),
+          '403': errorResponse('X-User-Role ausente o distinto de staff'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/servers/{serverId}': {
       delete: {
         tags: ['Servidores'],
@@ -459,6 +526,151 @@ export const openapi = {
           '405': {
             ...errorResponse('Método no permitido'),
             headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/bans': {
+      get: {
+        tags: ['Baneos'],
+        operationId: 'listServerBans',
+        summary: 'Listar baneos de un servidor',
+        description:
+          'Requiere permiso para ver baneos. Mientras no existan roles solo el owner lo tiene (OwnerOnlyBanPermissionChecker). Ordenado de forma estable por createdAt e id.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'limit',
+            in: 'query',
+            required: false,
+            description: `Cantidad de baneos por página. Por defecto ${DEFAULT_BANS_LIMIT}; máximo ${MAX_BANS_LIMIT}.`,
+            schema: {
+              type: 'integer',
+              minimum: 1,
+              maximum: MAX_BANS_LIMIT,
+              default: DEFAULT_BANS_LIMIT,
+            },
+          },
+          {
+            name: 'cursor',
+            in: 'query',
+            required: false,
+            description: 'Cursor opaco nextCursor devuelto por la página anterior.',
+            schema: { type: 'string', minLength: 1 },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Página de baneos del servidor',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/BanList' } },
+            },
+          },
+          '400': errorResponse('UUID, limit, cursor o query inválidos'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '403': errorResponse('Sin permiso para ver los baneos del servidor'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, POST'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+      post: {
+        tags: ['Baneos'],
+        operationId: 'banServerMember',
+        summary: 'Banear a un usuario del servidor',
+        description:
+          'Requiere permiso de moderación; mientras no existan roles solo el owner lo tiene. Nadie puede banearse a sí mismo (400) y el owner no puede ser baneado (409). En una transacción serializable crea el ServerBan, elimina la Membership si existe, cancela la transferencia de ownership PENDING hacia el usuario y registra membership.revoked con reason BANNED (solo si existía Membership). Mientras el ban exista, el usuario no puede unirse con ninguna invitación. Es idempotente: si el usuario ya estaba baneado devuelve 200 con el ban existente, sin efectos ni eventos.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/CreateBan' },
+              examples: {
+                withReason: {
+                  value: { userId: '22222222-2222-4222-8222-222222222222', reason: 'spam' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Ban creado',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Ban' } } },
+          },
+          '200': {
+            description: 'El usuario ya estaba baneado; se devuelve el ban existente sin cambios',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Ban' } } },
+          },
+          '400': errorResponse('UUID, cuerpo inválido o intento de auto-ban'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '403': errorResponse('Sin permiso para banear en el servidor'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, POST'] } } },
+          },
+          '409': errorResponse('El owner del servidor no puede ser baneado'),
+          '413': errorResponse('Cuerpo demasiado grande'),
+          '415': errorResponse('Content-Type distinto de application/json'),
+          '500': errorResponse('Error interno; se revierte la transacción'),
+        },
+      },
+    },
+    '/servers/{serverId}/bans/{userId}': {
+      delete: {
+        tags: ['Baneos'],
+        operationId: 'revokeServerBan',
+        summary: 'Revocar el baneo de un usuario',
+        description:
+          'Requiere permiso de moderación; mientras no existan roles solo el owner lo tiene. Elimina el ServerBan: el usuario puede volver a unirse con una invitación válida, pero no se lo re-agrega automáticamente. No genera eventos.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'userId',
+            in: 'path',
+            required: true,
+            description: 'Usuario baneado.',
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '204': { description: 'Ban revocado' },
+          '400': errorResponse('serverId o userId inválidos'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '403': errorResponse('Sin permiso para revocar baneos en el servidor'),
+          '404': errorResponse('Servidor inexistente o el usuario no está baneado'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['DELETE'] } } },
           },
           '500': errorResponse('Error interno'),
         },
@@ -969,7 +1181,7 @@ export const openapi = {
         operationId: 'joinServerByInvitation',
         summary: 'Unirse a un servidor mediante una invitación',
         description:
-          'Bloquea únicamente la invitación consumida, valida su disponibilidad y crea atómicamente la Membership, el incremento de uses y membership.added. Repetir el join de un miembro existente devuelve alreadyMember=true sin consumir otro uso, incluso si luego la invitación expiró, fue revocada o se agotó. Los bans prevalecen; la implementación actual de ServerBanChecker nunca bloquea y es temporal.',
+          'Bloquea únicamente la invitación consumida, valida su disponibilidad y crea atómicamente la Membership, el incremento de uses y membership.added. Repetir el join de un miembro existente devuelve alreadyMember=true sin consumir otro uso, incluso si luego la invitación expiró, fue revocada o se agotó. Los bans prevalecen: un usuario con ServerBan recibe 403 con cualquier invitación, sin crear Membership ni consumir uses. El ban se consulta dentro de la misma transacción serializable del join, por lo que un ban concurrente nunca deja al usuario adentro.',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -1051,6 +1263,12 @@ export const openapi = {
         in: 'header',
         name: 'X-User-Id',
         description: 'Ingresar el UUID del owner del servidor. Identidad mock temporal.',
+      },
+      MockUserRole: {
+        type: 'apiKey',
+        in: 'header',
+        name: 'X-User-Role',
+        description: 'Rol global inyectado por el Gateway desde el JWT. Ingresar staff.',
       },
     },
     schemas: {
@@ -1326,6 +1544,83 @@ export const openapi = {
           },
         },
       },
+      CreateBan: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['userId'],
+        properties: {
+          userId: { type: 'string', format: 'uuid' },
+          reason: {
+            type: 'string',
+            nullable: true,
+            maxLength: MAX_BAN_REASON_LENGTH,
+            description: 'Se recortan espacios; vacío equivale a null.',
+          },
+        },
+      },
+      Ban: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'serverId', 'userId', 'bannedBy', 'reason', 'createdAt'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          userId: { type: 'string', format: 'uuid' },
+          bannedBy: { type: 'string', format: 'uuid' },
+          reason: { type: 'string', nullable: true },
+          createdAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      BanList: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['data', 'nextCursor'],
+        properties: {
+          data: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/Ban' },
+          },
+          nextCursor: {
+            type: 'string',
+            nullable: true,
+            description: 'Cursor opaco para solicitar la página siguiente; null al finalizar.',
+          },
+        },
+      },
+      StaffServer: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'name', 'iconUrl', 'ownerId', 'memberCount', 'createdAt', 'status'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          iconUrl: { type: 'string', nullable: true },
+          ownerId: { type: 'string', format: 'uuid' },
+          memberCount: { type: 'integer', minimum: 0 },
+          createdAt: { type: 'string', format: 'date-time' },
+          status: {
+            type: 'string',
+            enum: ['active'],
+            description: 'Temporalmente siempre active; SCRUM-84 agrega el estado real.',
+          },
+        },
+      },
+      StaffServerList: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['data', 'nextCursor'],
+        properties: {
+          data: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/StaffServer' },
+          },
+          nextCursor: {
+            type: 'string',
+            nullable: true,
+            description: 'Cursor opaco para solicitar la página siguiente; null al finalizar.',
+          },
+        },
+      },
       MembershipRevokedEvent: {
         type: 'object',
         additionalProperties: false,
@@ -1346,7 +1641,11 @@ export const openapi = {
           serverId: { type: 'string', format: 'uuid' },
           userId: { type: 'string', format: 'uuid' },
           revokedAt: { type: 'string', format: 'date-time' },
-          reason: { type: 'string', enum: ['LEFT'] },
+          reason: {
+            type: 'string',
+            enum: ['LEFT', 'BANNED'],
+            description: 'LEFT: el usuario abandonó el servidor. BANNED: fue baneado.',
+          },
         },
       },
       OwnershipTransferredEvent: {

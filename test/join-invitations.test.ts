@@ -143,3 +143,71 @@ test('POST invitation join HTTP contract', async (t) => {
     instance: path,
   });
 });
+
+test('default ban checker reads ServerBan through the join transaction', async (t) => {
+  let uses = 0;
+  const createdMemberships: unknown[] = [];
+  const banQueries: unknown[] = [];
+  const tx = {
+    invitation: {
+      findUnique: async () => ({
+        id: invitationId,
+        serverId,
+        code,
+        createdBy: userId,
+        expiresAt: null,
+        maxUses: 5,
+        uses,
+        revokedAt: null,
+        createdAt: joinedAt,
+      }),
+      update: async () => {
+        uses++;
+      },
+    },
+    membership: {
+      findUnique: async () => null,
+      createMany: async (query: unknown) => {
+        createdMemberships.push(query);
+        return { count: 1 };
+      },
+    },
+    serverBan: {
+      findUnique: async (query: { where: { serverId_userId: { userId: string } } }) => {
+        banQueries.push(query);
+        return query.where.serverId_userId.userId === otherUserId ? { id: invitationId } : null;
+      },
+    },
+  };
+  // Solo el cliente transaccional expone serverBan: una consulta fuera de la transacción fallaría.
+  const db = {
+    $transaction: async (work: (transaction: typeof tx) => unknown) => work(tx),
+  } as unknown as PrismaClient;
+  const app = createApp(db);
+  app.listen(0, '127.0.0.1');
+  await once(app, 'listening');
+  t.after(
+    () =>
+      new Promise<void>((resolve, reject) =>
+        app.close((error) => (error ? reject(error) : resolve())),
+      ),
+  );
+  const path = `/invites/${code}/join`;
+  const response = await fetch(`http://127.0.0.1:${(app.address() as AddressInfo).port}${path}`, {
+    method: 'POST',
+    headers: { 'x-user-id': otherUserId },
+  });
+  await assertProblemDetails(response, {
+    status: 403,
+    detail: 'user is banned from this server',
+    instance: path,
+  });
+  assert.deepEqual(banQueries, [
+    {
+      where: { serverId_userId: { serverId, userId: otherUserId } },
+      select: { id: true },
+    },
+  ]);
+  assert.equal(uses, 0);
+  assert.deepEqual(createdMemberships, []);
+});

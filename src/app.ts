@@ -7,6 +7,7 @@ import { requestPathname } from './http/problem-details.js';
 import { withHttpHandling } from './http/request-handler.js';
 import { prisma } from './infra/database/prisma.js';
 import { loggerFor } from './logging/logger.js';
+import { createBansController, type BansDependencies } from './modules/bans/index.js';
 import { createChannelsController } from './modules/channels/index.js';
 import { createCategoriesController } from './modules/categories/index.js';
 import {
@@ -15,6 +16,7 @@ import {
 } from './modules/invitations/index.js';
 import { createServersController } from './modules/servers/index.js';
 import { createOwnershipController } from './modules/ownership/index.js';
+import { createStaffController } from './modules/staff/index.js';
 import { createMembershipsController } from './modules/memberships/index.js';
 import { config } from './config/index.js';
 import { issueSubscription, type RevocationCheck } from './realtime/protocol.js';
@@ -24,6 +26,7 @@ const logger = loggerFor('http');
 export const createApp = (
   db = prisma,
   invitationDependencies: InvitationsDependencies = {},
+  banDependencies: BansDependencies = {},
   realtimeDependencies: { secret?: string; isRevoked?: RevocationCheck } = {},
 ): http.Server => {
   const channelsController = createChannelsController(db);
@@ -32,6 +35,8 @@ export const createApp = (
   const serversController = createServersController(db);
   const ownershipController = createOwnershipController(db);
   const membershipsController = createMembershipsController(db);
+  const bansController = createBansController(db, banDependencies);
+  const staffController = createStaffController(db);
 
   return http.createServer(
     withHttpHandling(async (req, res) => {
@@ -63,6 +68,11 @@ export const createApp = (
         return;
       }
 
+      if (/^\/staff\/servers\/?$/.test(pathname)) {
+        await staffController.listServers(req, res);
+        return;
+      }
+
       if (/^\/ownership-transfers\/me\/?$/.test(pathname)) {
         await ownershipController.listCurrentUserPending(req, res);
         return;
@@ -82,6 +92,19 @@ export const createApp = (
       const serverMembersRoute = /^\/servers\/([^/]+)\/members\/?$/.exec(pathname);
       if (serverMembersRoute) {
         await membershipsController.list(req, res, serverMembersRoute[1]);
+        return;
+      }
+
+      const serverBanRoute = /^\/servers\/([^/]+)\/bans\/([^/]+)\/?$/.exec(pathname);
+      if (serverBanRoute) {
+        await bansController.revoke(req, res, serverBanRoute[1], serverBanRoute[2]);
+        return;
+      }
+
+      const serverBansRoute = /^\/servers\/([^/]+)\/bans\/?$/.exec(pathname);
+      if (serverBansRoute) {
+        if (req.method === 'GET') await bansController.list(req, res, serverBansRoute[1]);
+        else await bansController.create(req, res, serverBansRoute[1]);
         return;
       }
 

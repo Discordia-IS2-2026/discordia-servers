@@ -20,6 +20,7 @@ model Server {
   channels    Channel[]
   categories  Category[]
   ownershipTransfers OwnershipTransfer[]
+  bans               ServerBan[]
 }
 
 enum OwnershipTransferStatus {
@@ -55,6 +56,20 @@ model Membership {
 
   @@unique([serverId, userId])
   @@index([userId])
+}
+
+model ServerBan {
+  id        String   @id @default(uuid())
+  serverId  String
+  userId    String
+  bannedBy  String
+  reason    String?  @db.VarChar(512)
+  createdAt DateTime @default(now())
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@unique([serverId, userId])
+  @@index([serverId, createdAt, id])
 }
 
 model Invitation {
