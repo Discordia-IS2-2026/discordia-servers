@@ -74,7 +74,15 @@ del servidor pueden consultar todos sus canales. Solo el propietario puede
 crearlos. Este listado mantiene la regla de pertenencia y no filtra por roles.
 El endpoint interno check-membership sí calcula permisos reales desde roles:
 allowed exige VIEW_CHANNEL, y miembros sin roles reciben permissions=[] y
-allowed=false. No hay overrides de visibilidad por canal.
+allowed=false. Check-membership aplica después overrides por Role+Channel:
+todos los DENY primero y todos los ALLOW después (ALLOW gana). Owner y
+ADMINISTRATOR base hacen bypass. No hay overrides por categoría o usuario.
+
+GET/PUT/DELETE `/servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}`
+permiten consultar, reemplazar y resetear esos overrides con autoridad owner o
+ADMINISTRATOR base. El PUT recibe `{ allow: [...], deny: [...] }`, con arrays
+del catálogo, sin intersección y duplicados normalizados. Ausencia es INHERIT;
+no se crean filas al crear canales. Ver [servers-api.md](servers-api.md#channel-permissions-por-rol).
 Un canal creado queda disponible en la siguiente consulta, sin suscripción
 ni actualización automática. Las respuestas usan `Cache-Control: private, no-store`.
 

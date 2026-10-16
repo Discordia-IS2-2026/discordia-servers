@@ -43,6 +43,7 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/categories/{categoryId}',
     '/servers/{serverId}/channels',
     '/servers/{serverId}/channels/{channelId}',
+    '/servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}',
     '/servers/{serverId}/invites',
     '/servers/{serverId}/invites/{invitationId}',
     '/servers/{serverId}/members',
@@ -56,6 +57,24 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/roles/{roleId}/permissions',
   ]);
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
+  const channelPermissions =
+    spec.paths['/servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}'];
+  assert.deepEqual(
+    channelPermissions.parameters.map((parameter: { name: string }) => parameter.name),
+    ['serverId', 'channelId', 'roleId'],
+  );
+  for (const method of ['get', 'put', 'delete']) {
+    assert.deepEqual(channelPermissions[method].security, [{ MockUserId: [] }]);
+    assert.ok(channelPermissions[method].responses[method === 'delete' ? '204' : '200']);
+    for (const status of ['400', '401', '403', '404', '405', '409', '500'])
+      assert.ok(channelPermissions[method].responses[status].content['application/problem+json']);
+  }
+  assert.deepEqual(spec.components.schemas.ChannelRolePermissionsInput.required, ['allow', 'deny']);
+  assert.equal(spec.components.schemas.ChannelRolePermissionsInput.additionalProperties, false);
+  assert.deepEqual(
+    spec.components.schemas.ChannelRolePermissionsInput.properties.allow.items.enum,
+    spec.components.schemas.UpdateRolePermissions.properties.permissions.items.enum,
+  );
   const editPermissions = spec.paths['/servers/{serverId}/roles/{roleId}/permissions'].put;
   assert.equal(editPermissions.operationId, 'updateRolePermissions');
   assert.equal(

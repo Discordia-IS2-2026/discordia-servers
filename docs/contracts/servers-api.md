@@ -477,7 +477,7 @@ conserva un permiso si otro rol todavía lo concede. Sin roles, la unión es `[]
 La asignación persiste la fuente de permisos; check-membership ya consulta estos
 roles actuales. Aún no hay integración completa con consumidores Voice/Messaging
 ni con Bans. No hay
-MANAGE_ROLES, overrides, jerarquía avanzada ni rol por defecto. ADMINISTRATOR
+MANAGE_ROLES, jerarquía avanzada ni rol por defecto. ADMINISTRATOR
 habilita la edición de permisos descrita en SCRUM-26 y concede todo el catálogo
 en check-membership. Creación y asignación de roles siguen siendo owner-only.
 No se emiten eventos Outbox: invalidación de permisos/sesiones deberá definirse
@@ -535,7 +535,7 @@ incorrecto `415`, error inesperado `500` genérico. Un cambio de FK se maneja
 con el `409` existente del handler HTTP.
 
 La edición no modifica autorización de creación/asignación, Voice ni Bans;
-no implementa MANAGE_ROLES, BAN_MEMBERS, overrides, invalidación de sesiones/cache
+no implementa MANAGE_ROLES, BAN_MEMBERS ni invalidación de sesiones/cache
 ni eventos Outbox. La aplicación inmediata en esta US se refiere a permisos
 derivados desde roles actuales, a la autorización de este endpoint y a las
 siguientes consultas de check-membership. No invalida conexiones existentes.
@@ -560,12 +560,13 @@ Respuesta permitida:
 ```
 
 Devuelve permisos efectivos reales leyendo ownership, Membership, MembershipRole
-y Role.permissions dentro de la misma transacción serializable. Incluye siempre
+y Role.permissions, más ChannelRolePermission de los roles asignados para el
+canal concreto, dentro de la misma transacción serializable. Incluye siempre
 `serverId` y `channelType` (`TEXT` | `VOICE`) del canal consultado.
 
 - Owner: todos los permisos del catálogo, aun sin Membership.
 - Miembro con ADMINISTRATOR en cualquiera de sus roles: todo el catálogo.
-- Miembro común: unión sin duplicados de los permisos de sus roles.
+- Miembro común: unión de permisos base, menos los DENY y más los ALLOW del canal.
 - Miembro sin roles o usuario sin Membership: `permissions: []`.
 
 `allowed` significa exactamente `permissions.includes('VIEW_CHANNEL')`. Por ejemplo,
@@ -574,16 +575,17 @@ en la respuesta. No hay permisos implícitos por pertenencia. Los miembros sin r
 pierden acceso por este endpoint intencionalmente; el rol por defecto queda para una
 US posterior. No se filtra SEND_MESSAGES ni CONNECT_VOICE según el tipo de canal.
 
-El helper puro vive en `src/modules/roles/effective-permissions.ts`, reutiliza
-unionRolePermissions y ALL_PERMISSIONS derivado de VALID_PERMISSIONS. Las queries
+Los helpers puros `roles/effective-permissions.ts` y
+`roles/effective-channel-permissions.ts` reutilizan unionRolePermissions y
+ALL_PERMISSIONS derivado de VALID_PERMISSIONS. Las queries
 de ChannelsRepository se acotan por serverId y userId y filtran roles del mismo
 servidor. No consulta Users ni usa caché: `Cache-Control: private, no-store`.
 Editar Role.permissions o quitar una asignación se refleja en el siguiente check
 sin copiar permisos a Membership/MembershipRole ni producir eventos Outbox.
 
 La forma del contrato v2 no cambia, pero sí su semántica: antes Membership bastaba
-para allowed=true; ahora se requiere VIEW_CHANNEL. No hay overrides por canal ni
-categoría; la unión es a nivel servidor. Los GET públicos de canales/categorías
+para allowed=true; ahora se requiere VIEW_CHANNEL después de aplicar overrides
+Role+Channel. No hay overrides por categoría ni usuario. Los GET públicos de canales/categorías
 conservan sus reglas de pertenencia actuales; filtrarlos por permisos es otro alcance.
 No se invalidan sesiones existentes ni se garantiza autorización futura.
 
@@ -613,6 +615,76 @@ arbitrario enviado por el cliente. El contrato debe coordinarse y versionarse
 en `discordia-docs` con los consumidores.
 
 La llamada es síncrona porque se necesita una respuesta inmediata antes de habilitar la conexión realtime.
+
+## Channel permissions por rol
+
+```http
+GET /servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}
+PUT /servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}
+DELETE /servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}
+```
+
+Solo el owner o un miembro con ADMINISTRATOR en sus permisos **base** puede
+consultar/configurar/resetear overrides. Esta autoridad no depende de permisos
+concedidos por overrides. La identidad es X-User-Id/getUserId.
+GET y PUT devuelven `200` con `{ channelId, roleId, allow, deny }`.
+DELETE devuelve `204` sin body y es idempotente; si faltan servidor/canal/rol
+continúa respondiendo `404`. La configuración es sparse: crear un canal no crea
+filas. GET sin override devuelve allow=[] y deny=[] sin persistir. Ausencia de fila
+significa INHERIT. Un PUT vacío puede persistir una fila equivalente a INHERIT.
+
+PUT reemplaza completamente ambos arrays, que son obligatorios:
+
+```json
+{ "allow": ["VIEW_CHANNEL"], "deny": ["SEND_MESSAGES"] }
+```
+
+Acepta [] y solo strings exactos del catálogo VALID_PERMISSIONS. Normaliza
+duplicados y ordena; rechaza intersección allow/deny y campos extra con `400`.
+UUID inválido también devuelve `400`, identidad ausente `401`, actor sin autoridad
+`403`, recursos inexistentes o de otro servidor `404`. Otros métodos: `405` y
+`Allow: GET, PUT, DELETE`. PUT usa los `413`/`415` de JSON existentes; fallos
+inesperados usan `500` genérico y cambios de FK el `409` existente. Todos usan
+Problem Details. Validaciones y mutación se hacen en una transacción serializable.
+
+El algoritmo para cada consulta check-membership es:
+
+1. Owner obtiene ALL_PERMISSIONS directamente.
+2. Leer Membership y roles del mismo servidor. Sin Membership/roles: [].
+3. Unir Role.permissions. Si esa base contiene ADMINISTRATOR, obtener todo el
+   catálogo sin aplicar overrides (un DENY nunca bloquea ese bypass).
+4. Para los demás, leer únicamente overrides del canal y roles asignados.
+5. Restar la unión de todos los DENY; después agregar la unión de todos los ALLOW.
+6. Devolver strings únicos ordenados y allowed = permissions.includes(VIEW_CHANNEL).
+
+ALLOW gana sobre DENY entre roles, independientemente del orden de las filas.
+Permisos no mencionados conservan la base. Por ejemplo, A tiene VIEW_CHANNEL y
+SEND_MESSAGES con DENY SEND_MESSAGES, y B hace ALLOW SEND_MESSAGES: el usuario
+con A+B conserva SEND_MESSAGES. Sin ese ALLOW, solo conserva VIEW_CHANNEL.
+Los overrides de un canal no afectan otro. No se filtra por TEXT/VOICE ni se quitan
+SEND_MESSAGES/CONNECT_VOICE cuando falta VIEW_CHANNEL: el consumidor debe comprobar
+allowed además del permiso específico y channelType cuando corresponda.
+
+ADMINISTRATOR está en el catálogo y puede aparecer en allow/deny, pero el bypass
+y la autoridad administrativa se evalúan **solo con la base**, antes de overrides.
+Un ALLOW ADMINISTRATOR de canal no expande a todos los permisos ni habilita editar
+roles u overrides. Los consumidores no deben interpretarlo como administrador global.
+
+`ChannelRolePermission` tiene PK (channelId, roleId), serverId, allow TEXT[] y
+deny TEXT[]. serverId permite FKs compuestas hacia Channel(id, serverId) y
+Role(id, serverId), ambas con cascade. Índices únicos compuestos en Channel y Role
+permiten esas FKs sin cambiar sus IDs públicos. Esto impide cruces de servidor
+incluso mediante SQL directo. CHECKs PostgreSQL validan catálogo e intersección;
+no se expresan en Prisma y se mantienen en migraciones como Role_permissions_valid.
+Al ampliar el catálogo habrá que actualizar estos CHECKs además del de Role.
+Eliminar Role o Channel limpia sus overrides automáticamente; resetear uno no
+elimina roles, canales ni configuraciones de otras parejas.
+
+Cambiar la base o asignar/quitar roles se refleja en el siguiente check sin cache,
+sin copiar permisos y sin reescribir overrides. No hay eventos Outbox ni
+invalidación de sesiones abiertas. Categorías, usuarios específicos, @everyone,
+rol por defecto y frontend no se implementan aquí. Messaging y Voice conservan
+su integración actual y deben comprobar cada permiso relevante.
 
 ## Eventos de dominio iniciales
 

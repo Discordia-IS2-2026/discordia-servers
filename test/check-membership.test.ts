@@ -27,6 +27,7 @@ test('internal check-membership HTTP contract', async (t) => {
   let type = 'TEXT';
   let rolePermissions: string[][] = [PERMS];
   const tx = {
+    channelRolePermission: { findMany: async () => [] },
     channel: {
       findUnique: async () =>
         channelExists ? { id: channelId, serverId: channelServerId, type } : null,
@@ -44,7 +45,9 @@ test('internal check-membership HTTP contract', async (t) => {
           ? {
               serverId,
               userId: memberId,
-              roles: rolePermissions.map((permissions) => ({ role: { permissions } })),
+              roles: rolePermissions.map((permissions) => ({
+                role: { id: 'assigned-role', permissions },
+              })),
             }
           : null,
     },

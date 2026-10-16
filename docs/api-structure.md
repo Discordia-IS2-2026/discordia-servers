@@ -14,6 +14,7 @@ src/
   modules/
     channels/
       index.ts            # Composition root de canales
+                          # Overrides Role+Channel, lectura y configuración
     categories/          # Creación y listado de categorías con DTOs y autorización
     roles/                # Creación/asignación owner-only; edición owner/ADMINISTRATOR
                           # Cálculo puro de permisos efectivos para check-membership

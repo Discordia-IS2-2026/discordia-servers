@@ -33,7 +33,15 @@ test('check-membership loads the channel server and scoped member roles in one t
             assert.deepEqual([serverId, userId], ['server', 'member']);
             return scenario === 'no membership'
               ? null
-              : { roles: [{ role: { permissions: ['SEND_MESSAGES'] } }] };
+              : { roles: [{ role: { id: 'role', permissions: ['SEND_MESSAGES'] } }] };
+          },
+          findChannelRolePermissions: async (
+            channelId: string,
+            serverId: string,
+            roleIds: string[],
+          ) => {
+            assert.deepEqual([channelId, serverId, roleIds], ['channel', 'server', ['role']]);
+            return [];
           },
         });
       },

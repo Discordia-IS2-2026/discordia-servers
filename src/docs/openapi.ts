@@ -12,6 +12,19 @@ const errorResponse = (description: string) => ({
   },
 });
 
+const channelPermissionErrors = {
+  '400': errorResponse('UUID o configuración inválida'),
+  '401': errorResponse('Identidad ausente o inválida'),
+  '403': errorResponse('Requiere owner o ADMINISTRATOR en permisos base'),
+  '404': errorResponse('Servidor, canal o rol inexistente; incluye recursos de otro servidor'),
+  '405': {
+    ...errorResponse('Método no permitido'),
+    headers: { Allow: { schema: { type: 'string', enum: ['GET, PUT, DELETE'] } } },
+  },
+  '409': errorResponse('Un recurso referenciado cambió durante la operación'),
+  '500': errorResponse('Error interno'),
+};
+
 const statusResponse = (status: string) => ({
   description: status,
   content: {
@@ -43,6 +56,74 @@ export const openapi = {
     { name: 'Salud' },
   ],
   paths: {
+    '/servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}': {
+      parameters: ['serverId', 'channelId', 'roleId'].map((name) => ({
+        name,
+        in: 'path',
+        required: true,
+        schema: { type: 'string', format: 'uuid' },
+      })),
+      get: {
+        tags: ['Canales'],
+        operationId: 'getChannelRolePermissions',
+        summary: 'Consultar override de rol en un canal',
+        description:
+          'Owner o ADMINISTRATOR base. Sin configuración devuelve allow=[] y deny=[] sin crear una fila (INHERIT).',
+        security: [{ MockUserId: [] }],
+        responses: {
+          ...channelPermissionErrors,
+          '200': {
+            description: 'Configuración actual o herencia completa',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/ChannelRolePermissions' },
+              },
+            },
+          },
+        },
+      },
+      put: {
+        tags: ['Canales'],
+        operationId: 'putChannelRolePermissions',
+        summary: 'Reemplazar override de rol en un canal',
+        description:
+          'Owner o ADMINISTRATOR base. Reemplaza allow y deny; ambos arrays son obligatorios, aceptan vacío y normalizan duplicados. Un permiso no puede estar en ambos. DENY se aplica primero y ALLOW después entre todos los roles asignados. Owner/ADMINISTRATOR base hacen bypass.',
+        security: [{ MockUserId: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/ChannelRolePermissionsInput' },
+            },
+          },
+        },
+        responses: {
+          ...channelPermissionErrors,
+          '200': {
+            description: 'Configuración reemplazada',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/ChannelRolePermissions' },
+              },
+            },
+          },
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Se requiere application/json'),
+        },
+      },
+      delete: {
+        tags: ['Canales'],
+        operationId: 'deleteChannelRolePermissions',
+        summary: 'Restaurar herencia de un rol en un canal',
+        description:
+          'Owner o ADMINISTRATOR base. Elimina exclusivamente el override; idempotente si ya está ausente, validando que existan servidor, canal y rol.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          ...channelPermissionErrors,
+          '204': { description: 'Herencia restaurada; sin body' },
+        },
+      },
+    },
     '/servers/{serverId}/roles/{roleId}/permissions': {
       put: {
         tags: ['Roles'],
@@ -354,7 +435,7 @@ export const openapi = {
         operationId: 'checkChannelMembership',
         summary: 'Comprobar acceso de un usuario a un canal',
         description:
-          'Consulta interna de permisos efectivos reales desde roles actuales, sin caché. userId es el usuario consultado, no la identidad del servicio llamante. Owner o miembro con ADMINISTRATOR recibe todo el catálogo; otros miembros reciben la unión de sus roles. Sin roles o sin Membership devuelve permissions=[]. allowed equivale a poseer VIEW_CHANNEL, incluso si existen otros permisos. Conserva serverId y channelType sin filtrar permisos por TEXT/VOICE. Los consumidores deben exigir allowed y el permiso de cada operación; no se invalidan sesiones existentes. Debe restringirse a la red interna y excluirse del Gateway público. Ante errores se debe denegar acceso.',
+          'Consulta interna: permisos base de roles, luego overrides de esos roles para este canal. Se aplican todos los DENY y después todos los ALLOW: ALLOW gana. Owner o ADMINISTRATOR base obtiene todo el catálogo sin overrides. Sin roles o Membership devuelve []. allowed equivale a VIEW_CHANNEL aunque existan otros permisos. serverId/channelType se conservan y no filtran permisos por TEXT/VOICE. Consumidores deben comprobar allowed y el permiso específico. No invalida sesiones. Ruta solo interna; userId es el sujeto consultado.',
         security: [],
         parameters: [
           {
@@ -403,7 +484,7 @@ export const openapi = {
                       type: 'array',
                       items: { type: 'string', enum: [...VALID_PERMISSIONS] },
                       description:
-                        'Unión de roles sin duplicados; owner o ADMINISTRATOR recibe todo el catálogo. Puede ser no vacío con allowed=false si falta VIEW_CHANNEL.',
+                        'Base de roles menos DENY más ALLOW del canal; ALLOW gana. Owner o ADMINISTRATOR base recibe todo el catálogo. Puede ser no vacío con allowed=false.',
                     },
                   },
                 },
@@ -1224,6 +1305,28 @@ export const openapi = {
       },
     },
     schemas: {
+      ChannelRolePermissionsInput: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['allow', 'deny'],
+        description:
+          'No se permite intersección entre allow y deny; duplicados se normalizan y ordenan.',
+        properties: {
+          allow: { type: 'array', items: { type: 'string', enum: [...VALID_PERMISSIONS] } },
+          deny: { type: 'array', items: { type: 'string', enum: [...VALID_PERMISSIONS] } },
+        },
+      },
+      ChannelRolePermissions: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['channelId', 'roleId', 'allow', 'deny'],
+        properties: {
+          channelId: { type: 'string', format: 'uuid' },
+          roleId: { type: 'string', format: 'uuid' },
+          allow: { type: 'array', items: { type: 'string', enum: [...VALID_PERMISSIONS] } },
+          deny: { type: 'array', items: { type: 'string', enum: [...VALID_PERMISSIONS] } },
+        },
+      },
       UpdateRolePermissions: {
         type: 'object',
         additionalProperties: false,
