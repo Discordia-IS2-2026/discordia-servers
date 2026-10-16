@@ -69,6 +69,14 @@ export class MembershipsRepository {
     });
   }
 
+  /** Ids de `userIds` que son miembros del servidor (intersección, sin paginar). */
+  listMemberIds(serverId: string, userIds: string[]) {
+    return this.db.membership.findMany({
+      where: { serverId, userId: { in: userIds } },
+      select: { userId: true },
+    });
+  }
+
   transaction<T>(
     work: (
       repository: MembershipsTransactionRepository,

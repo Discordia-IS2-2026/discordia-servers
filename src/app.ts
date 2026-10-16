@@ -26,7 +26,6 @@ const logger = loggerFor('http');
 export const createApp = (
   db = prisma,
   invitationDependencies: InvitationsDependencies = {},
-  banDependencies: BansDependencies = {},
   realtimeDependencies: { secret?: string; isRevoked?: RevocationCheck } = {},
   banDependencies: BansDependencies = {},
 ): http.Server => {
@@ -66,6 +65,12 @@ export const createApp = (
       const membershipRoute = /^\/internal\/channels\/([^/]+)\/membership\/?$/.exec(pathname);
       if (membershipRoute) {
         await channelsController.checkMembership(req, res, membershipRoute[1]);
+        return;
+      }
+
+      const resolveMentionsRoute = /^\/internal\/servers\/([^/]+)\/mentions\/?$/.exec(pathname);
+      if (resolveMentionsRoute) {
+        await membershipsController.resolveMentions(req, res, resolveMentionsRoute[1]);
         return;
       }
 
