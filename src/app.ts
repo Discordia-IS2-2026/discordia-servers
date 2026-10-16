@@ -26,6 +26,7 @@ const logger = loggerFor('http');
 export const createApp = (
   db = prisma,
   invitationDependencies: InvitationsDependencies = {},
+  banDependencies: BansDependencies = {},
   realtimeDependencies: { secret?: string; isRevoked?: RevocationCheck } = {},
 ): http.Server => {
   const channelsController = createChannelsController(db);
