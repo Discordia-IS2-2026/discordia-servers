@@ -27,7 +27,6 @@ export const createApp = (
   db = prisma,
   invitationDependencies: InvitationsDependencies = {},
   realtimeDependencies: { secret?: string; isRevoked?: RevocationCheck } = {},
-  banDependencies: BansDependencies = {},
 ): http.Server => {
   const channelsController = createChannelsController(db);
   const categoriesController = createCategoriesController(db);

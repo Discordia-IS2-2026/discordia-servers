@@ -112,7 +112,7 @@ const startApp = async (
   db: PrismaClient,
   permissionChecker?: BanPermissionChecker,
 ) => {
-  const app = createApp(db, {}, {}, permissionChecker ? { permissionChecker } : {});
+  const app = createApp(db, {}, permissionChecker ? { permissionChecker } : {});
   app.listen(0, '127.0.0.1');
   await once(app, 'listening');
   t.after(
