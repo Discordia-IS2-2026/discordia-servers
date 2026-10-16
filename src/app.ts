@@ -28,7 +28,6 @@ export const createApp = (
   invitationDependencies: InvitationsDependencies = {},
   banDependencies: BansDependencies = {},
   realtimeDependencies: { secret?: string; isRevoked?: RevocationCheck } = {},
-  banDependencies: BansDependencies = {},
 ): http.Server => {
   const channelsController = createChannelsController(db);
   const categoriesController = createCategoriesController(db);
