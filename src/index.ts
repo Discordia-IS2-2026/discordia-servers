@@ -17,6 +17,7 @@ await revocation.connect();
 const bootstrapServer = createApp(
   prisma,
   {},
+  {},
   { secret: config.jwtSecret, isRevoked: revocation.isRevoked },
 );
 const authorizationServer = createRabbitAuthorizationServer(

@@ -16,6 +16,7 @@ import {
 } from './modules/invitations/index.js';
 import { createServersController } from './modules/servers/index.js';
 import { createOwnershipController } from './modules/ownership/index.js';
+import { createStaffController } from './modules/staff/index.js';
 import { createMembershipsController } from './modules/memberships/index.js';
 import { config } from './config/index.js';
 import { issueSubscription, type RevocationCheck } from './realtime/protocol.js';
@@ -25,6 +26,7 @@ const logger = loggerFor('http');
 export const createApp = (
   db = prisma,
   invitationDependencies: InvitationsDependencies = {},
+  banDependencies: BansDependencies = {},
   realtimeDependencies: { secret?: string; isRevoked?: RevocationCheck } = {},
   banDependencies: BansDependencies = {},
 ): http.Server => {
@@ -35,6 +37,7 @@ export const createApp = (
   const ownershipController = createOwnershipController(db);
   const membershipsController = createMembershipsController(db);
   const bansController = createBansController(db, banDependencies);
+  const staffController = createStaffController(db);
 
   return http.createServer(
     withHttpHandling(async (req, res) => {
@@ -63,6 +66,11 @@ export const createApp = (
       const membershipRoute = /^\/internal\/channels\/([^/]+)\/membership\/?$/.exec(pathname);
       if (membershipRoute) {
         await channelsController.checkMembership(req, res, membershipRoute[1]);
+        return;
+      }
+
+      if (/^\/staff\/servers\/?$/.test(pathname)) {
+        await staffController.listServers(req, res);
         return;
       }
 

@@ -442,6 +442,48 @@ UUID inválidos usan **400**, identidad ausente **401** y otros métodos **405**
 
 ---
 
+### Listar servidores de la plataforma (staff)
+
+```http
+GET /staff/servers?q=<texto>&limit=50&cursor=<opaque>
+```
+
+Solo para el staff de la plataforma. El Gateway exige el rol en `/staff/*` e
+inyecta `X-User-Role` desde el JWT; el servicio lo vuelve a validar como
+segunda barrera con `requireStaff()`. Un `X-User-Role` ausente o distinto de
+`staff` recibe **403**, antes de validar la query. No requiere `X-User-Id`.
+
+```json
+{
+  "data": [
+    {
+      "id": "uuid",
+      "name": "Mi servidor",
+      "iconUrl": null,
+      "ownerId": "uuid",
+      "memberCount": 12,
+      "createdAt": "2026-10-01T00:00:00.000Z",
+      "status": "active"
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+- `memberCount` es la cantidad de Memberships (incluye al owner) y se calcula
+  en la misma consulta del listado, sin una query por servidor.
+- `status` vale siempre `"active"` hasta que SCRUM-84 agregue la columna.
+- `q` es opcional: filtra por nombre que contenga el texto, sin distinguir
+  mayúsculas. Se recortan espacios y un valor vacío equivale a no filtrar.
+  `%`, `_` y `\` se buscan literalmente. Máximo 100 caracteres.
+- Orden estable descendente por `createdAt` e `id` (más nuevos primero).
+  `limit` vale `50` por defecto y admite de `1` a `100`. El cursor es opaco y
+  debe reenviarse junto con el mismo `q`.
+
+`q`, `limit`, cursor o query inválidos devuelven **400**; otros métodos **405**
+con `Allow: GET`. La respuesta lleva `Cache-Control: private, no-store`. Es una
+lectura pura: no modifica datos ni genera eventos.
+
 ### Transferir ownership
 
 ```http

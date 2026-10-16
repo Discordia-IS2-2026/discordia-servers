@@ -5,6 +5,11 @@ import {
   DEFAULT_MEMBERS_LIMIT,
   MAX_MEMBERS_LIMIT,
 } from '../modules/memberships/dtos/list-members.dto.js';
+import {
+  DEFAULT_STAFF_SERVERS_LIMIT,
+  MAX_STAFF_SERVERS_LIMIT,
+  MAX_STAFF_SERVERS_QUERY_LENGTH,
+} from '../modules/staff/dtos/list-staff-servers.dto.js';
 
 const errorResponse = (description: string) => ({
   description,
@@ -42,8 +47,67 @@ export const openapi = {
     { name: 'Canales' },
     { name: 'Invitaciones' },
     { name: 'Salud' },
+    { name: 'Staff' },
   ],
   paths: {
+    '/staff/servers': {
+      get: {
+        tags: ['Staff'],
+        operationId: 'listPlatformServers',
+        summary: 'Listar todos los servidores de la plataforma (solo staff)',
+        description:
+          'Requiere X-User-Role: staff. El Gateway ya exige el rol en /staff/*; el servicio lo vuelve a validar como segunda barrera. Ordenado de forma estable por createdAt descendente e id descendente. memberCount se calcula en la misma consulta. status vale siempre active hasta que SCRUM-84 agregue la columna.',
+        security: [{ MockUserRole: [] }],
+        parameters: [
+          {
+            name: 'q',
+            in: 'query',
+            required: false,
+            description:
+              'Filtra por nombre que contenga el texto, sin distinguir mayúsculas. Se recortan espacios; vacío equivale a no filtrar. Los caracteres % y _ se buscan literalmente.',
+            schema: { type: 'string', maxLength: MAX_STAFF_SERVERS_QUERY_LENGTH },
+          },
+          {
+            name: 'limit',
+            in: 'query',
+            required: false,
+            description: `Cantidad de servidores por página. Por defecto ${DEFAULT_STAFF_SERVERS_LIMIT}; máximo ${MAX_STAFF_SERVERS_LIMIT}.`,
+            schema: {
+              type: 'integer',
+              minimum: 1,
+              maximum: MAX_STAFF_SERVERS_LIMIT,
+              default: DEFAULT_STAFF_SERVERS_LIMIT,
+            },
+          },
+          {
+            name: 'cursor',
+            in: 'query',
+            required: false,
+            description:
+              'Cursor opaco nextCursor devuelto por la página anterior. Debe reenviarse con el mismo q.',
+            schema: { type: 'string', minLength: 1 },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Página de servidores de la plataforma',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/StaffServerList' } },
+            },
+          },
+          '400': errorResponse('q, limit, cursor o query inválidos'),
+          '403': errorResponse('X-User-Role ausente o distinto de staff'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/servers/{serverId}': {
       delete: {
         tags: ['Servidores'],
@@ -1200,6 +1264,12 @@ export const openapi = {
         name: 'X-User-Id',
         description: 'Ingresar el UUID del owner del servidor. Identidad mock temporal.',
       },
+      MockUserRole: {
+        type: 'apiKey',
+        in: 'header',
+        name: 'X-User-Role',
+        description: 'Rol global inyectado por el Gateway desde el JWT. Ingresar staff.',
+      },
     },
     schemas: {
       CreateCategory: {
@@ -1509,6 +1579,40 @@ export const openapi = {
           data: {
             type: 'array',
             items: { $ref: '#/components/schemas/Ban' },
+          },
+          nextCursor: {
+            type: 'string',
+            nullable: true,
+            description: 'Cursor opaco para solicitar la página siguiente; null al finalizar.',
+          },
+        },
+      },
+      StaffServer: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'name', 'iconUrl', 'ownerId', 'memberCount', 'createdAt', 'status'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          iconUrl: { type: 'string', nullable: true },
+          ownerId: { type: 'string', format: 'uuid' },
+          memberCount: { type: 'integer', minimum: 0 },
+          createdAt: { type: 'string', format: 'date-time' },
+          status: {
+            type: 'string',
+            enum: ['active'],
+            description: 'Temporalmente siempre active; SCRUM-84 agrega el estado real.',
+          },
+        },
+      },
+      StaffServerList: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['data', 'nextCursor'],
+        properties: {
+          data: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/StaffServer' },
           },
           nextCursor: {
             type: 'string',
