@@ -5,6 +5,7 @@ import {
   DEFAULT_MEMBERS_LIMIT,
   MAX_MEMBERS_LIMIT,
 } from '../modules/memberships/dtos/list-members.dto.js';
+import { MAX_MENTION_IDS } from '../modules/memberships/dtos/resolve-mentions.dto.js';
 import {
   DEFAULT_STAFF_SERVERS_LIMIT,
   MAX_STAFF_SERVERS_LIMIT,
@@ -335,6 +336,62 @@ export const openapi = {
           },
           '400': errorResponse('UUID o query inválidos'),
           '404': errorResponse('Canal o servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/internal/servers/{serverId}/mentions': {
+      get: {
+        tags: ['Membresías'],
+        operationId: 'resolveMentionedMembers',
+        summary: 'Resolver ids de usuarios a miembros reales del servidor',
+        description:
+          'Consulta interna para Messaging. Devuelve la intersección entre los userIds pedidos y los miembros reales del servidor (el owner incluido, porque también tiene Membership); los ids inexistentes o ajenos se filtran. Messaging la usa al enviar un mensaje para validar los tokens <@userId> del content antes de publicarlos como mentions. Sin autenticación entre servicios por ahora: debe quedar restringida a la red interna y no exponerse mediante el Gateway público.',
+        security: [],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'userIds',
+            in: 'query',
+            required: true,
+            description: `Lista separada por comas de UUID, sin repetidos. Hasta ${MAX_MENTION_IDS} ids.`,
+            schema: { type: 'string', minLength: 36 },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Intersección con los miembros reales; puede ser una lista vacía.',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['userIds'],
+                  properties: {
+                    userIds: { type: 'array', items: { type: 'string', format: 'uuid' } },
+                  },
+                },
+                examples: {
+                  someMembers: { value: { userIds: ['22222222-2222-4222-8222-222222222222'] } },
+                  none: { value: { userIds: [] } },
+                },
+              },
+            },
+          },
+          '400': errorResponse('serverId, userIds o query inválidos'),
+          '404': errorResponse('Servidor inexistente'),
           '405': {
             ...errorResponse('Método no permitido'),
             headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },

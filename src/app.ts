@@ -68,6 +68,12 @@ export const createApp = (
         return;
       }
 
+      const resolveMentionsRoute = /^\/internal\/servers\/([^/]+)\/mentions\/?$/.exec(pathname);
+      if (resolveMentionsRoute) {
+        await membershipsController.resolveMentions(req, res, resolveMentionsRoute[1]);
+        return;
+      }
+
       if (/^\/staff\/servers\/?$/.test(pathname)) {
         await staffController.listServers(req, res);
         return;
