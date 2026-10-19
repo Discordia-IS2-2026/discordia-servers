@@ -10,4 +10,10 @@
 export interface DefaultPermissionsResponseDto {
   serverId: string;
   permissions: string[];
+  /**
+   * `true` si el actor puede editar los defaults (owner o `ADMINISTRATOR` en sus
+   * permisos base). La UI lo usa para habilitar el toggle; el `PUT` lo vuelve a
+   * validar server-side.
+   */
+  canManage: boolean;
 }

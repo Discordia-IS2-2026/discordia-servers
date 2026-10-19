@@ -32,12 +32,21 @@ export class RolesService {
     return this.repository.transaction(async (repository) => {
       const server = await repository.findServer(serverId);
       if (!server) throw new NotFoundError('server not found');
-      const isMember =
-        server.ownerId === userId || (await repository.findMemberRoles(serverId, userId)) !== null;
-      if (!isMember) {
+      const membership =
+        server.ownerId === userId ? null : await repository.findMemberRoles(serverId, userId);
+      if (server.ownerId !== userId && membership === null) {
         throw new ForbiddenError('only server members can view the default permissions');
       }
-      return { serverId, permissions: server.defaultPermissions };
+      const isAdministrator =
+        membership !== null &&
+        unionRolePermissions(membership.roles.map(({ role }) => role)).includes(
+          PERMISSION_ADMINISTRATOR,
+        );
+      return {
+        serverId,
+        permissions: server.defaultPermissions,
+        canManage: server.ownerId === userId || isAdministrator,
+      };
     });
   }
 
@@ -58,7 +67,7 @@ export class RolesService {
         'edit the default permissions',
       );
       const updated = await repository.updateDefaultPermissions(serverId, input.permissions);
-      return { serverId, permissions: updated.defaultPermissions };
+      return { serverId, permissions: updated.defaultPermissions, canManage: true };
     });
   }
 

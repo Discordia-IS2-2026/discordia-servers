@@ -691,13 +691,15 @@ valor inicial de todo servidor es `["MENTION_ROLES"]` (`DEFAULT_MEMBER_PERMISSIO
 en `src/modules/roles/permissions.ts`), así que por defecto cualquier miembro
 puede mencionar roles.
 
-`GET` devuelve `200 { serverId, permissions }` y lo puede consultar cualquier
-miembro (no-miembro `403`, servidor inexistente `404`). `PUT` reemplaza el
+`GET` devuelve `200 { serverId, permissions, canManage }` y lo puede consultar
+cualquier miembro (no-miembro `403`, servidor inexistente `404`). `canManage`
+es `true` para el owner y para un miembro con `ADMINISTRATOR` en sus permisos
+base; la UI lo usa para habilitar el toggle sin adivinar. `PUT` reemplaza el
 conjunto completo con las mismas reglas de body que
 `PUT /servers/{serverId}/roles/{roleId}/permissions` (`[]` válido, duplicados
 normalizados, salida ordenada, permiso desconocido `400`) y exige owner o
 `ADMINISTRATOR` en los permisos base del actor (`403` si no). Devuelve
-`200 { serverId, permissions }`.
+`200 { serverId, permissions, canManage: true }`.
 
 Los permisos base de un miembro son `defaultPermissions ∪ permisos de sus
 roles` (y todo el catálogo para el owner o un `ADMINISTRATOR`). Por eso:

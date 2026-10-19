@@ -74,10 +74,18 @@ test('server default permissions HTTP contract (CA2)', async (t) => {
   await t.test(
     'owner, administrators and members read the defaults; outsiders do not',
     async () => {
-      for (const user of [ownerId, adminId, memberId]) {
+      for (const [user, canManage] of [
+        [ownerId, true],
+        [adminId, true],
+        [memberId, false],
+      ] as const) {
         const response = await request(undefined, user, 'GET');
         assert.equal(response.status, 200);
-        assert.deepEqual(await response.json(), { serverId, permissions: ['MENTION_ROLES'] });
+        assert.deepEqual(await response.json(), {
+          serverId,
+          permissions: ['MENTION_ROLES'],
+          canManage,
+        });
       }
       await assertProblemDetails(await request(undefined, outsiderId, 'GET'), {
         status: 403,
@@ -90,10 +98,10 @@ test('server default permissions HTTP contract (CA2)', async (t) => {
   await t.test('the owner can revoke MENTION_ROLES and grant it again', async () => {
     const revoked = await request({ permissions: [] });
     assert.equal(revoked.status, 200);
-    assert.deepEqual(await revoked.json(), { serverId, permissions: [] });
+    assert.deepEqual(await revoked.json(), { serverId, permissions: [], canManage: true });
     assert.deepEqual(
       await (await request(undefined, memberId, 'GET')).json(),
-      { serverId, permissions: [] },
+      { serverId, permissions: [], canManage: false },
       'the read reflects the new defaults',
     );
 
@@ -102,6 +110,7 @@ test('server default permissions HTTP contract (CA2)', async (t) => {
     assert.deepEqual(await granted.json(), {
       serverId,
       permissions: ['MENTION_ROLES', 'VIEW_CHANNEL'],
+      canManage: true,
     });
   });
 

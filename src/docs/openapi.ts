@@ -1770,7 +1770,7 @@ export const openapi = {
       DefaultPermissions: {
         type: 'object',
         additionalProperties: false,
-        required: ['serverId', 'permissions'],
+        required: ['serverId', 'permissions', 'canManage'],
         properties: {
           serverId: { type: 'string', format: 'uuid' },
           permissions: {
@@ -1778,6 +1778,11 @@ export const openapi = {
             items: { type: 'string', enum: [...VALID_PERMISSIONS] },
             description:
               'Permisos que todo miembro del servidor tiene sin rol. Inicialmente ["MENTION_ROLES"].',
+          },
+          canManage: {
+            type: 'boolean',
+            description:
+              'true si el actor puede editar los defaults (owner o ADMINISTRATOR en sus permisos base).',
           },
         },
       },
