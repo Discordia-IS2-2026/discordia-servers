@@ -632,8 +632,9 @@ ISO y updatedAt actualizado por Prisma. `[]` es válido. Duplicados se eliminan
 y el resultado se ordena, como hace el helper de unión de permisos.
 
 El catálogo `VALID_PERMISSIONS` vive en `src/modules/roles/permissions.ts`:
-ADMINISTRATOR, VIEW_CHANNEL, SEND_MESSAGES, CONNECT_VOICE y MENTION_ROLES
-(CA2: mencionar roles con `<@&roleId>`). Los nombres son exactos y
+ADMINISTRATOR, VIEW_CHANNEL, SEND_MESSAGES, CONNECT_VOICE, MENTION_ROLES
+(CA2: mencionar roles con `<@&roleId>`) y MENTION_EVERYONE (CA3: mencionar a todo
+el servidor con `@everyone`). Los nombres son exactos y
 case-sensitive; no se aceptan strings arbitrarios ni campos extra.
 Check-membership usa el mismo catálogo para los permisos de canales y voz,
 sin filtrar por tipo de canal. La migración agrega el CHECK PostgreSQL
