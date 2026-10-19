@@ -74,7 +74,9 @@ export const parseResolveMentions = (
   query: URLSearchParams,
 ): ResolveMentionsInput => {
   if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
-  if ([...query.keys()].some((key) => key !== 'userIds' && key !== 'roleIds' && key !== 'everyone')) {
+  if (
+    [...query.keys()].some((key) => key !== 'userIds' && key !== 'roleIds' && key !== 'everyone')
+  ) {
     throw new BadRequestError('query contains unknown fields');
   }
 

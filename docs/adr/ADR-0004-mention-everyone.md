@@ -37,7 +37,7 @@ sensible: no debe quedar habilitada para cualquiera sin una decisión explícita
 4. **Expansión en `discordia-servers`, no en los clientes.** El endpoint interno
    `GET /internal/servers/{serverId}/mentions` acepta `everyone=true` (junto con
    `userIds`/`roleIds`) y el header `x-user-id`. Devuelve `{ userIds, roleIds,
-   everyone }`; si el actor tiene `MENTION_EVERYONE`, expande todos los miembros
+everyone }`; si el actor tiene `MENTION_EVERYONE`, expande todos los miembros
    del servidor en `userIds` y devuelve `everyone: true`. El fan-out y el
    resaltado siguen siendo los mismos que CA1.
 
