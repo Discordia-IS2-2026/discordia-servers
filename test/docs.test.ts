@@ -90,7 +90,14 @@ test('Swagger documentation is available without database access', async (t) => 
   assert.equal(spec.components.schemas.UpdateRolePermissions.additionalProperties, false);
   assert.deepEqual(
     spec.components.schemas.UpdateRolePermissions.properties.permissions.items.enum,
-    ['ADMINISTRATOR', 'VIEW_CHANNEL', 'SEND_MESSAGES', 'CONNECT_VOICE', 'MENTION_ROLES'],
+    [
+      'ADMINISTRATOR',
+      'VIEW_CHANNEL',
+      'SEND_MESSAGES',
+      'CONNECT_VOICE',
+      'MENTION_ROLES',
+      'MENTION_EVERYONE',
+    ],
   );
   for (const status of ['400', '401', '403', '404', '405', '500'])
     assert.ok(editPermissions.responses[status].content['application/problem+json']);

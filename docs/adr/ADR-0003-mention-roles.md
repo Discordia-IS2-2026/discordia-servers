@@ -71,8 +71,9 @@ defecto**, pero que un moderador pueda **quitarles** esa posibilidad.
   Notifications (una fila y un `mention.received` por usuario). Si un servidor
   supera ese tope, el recordatorio queda truncado; la alternativa (fan-out
   asíncrono por rol) es trabajo futuro.
-- `@everyone` (CA3) sigue reservado: el parser no lo rompe y el endpoint no tiene
-  parámetro para representarlo.
+- `@everyone` quedó reservado en CA2; CA3 lo implementa con el permiso opt-in
+  `MENTION_EVERYONE` y el parámetro `everyone` del endpoint (ver
+  [ADR-0004](ADR-0004-mention-everyone.md)).
 - No hay todavía UI de administración de roles/permisos en web ni mobile; la
   revocación se hace por API y el cliente ofrece los roles en el autocompletado
   (si el backend no los valida, se ven como texto).

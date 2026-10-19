@@ -691,6 +691,9 @@ valor inicial de todo servidor es
 `["VIEW_CHANNEL", "SEND_MESSAGES", "CONNECT_VOICE", "MENTION_ROLES"]`
 (`DEFAULT_MEMBER_PERMISSIONS` en `src/modules/roles/permissions.ts`): por
 defecto cualquier miembro puede ver y enviar en los canales y mencionar roles.
+`MENTION_EVERYONE` (CA3) es **opt-in**: no viene en el default; se concede
+agregándolo a `defaultPermissions` con este mismo `PUT` o asignándolo a un rol.
+Owner y `ADMINISTRATOR` siempre pueden mencionar a todo el servidor.
 Sin `VIEW_CHANNEL` en esta base, un miembro sin roles no puede abrir canales
 (check-membership responde `allowed: false`).
 
@@ -709,7 +712,10 @@ roles` (y todo el catálogo para el owner o un `ADMINISTRATOR`). Por eso:
 
 - quitar `MENTION_ROLES` del default le revoca la mención a roles a todos los
   miembros que no la tengan además por un rol;
-- volver a agregarlo (o dárselo a un rol) la habilita otra vez.
+- volver a agregarlo (o dárselo a un rol) la habilita otra vez;
+- `MENTION_EVERYONE` funciona igual pero arranca apagado: agregarlo al default
+  habilita `@everyone` para todos los miembros; quitarlo lo restringe al owner,
+  a los `ADMINISTRATOR` y a quien lo tenga por un rol.
 
 Check-membership y la resolución de menciones usan la misma composición. Estos
 endpoints no emiten eventos Outbox ni invalidan sesiones/cachés.
@@ -796,8 +802,8 @@ Endpoint para la integración con Messaging (US de menciones — CA1 usuarios y 
 roles):
 
 ```http
-GET /internal/servers/{serverId}/mentions?userIds={csv}&roleIds={csv}
-X-User-Id: <UUID del autor>        # opcional; necesario para expandir roles
+GET /internal/servers/{serverId}/mentions?userIds={csv}&roleIds={csv}&everyone=true
+X-User-Id: <UUID del autor>        # opcional; necesario para roles y @everyone
 ```
 
 Respuesta permitida:
@@ -805,7 +811,8 @@ Respuesta permitida:
 ```json
 {
   "userIds": ["11111111-1111-4111-8111-111111111111"],
-  "roleIds": ["77777777-7777-4777-8777-777777777777"]
+  "roleIds": ["77777777-7777-4777-8777-777777777777"],
+  "everyone": false
 }
 ```
 
@@ -817,28 +824,33 @@ Respuesta permitida:
   permisos base (`defaultPermissions ∪ roles`; el owner y los `ADMINISTRATOR`
   siempre). Los roles aceptados se **expanden a sus miembros**, que se suman a
   `userIds`.
-- `userIds` devuelve primero los usuarios pedidos (en el orden pedido) y después
-  los miembros de los roles aceptados, sin repetidos, con tope
-  `MAX_RESOLVED_MENTION_USERS` (1000). El request acepta hasta
-  `MAX_MENTION_IDS` (100) ids por parámetro.
+- `everyone=true` (`@everyone`, CA3): se acepta solo si el actor tiene
+  `MENTION_EVERYONE` (opt-in: owner/`ADMINISTRATOR` o un rol que lo conceda) y se
+  **expande a todos los miembros del servidor**. La respuesta devuelve
+  `everyone: true`; sin el permiso devuelve `everyone: false` y no expande nada.
+- `userIds` devuelve primero los usuarios pedidos (en el orden pedido), después
+  los miembros de los roles aceptados y por último los miembros agregados por
+  `@everyone`, sin repetidos, con tope `MAX_RESOLVED_MENTION_USERS` (1000). El
+  request acepta hasta `MAX_MENTION_IDS` (100) ids por parámetro.
 
-`userIds` y `roleIds` son opcionales pero al menos uno debe venir; cada uno es una
-única lista separada por comas de UUID, sin entradas vacías, deduplicada y se
-normaliza a minúsculas. No se admiten parámetros adicionales: `@everyone` (CA3)
-todavía no tiene representación acá.
+`userIds`, `roleIds` y `everyone` son opcionales pero al menos uno debe venir.
+Cada lista es una única cadena separada por comas de UUID, sin entradas vacías,
+deduplicada y normalizada a minúsculas. `everyone`, si viene, debe valer
+exactamente `true`; su ausencia equivale a `false` y cualquier otro valor es
+`400`.
 
 **Fail-soft (nunca 403):** sin `X-User-Id`, con un actor que no es miembro, sin
-el permiso `MENTION_ROLES` o con roles de otro servidor, los roles simplemente no
-se aceptan ni se expanden (`roleIds: []`). Messaging persiste el mensaje igual y
-el token `<@&roleId>` queda como texto plano. Un `X-User-Id` malformado se
-ignora (se trata como ausente).
+el permiso correspondiente o con roles de otro servidor, los roles y `@everyone`
+simplemente no se aceptan ni se expanden (`roleIds: []`, `everyone: false`).
+Messaging persiste el mensaje igual y el token queda como texto plano. Un
+`X-User-Id` malformado se ignora (se trata como ausente).
 
 Consulta la membresía actual sin caché, con `Cache-Control: private, no-store`.
 `serverId` debe ser UUID.
 
 Errores mediante las abstracciones HTTP compartidas y Problem Details:
 
-- `400`: `serverId`, `userIds`, `roleIds` o query inválidos.
+- `400`: `serverId`, `userIds`, `roleIds`, `everyone` o query inválidos.
 - `404`: servidor inexistente.
 - `405`: método distinto de GET, con `Allow: GET`.
 - `500`: error interno, sin exponer detalles de persistencia.

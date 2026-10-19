@@ -66,7 +66,11 @@ test('internal resolve-mentions HTTP contract', async (t) => {
           }));
         }
         membershipQueries++;
-        const ids = where.userId?.in ?? [];
+        const ids = where.userId?.in;
+        if (!ids) {
+          // listAllMemberIds (expansión de @everyone).
+          return [...members].sort().map((userId) => ({ userId }));
+        }
         return ids.filter((userId) => members.has(userId)).map((userId) => ({ userId }));
       },
       findUnique: async ({ where }: { where: { serverId_userId: { userId: string } } }) => {
@@ -108,9 +112,13 @@ test('internal resolve-mentions HTTP contract', async (t) => {
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('content-type'), 'application/json');
     assert.equal(response.headers.get('cache-control'), 'private, no-store');
-    const body = (await response.json()) as { userIds: string[]; roleIds: string[] };
-    assert.deepEqual(Object.keys(body), ['userIds', 'roleIds']);
-    return body;
+    const body = (await response.json()) as {
+      userIds: string[];
+      roleIds: string[];
+      everyone: boolean;
+    };
+    assert.deepEqual(Object.keys(body), ['userIds', 'roleIds', 'everyone']);
+    return { userIds: body.userIds, roleIds: body.roleIds };
   };
 
   await t.test('keeps only real members and preserves the requested order', async () => {
@@ -135,7 +143,7 @@ test('internal resolve-mentions HTTP contract', async (t) => {
   await t.test('does not require an identity header for user mentions', async () => {
     const response = await request(`?userIds=${memberId}`);
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { userIds: [memberId], roleIds: [] });
+    assert.deepEqual(await response.json(), { userIds: [memberId], roleIds: [], everyone: false });
   });
 
   await t.test(
@@ -200,6 +208,59 @@ test('internal resolve-mentions HTTP contract', async (t) => {
     defaultPermissions = ['MENTION_ROLES'];
   });
 
+  await t.test('expands @everyone only when the actor has MENTION_EVERYONE', async () => {
+    // Por defecto el permiso es opt-in: ni el default ni los roles lo conceden.
+    let response = await request(`?everyone=true`, otherMemberId);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { userIds: [], roleIds: [], everyone: false });
+
+    // El owner siempre puede (todos los permisos): expande a todos los miembros.
+    response = await request(`?everyone=true`, ownerId);
+    assert.deepEqual(await response.json(), {
+      userIds: [ownerId, memberId, otherMemberId].sort(),
+      roleIds: [],
+      everyone: true,
+    });
+
+    // Un miembro puede tenerlo por rol o por los defaults del servidor.
+    actorRoles[memberId] = [{ id: roleId, permissions: ['MENTION_EVERYONE'] }];
+    response = await request(`?everyone=true&userIds=${outsiderId}`, memberId);
+    assert.deepEqual(await response.json(), {
+      userIds: [ownerId, memberId, otherMemberId].sort(),
+      roleIds: [],
+      everyone: true,
+    });
+    actorRoles[memberId] = [{ id: roleId, permissions: ['MENTION_ROLES'] }];
+
+    defaultPermissions = ['MENTION_EVERYONE'];
+    response = await request(`?everyone=true`, otherMemberId);
+    assert.deepEqual(await response.json(), {
+      userIds: [ownerId, memberId, otherMemberId].sort(),
+      roleIds: [],
+      everyone: true,
+    });
+    defaultPermissions = ['MENTION_ROLES'];
+  });
+
+  await t.test('combines users, roles and @everyone without duplicates', async () => {
+    const response = await request(`?userIds=${memberId}&roleIds=${roleId}&everyone=true`, ownerId);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      userIds: [memberId, otherMemberId, ownerId],
+      roleIds: [roleId],
+      everyone: true,
+    });
+  });
+
+  await t.test('without identity @everyone is not expanded (never 403)', async () => {
+    const response = await request(`?everyone=true`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { userIds: [], roleIds: [], everyone: false });
+    const outsider = await request(`?everyone=true`, outsiderId);
+    assert.equal(outsider.status, 200);
+    assert.deepEqual(await outsider.json(), { userIds: [], roleIds: [], everyone: false });
+  });
+
   await t.test(
     'rejects missing, malformed, repeated and unknown parameters before database access',
     async () => {
@@ -221,7 +282,10 @@ test('internal resolve-mentions HTTP contract', async (t) => {
         `?roleIds=${roleId},`,
         '?roleIds=bad',
         `?roleIds=${roleId}&roleIds=${otherRoleId}`,
-        `?userIds=${memberId}&everyone=true`,
+        '?everyone=',
+        '?everyone=false',
+        '?everyone=1',
+        '?everyone=true&everyone=true',
       ]) {
         await assertProblemDetails(await request(query), { status: 400, instance: path });
       }

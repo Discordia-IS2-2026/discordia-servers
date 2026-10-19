@@ -714,9 +714,9 @@ export const openapi = {
       get: {
         tags: ['Membresías'],
         operationId: 'resolveMentionedMembers',
-        summary: 'Resolver menciones (usuarios y roles) contra el servidor',
+        summary: 'Resolver menciones (usuarios, roles y @everyone) contra el servidor',
         description:
-          'Consulta interna para Messaging. `userIds` devuelve la intersección con los miembros reales del servidor (el owner incluido, porque también tiene Membership); los ids inexistentes o ajenos se filtran. `roleIds` (CA2, `<@&roleId>`) solo se aceptan si el autor del mensaje (`x-user-id`) tiene MENTION_ROLES — permiso que todo miembro tiene por defecto (`Server.defaultPermissions`) y el moderador puede quitar — y si el rol pertenece al servidor; los roles aceptados se expanden a sus miembros. Sin identidad, sin permiso o con roles ajenos los roles no se expanden (fail-soft, nunca 403): el token queda como texto plano. El conjunto expandido (usuarios pedidos primero y después los miembros de roles, sin repetidos) se acota a MAX_RESOLVED_MENTION_USERS. Sin autenticación entre servicios por ahora: debe quedar restringida a la red interna y no exponerse mediante el Gateway público.',
+          'Consulta interna para Messaging. `userIds` devuelve la intersección con los miembros reales del servidor (el owner incluido, porque también tiene Membership); los ids inexistentes o ajenos se filtran. `roleIds` (CA2, `<@&roleId>`) solo se aceptan si el autor del mensaje (`x-user-id`) tiene MENTION_ROLES — permiso que todo miembro tiene por defecto (`Server.defaultPermissions`) y el moderador puede quitar — y si el rol pertenece al servidor; los roles aceptados se expanden a sus miembros. `everyone=true` (CA3, `@everyone`) solo se acepta si el actor tiene MENTION_EVERYONE (opt-in: owner/ADMINISTRATOR o un rol que lo conceda) y se expande a todos los miembros del servidor. Sin identidad, sin permiso o con roles ajenos las menciones especiales no se expanden (fail-soft, nunca 403): el token queda como texto plano. El conjunto expandido (usuarios pedidos, después roles y por último `@everyone`, sin repetidos) se acota a MAX_RESOLVED_MENTION_USERS. Sin autenticación entre servicios por ahora: debe quedar restringida a la red interna y no exponerse mediante el Gateway público.',
         security: [],
         parameters: [
           {
@@ -729,7 +729,7 @@ export const openapi = {
             name: 'userIds',
             in: 'query',
             required: false,
-            description: `Lista separada por comas de UUID, sin repetidos. Hasta ${MAX_MENTION_IDS} ids. Al menos uno de userIds o roleIds es obligatorio.`,
+            description: `Lista separada por comas de UUID, sin repetidos. Hasta ${MAX_MENTION_IDS} ids. Al menos uno de userIds, roleIds o everyone es obligatorio.`,
             schema: { type: 'string', minLength: 36 },
           },
           {
@@ -740,18 +740,26 @@ export const openapi = {
             schema: { type: 'string', minLength: 36 },
           },
           {
+            name: 'everyone',
+            in: 'query',
+            required: false,
+            description:
+              'Si vale exactamente `true`, el content menciona a todo el servidor (CA3). Requiere MENTION_EVERYONE; sin el permiso se devuelve everyone=false y no se expande. Cualquier otro valor es 400.',
+            schema: { type: 'string', enum: ['true'] },
+          },
+          {
             name: 'x-user-id',
             in: 'header',
             required: false,
             description:
-              'Autor del mensaje. Opcional para menciones de usuario; necesario para expandir roles. Un valor inválido se ignora (no hay rol que expandir).',
+              'Autor del mensaje. Opcional para menciones de usuario; necesario para expandir roles o @everyone. Un valor inválido se ignora.',
             schema: { type: 'string', format: 'uuid' },
           },
         ],
         responses: {
           '200': {
             description:
-              'Usuarios a notificar y roles aceptados. Cualquiera de las dos listas puede quedar vacía.',
+              'Usuarios a notificar, roles aceptados y si @everyone fue aceptado. Cualquiera de las listas puede quedar vacía.',
             headers: {
               'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
             },
@@ -760,18 +768,23 @@ export const openapi = {
                 schema: {
                   type: 'object',
                   additionalProperties: false,
-                  required: ['userIds', 'roleIds'],
+                  required: ['userIds', 'roleIds', 'everyone'],
                   properties: {
                     userIds: {
                       type: 'array',
                       items: { type: 'string', format: 'uuid' },
                       description:
-                        'Usuarios pedidos que son miembros + miembros de los roles aceptados.',
+                        'Usuarios pedidos que son miembros + miembros de los roles aceptados + todos los miembros si @everyone fue aceptado.',
                     },
                     roleIds: {
                       type: 'array',
                       items: { type: 'string', format: 'uuid' },
                       description: 'Roles que existen en el servidor y el actor puede mencionar.',
+                    },
+                    everyone: {
+                      type: 'boolean',
+                      description:
+                        'true si el token @everyone fue aceptado (el actor tiene MENTION_EVERYONE).',
                     },
                   },
                 },
@@ -780,20 +793,32 @@ export const openapi = {
                     value: {
                       userIds: ['22222222-2222-4222-8222-222222222222'],
                       roleIds: [],
+                      everyone: false,
                     },
                   },
                   roleExpanded: {
                     value: {
                       userIds: ['22222222-2222-4222-8222-222222222222'],
                       roleIds: ['77777777-7777-4777-8777-777777777777'],
+                      everyone: false,
                     },
                   },
-                  none: { value: { userIds: [], roleIds: [] } },
+                  everyoneExpanded: {
+                    value: {
+                      userIds: [
+                        '22222222-2222-4222-8222-222222222222',
+                        '44444444-4444-4444-8444-444444444444',
+                      ],
+                      roleIds: [],
+                      everyone: true,
+                    },
+                  },
+                  none: { value: { userIds: [], roleIds: [], everyone: false } },
                 },
               },
             },
           },
-          '400': errorResponse('serverId, userIds, roleIds o query inválidos'),
+          '400': errorResponse('serverId, userIds, roleIds, everyone o query inválidos'),
           '404': errorResponse('Servidor inexistente'),
           '405': {
             ...errorResponse('Método no permitido'),

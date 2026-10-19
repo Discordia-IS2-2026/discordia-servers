@@ -98,6 +98,15 @@ export class MembershipsRepository {
     });
   }
 
+  /** Todos los userIds miembros del servidor (expansión de `@everyone`, CA3). */
+  listAllMemberIds(serverId: string) {
+    return this.db.membership.findMany({
+      where: { serverId },
+      select: { userId: true },
+      orderBy: { userId: 'asc' },
+    });
+  }
+
   /** Ids de `userIds` que son miembros del servidor (intersección, sin paginar). */
   listMemberIds(serverId: string, userIds: string[]) {
     return this.db.membership.findMany({
