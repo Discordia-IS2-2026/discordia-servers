@@ -1777,7 +1777,7 @@ export const openapi = {
             type: 'array',
             items: { type: 'string', enum: [...VALID_PERMISSIONS] },
             description:
-              'Permisos que todo miembro del servidor tiene sin rol. Inicialmente ["MENTION_ROLES"].',
+              'Permisos que todo miembro del servidor tiene sin rol. Inicialmente ["VIEW_CHANNEL", "SEND_MESSAGES", "CONNECT_VOICE", "MENTION_ROLES"].',
           },
           canManage: {
             type: 'boolean',

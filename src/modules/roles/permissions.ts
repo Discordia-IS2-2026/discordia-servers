@@ -17,6 +17,9 @@ export type Permission = (typeof VALID_PERMISSIONS)[number];
 export const ALL_PERMISSIONS: readonly Permission[] = Object.freeze([...VALID_PERMISSIONS].sort());
 
 export const DEFAULT_MEMBER_PERMISSIONS: readonly Permission[] = Object.freeze([
+  PERMISSION_VIEW_CHANNEL,
+  PERMISSION_SEND_MESSAGES,
+  PERMISSION_CONNECT_VOICE,
   PERMISSION_MENTION_ROLES,
 ]);
 

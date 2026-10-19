@@ -25,11 +25,15 @@ defecto**, pero que un moderador pueda **quitarles** esa posibilidad.
    los CHECK de PostgreSQL (`Role_permissions_valid`,
    `ChannelRolePermission_{allow,deny}_valid`) con una migración nueva.
 
-2. **`Server.defaultPermissions`** (TEXT[], default `['MENTION_ROLES']`) como
+2. **`Server.defaultPermissions`** (TEXT[], default
+   `['VIEW_CHANNEL', 'SEND_MESSAGES', 'CONNECT_VOICE', 'MENTION_ROLES']`) como
    línea base de permisos de **todo miembro**, exista o no un rol: el equivalente
    funcional al `@everyone` de Discord sin introducir todavía un rol por defecto.
    Los permisos base de un miembro son `defaultPermissions ∪ roles`. Owner y
-   `ADMINISTRATOR` siguen recibiendo el catálogo completo.
+   `ADMINISTRATOR` siguen recibiendo el catálogo completo. Las capacidades
+   básicas (`VIEW_CHANNEL`, `SEND_MESSAGES`, `CONNECT_VOICE`) son necesarias
+   porque `check-membership` exige `VIEW_CHANNEL`: sin ellas, un miembro sin
+   roles quedaba sin acceso a los canales.
 
 3. **Revocación por el moderador**: `PUT /servers/{serverId}/permissions`
    (owner o `ADMINISTRATOR`) reemplaza `defaultPermissions`. Quitar
@@ -56,10 +60,12 @@ defecto**, pero que un moderador pueda **quitarles** esa posibilidad.
 
 ## Consecuencias
 
-- La migración agrega una columna con `DEFAULT` y recrea tres CHECK; no reescribe
-  datos ni permisos históricos.
-- Todo servidor existente queda con `MENTION_ROLES` por defecto (comportamiento
-  pedido: todos pueden mencionar roles hasta que un moderador lo cambie).
+- La migración agrega una columna con `DEFAULT`, recrea tres CHECK y hace
+  backfill de los permisos básicos en servidores existentes; no borra permisos
+  que un moderador ya haya quitado.
+- Todo servidor queda con `VIEW_CHANNEL`, `SEND_MESSAGES`, `CONNECT_VOICE` y
+  `MENTION_ROLES` por defecto (todos pueden ver canales y mencionar roles hasta
+  que un moderador lo cambie).
 - La expansión de un rol grande produce `mentions` proporcional a sus miembros,
   acotada por `MAX_RESOLVED_MENTION_USERS` (1000) y con el fan-out actual de
   Notifications (una fila y un `mention.received` por usuario). Si un servidor

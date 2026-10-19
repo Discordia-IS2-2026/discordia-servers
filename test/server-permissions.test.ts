@@ -22,7 +22,7 @@ test('server default permissions HTTP contract (CA2)', async (t) => {
   };
 
   let exists = true;
-  let defaultPermissions = ['MENTION_ROLES'];
+  let defaultPermissions = ['CONNECT_VOICE', 'MENTION_ROLES', 'SEND_MESSAGES', 'VIEW_CHANNEL'];
   let transactions = 0;
 
   const tx = {
@@ -83,7 +83,7 @@ test('server default permissions HTTP contract (CA2)', async (t) => {
         assert.equal(response.status, 200);
         assert.deepEqual(await response.json(), {
           serverId,
-          permissions: ['MENTION_ROLES'],
+          permissions: ['CONNECT_VOICE', 'MENTION_ROLES', 'SEND_MESSAGES', 'VIEW_CHANNEL'],
           canManage,
         });
       }

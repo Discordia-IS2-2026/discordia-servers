@@ -687,9 +687,12 @@ X-User-Id: <UUID del actor>
 
 `Server.defaultPermissions` son los permisos que **todo miembro** del servidor
 tiene sin necesidad de rol: el equivalente al rol `@everyone` de Discord. El
-valor inicial de todo servidor es `["MENTION_ROLES"]` (`DEFAULT_MEMBER_PERMISSIONS`
-en `src/modules/roles/permissions.ts`), así que por defecto cualquier miembro
-puede mencionar roles.
+valor inicial de todo servidor es
+`["VIEW_CHANNEL", "SEND_MESSAGES", "CONNECT_VOICE", "MENTION_ROLES"]`
+(`DEFAULT_MEMBER_PERMISSIONS` en `src/modules/roles/permissions.ts`): por
+defecto cualquier miembro puede ver y enviar en los canales y mencionar roles.
+Sin `VIEW_CHANNEL` en esta base, un miembro sin roles no puede abrir canales
+(check-membership responde `allowed: false`).
 
 `GET` devuelve `200 { serverId, permissions, canManage }` y lo puede consultar
 cualquier miembro (no-miembro `403`, servidor inexistente `404`). `canManage`
