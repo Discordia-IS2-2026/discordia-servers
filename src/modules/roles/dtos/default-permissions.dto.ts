@@ -16,4 +16,10 @@ export interface DefaultPermissionsResponseDto {
    * validar server-side.
    */
   canManage: boolean;
+  /**
+   * Permisos efectivos del actor en el servidor: `defaultPermissions` + los de
+   * sus roles (todo el catálogo para owner/`ADMINISTRATOR`). La UI lo usa para
+   * ofrecer `@everyone` en el autocompletado solo si el permiso está vigente.
+   */
+  actorPermissions: string[];
 }

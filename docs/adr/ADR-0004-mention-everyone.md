@@ -36,10 +36,10 @@ sensible: no debe quedar habilitada para cualquiera sin una decisión explícita
 
 4. **Expansión en `discordia-servers`, no en los clientes.** El endpoint interno
    `GET /internal/servers/{serverId}/mentions` acepta `everyone=true` (junto con
-   `userIds`/`roleIds`) y el header `x-user-id`. Devuelve `{ userIds, roleIds,
-everyone }`; si el actor tiene `MENTION_EVERYONE`, expande todos los miembros
-   del servidor en `userIds` y devuelve `everyone: true`. El fan-out y el
-   resaltado siguen siendo los mismos que CA1.
+   `userIds`/`roleIds`) y el header `x-user-id`. Devuelve
+   `{ userIds, roleIds, everyone }`; si el actor tiene `MENTION_EVERYONE`,
+   expande todos los miembros del servidor en `userIds` y devuelve
+   `everyone: true`. El fan-out y el resaltado siguen siendo los mismos que CA1.
 
 5. **Persistencia explícita del flag.** `Message.mentionsEveryone` (Cassandra
    `mentions_everyone`) viaja en el mensaje y en `message.created`. Permite a los
@@ -51,6 +51,13 @@ everyone }`; si el actor tiene `MENTION_EVERYONE`, expande todos los miembros
    con un autor que no es miembro o si Servers falla, el token queda como texto
    plano y el mensaje se envía igual. La respuesta `everyone: false` indica que
    no se aceptó.
+
+7. **Autocompletado condicionado por permisos efectivos.** `GET
+/servers/{serverId}/permissions` agrega `actorPermissions` (defaults ∪ roles,
+   todo el catálogo para owner/`ADMINISTRATOR`). Web y mobile ofrecen `@everyone`
+   en el autocompletado solo si ese conjunto incluye `MENTION_EVERYONE`; no
+   adivinan por `canManage` ni por el nombre del usuario. Si el permiso se
+   revoca, el backend igualmente lo rechaza al enviar.
 
 ## Consecuencias
 

@@ -20,6 +20,14 @@ test('server default permissions HTTP contract (CA2)', async (t) => {
   const actorRoles: Record<string, { id: string; permissions: string[] }[]> = {
     [adminId]: [{ id: 'admin-role', permissions: ['ADMINISTRATOR'] }],
   };
+  const ALL_PERMISSIONS = [
+    'ADMINISTRATOR',
+    'CONNECT_VOICE',
+    'MENTION_EVERYONE',
+    'MENTION_ROLES',
+    'SEND_MESSAGES',
+    'VIEW_CHANNEL',
+  ];
 
   let exists = true;
   let defaultPermissions = ['CONNECT_VOICE', 'MENTION_ROLES', 'SEND_MESSAGES', 'VIEW_CHANNEL'];
@@ -85,6 +93,9 @@ test('server default permissions HTTP contract (CA2)', async (t) => {
           serverId,
           permissions: ['CONNECT_VOICE', 'MENTION_ROLES', 'SEND_MESSAGES', 'VIEW_CHANNEL'],
           canManage,
+          actorPermissions: canManage
+            ? ALL_PERMISSIONS
+            : ['CONNECT_VOICE', 'MENTION_ROLES', 'SEND_MESSAGES', 'VIEW_CHANNEL'],
         });
       }
       await assertProblemDetails(await request(undefined, outsiderId, 'GET'), {
@@ -98,10 +109,15 @@ test('server default permissions HTTP contract (CA2)', async (t) => {
   await t.test('the owner can revoke MENTION_ROLES and grant it again', async () => {
     const revoked = await request({ permissions: [] });
     assert.equal(revoked.status, 200);
-    assert.deepEqual(await revoked.json(), { serverId, permissions: [], canManage: true });
+    assert.deepEqual(await revoked.json(), {
+      serverId,
+      permissions: [],
+      canManage: true,
+      actorPermissions: ALL_PERMISSIONS,
+    });
     assert.deepEqual(
       await (await request(undefined, memberId, 'GET')).json(),
-      { serverId, permissions: [], canManage: false },
+      { serverId, permissions: [], canManage: false, actorPermissions: [] },
       'the read reflects the new defaults',
     );
 
@@ -111,7 +127,18 @@ test('server default permissions HTTP contract (CA2)', async (t) => {
       serverId,
       permissions: ['MENTION_ROLES', 'VIEW_CHANNEL'],
       canManage: true,
+      actorPermissions: ALL_PERMISSIONS,
     });
+  });
+
+  await t.test('actorPermissions includes role-granted MENTION_EVERYONE (CA3)', async () => {
+    actorRoles[memberId] = [{ id: 'mention-role', permissions: ['MENTION_EVERYONE'] }];
+    const response = await request(undefined, memberId, 'GET');
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as { actorPermissions: string[] };
+    assert.ok(body.actorPermissions.includes('MENTION_EVERYONE'));
+    assert.ok(!body.actorPermissions.includes('ADMINISTRATOR'));
+    delete actorRoles[memberId];
   });
 
   await t.test('an administrator may edit the defaults, a plain member may not', async () => {

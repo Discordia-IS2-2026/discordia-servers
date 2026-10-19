@@ -698,15 +698,20 @@ Owner y `ADMINISTRATOR` siempre pueden mencionar a todo el servidor.
 Sin `VIEW_CHANNEL` en esta base, un miembro sin roles no puede abrir canales
 (check-membership responde `allowed: false`).
 
-`GET` devuelve `200 { serverId, permissions, canManage }` y lo puede consultar
-cualquier miembro (no-miembro `403`, servidor inexistente `404`). `canManage`
-es `true` para el owner y para un miembro con `ADMINISTRATOR` en sus permisos
-base; la UI lo usa para habilitar el toggle sin adivinar. `PUT` reemplaza el
+`GET` devuelve `200 { serverId, permissions, canManage, actorPermissions }` y lo
+puede consultar cualquier miembro (no-miembro `403`, servidor inexistente `404`).
+`canManage` es `true` para el owner y para un miembro con `ADMINISTRATOR` en sus
+permisos base; la UI lo usa para habilitar el toggle sin adivinar.
+`actorPermissions` son los permisos efectivos del actor (defaults ∪ roles, todo
+el catálogo para owner/`ADMINISTRATOR`): el autocompletado ofrece `@everyone`
+solo si incluye `MENTION_EVERYONE`. `PUT` reemplaza el
 conjunto completo con las mismas reglas de body que
 `PUT /servers/{serverId}/roles/{roleId}/permissions` (`[]` válido, duplicados
 normalizados, salida ordenada, permiso desconocido `400`) y exige owner o
 `ADMINISTRATOR` en los permisos base del actor (`403` si no). Devuelve
-`200 { serverId, permissions, canManage: true }`.
+`200 { serverId, permissions, canManage: true, actorPermissions }`; quien puede
+editar es owner o `ADMINISTRATOR`, así que `actorPermissions` trae todo el
+catálogo.
 
 Los permisos base de un miembro son `defaultPermissions ∪ permisos de sus
 roles` (y todo el catálogo para el owner o un `ADMINISTRATOR`). Por eso:

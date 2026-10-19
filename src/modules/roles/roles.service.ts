@@ -4,7 +4,8 @@ import type { DefaultPermissionsResponseDto } from './dtos/default-permissions.d
 import { toRoleResponse, type RoleResponseDto } from './dtos/role-response.dto.js';
 import type { RolesRepository, RolesTransactionRepository } from './roles.repository.js';
 import type { UpdateRolePermissionsInput } from './dtos/update-role-permissions.dto.js';
-import { PERMISSION_ADMINISTRATOR } from './permissions.js';
+import { ALL_PERMISSIONS, PERMISSION_ADMINISTRATOR } from './permissions.js';
+import { effectivePermissions } from './effective-permissions.js';
 import { unionRolePermissions } from './role-permissions.js';
 
 // Initial permissions on newly created roles; this does not define a server default role.
@@ -37,15 +38,18 @@ export class RolesService {
       if (server.ownerId !== userId && membership === null) {
         throw new ForbiddenError('only server members can view the default permissions');
       }
+      const actorRoles = membership?.roles.map(({ role }) => role) ?? [];
       const isAdministrator =
-        membership !== null &&
-        unionRolePermissions(membership.roles.map(({ role }) => role)).includes(
-          PERMISSION_ADMINISTRATOR,
-        );
+        membership !== null && unionRolePermissions(actorRoles).includes(PERMISSION_ADMINISTRATOR);
       return {
         serverId,
         permissions: server.defaultPermissions,
         canManage: server.ownerId === userId || isAdministrator,
+        actorPermissions: effectivePermissions({
+          isOwner: server.ownerId === userId,
+          roles: actorRoles,
+          serverDefaults: server.defaultPermissions,
+        }),
       };
     });
   }
@@ -67,7 +71,13 @@ export class RolesService {
         'edit the default permissions',
       );
       const updated = await repository.updateDefaultPermissions(serverId, input.permissions);
-      return { serverId, permissions: updated.defaultPermissions, canManage: true };
+      return {
+        serverId,
+        permissions: updated.defaultPermissions,
+        canManage: true,
+        // Quien llega acá es owner o ADMINISTRATOR: tiene todo el catálogo.
+        actorPermissions: [...ALL_PERMISSIONS],
+      };
     });
   }
 

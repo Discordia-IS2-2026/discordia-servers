@@ -384,7 +384,7 @@ export const openapi = {
         operationId: 'getDefaultPermissions',
         summary: 'Consultar los permisos por defecto de los miembros (CA2)',
         description:
-          '`Server.defaultPermissions`: permisos que todo miembro tiene sin necesidad de rol (equivalente al rol @everyone de Discord). Cualquier miembro o el owner puede consultarlos. Quitar MENTION_ROLES revoca la mención a roles a quien no la tenga además por un rol.',
+          '`Server.defaultPermissions`: permisos que todo miembro tiene sin necesidad de rol (equivalente al rol @everyone de Discord). Cualquier miembro o el owner puede consultarlos. `actorPermissions` devuelve los permisos efectivos del actor (defaults + roles) para que la UI ofrezca @everyone en el autocompletado solo si tiene MENTION_EVERYONE. Quitar MENTION_ROLES revoca la mención a roles a quien no la tenga además por un rol.',
         security: [{ MockUserId: [] }],
         responses: {
           '200': {
@@ -1795,7 +1795,7 @@ export const openapi = {
       DefaultPermissions: {
         type: 'object',
         additionalProperties: false,
-        required: ['serverId', 'permissions', 'canManage'],
+        required: ['serverId', 'permissions', 'canManage', 'actorPermissions'],
         properties: {
           serverId: { type: 'string', format: 'uuid' },
           permissions: {
@@ -1808,6 +1808,12 @@ export const openapi = {
             type: 'boolean',
             description:
               'true si el actor puede editar los defaults (owner o ADMINISTRATOR en sus permisos base).',
+          },
+          actorPermissions: {
+            type: 'array',
+            items: { type: 'string', enum: [...VALID_PERMISSIONS] },
+            description:
+              'Permisos efectivos del actor: defaults más los de sus roles (todo el catálogo para owner/ADMINISTRATOR). La UI ofrece @everyone en el autocompletado si incluye MENTION_EVERYONE.',
           },
         },
       },
