@@ -1,6 +1,7 @@
 import { SERVER_NAME_MAX_LENGTH } from '../modules/servers/servers.constants.js';
 import { MAX_BAN_REASON_LENGTH } from '../modules/bans/dtos/create-ban.dto.js';
 import { DEFAULT_BANS_LIMIT, MAX_BANS_LIMIT } from '../modules/bans/dtos/list-bans.dto.js';
+import { VALID_PERMISSIONS } from '../modules/roles/permissions.js';
 import {
   DEFAULT_MEMBERS_LIMIT,
   MAX_MEMBERS_LIMIT,
@@ -18,6 +19,19 @@ const errorResponse = (description: string) => ({
     'application/problem+json': { schema: { $ref: '#/components/schemas/ProblemDetails' } },
   },
 });
+
+const channelPermissionErrors = {
+  '400': errorResponse('UUID o configuración inválida'),
+  '401': errorResponse('Identidad ausente o inválida'),
+  '403': errorResponse('Requiere owner o ADMINISTRATOR en permisos base'),
+  '404': errorResponse('Servidor, canal o rol inexistente; incluye recursos de otro servidor'),
+  '405': {
+    ...errorResponse('Método no permitido'),
+    headers: { Allow: { schema: { type: 'string', enum: ['GET, PUT, DELETE'] } } },
+  },
+  '409': errorResponse('Un recurso referenciado cambió durante la operación'),
+  '500': errorResponse('Error interno'),
+};
 
 const statusResponse = (status: string) => ({
   description: status,
@@ -46,6 +60,7 @@ export const openapi = {
     { name: 'Membresías' },
     { name: 'Baneos' },
     { name: 'Canales' },
+    { name: 'Roles' },
     { name: 'Invitaciones' },
     { name: 'Salud' },
     { name: 'Staff' },
@@ -105,6 +120,210 @@ export const openapi = {
             ...errorResponse('Método no permitido'),
             headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
           },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}': {
+      parameters: ['serverId', 'channelId', 'roleId'].map((name) => ({
+        name,
+        in: 'path',
+        required: true,
+        schema: { type: 'string', format: 'uuid' },
+      })),
+      get: {
+        tags: ['Canales'],
+        operationId: 'getChannelRolePermissions',
+        summary: 'Consultar override de rol en un canal',
+        description:
+          'Owner o ADMINISTRATOR base. Sin configuración devuelve allow=[] y deny=[] sin crear una fila (INHERIT).',
+        security: [{ MockUserId: [] }],
+        responses: {
+          ...channelPermissionErrors,
+          '200': {
+            description: 'Configuración actual o herencia completa',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/ChannelRolePermissions' },
+              },
+            },
+          },
+        },
+      },
+      put: {
+        tags: ['Canales'],
+        operationId: 'putChannelRolePermissions',
+        summary: 'Reemplazar override de rol en un canal',
+        description:
+          'Owner o ADMINISTRATOR base. Reemplaza allow y deny; ambos arrays son obligatorios, aceptan vacío y normalizan duplicados. Un permiso no puede estar en ambos. DENY se aplica primero y ALLOW después entre todos los roles asignados. Owner/ADMINISTRATOR base hacen bypass.',
+        security: [{ MockUserId: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/ChannelRolePermissionsInput' },
+            },
+          },
+        },
+        responses: {
+          ...channelPermissionErrors,
+          '200': {
+            description: 'Configuración reemplazada',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/ChannelRolePermissions' },
+              },
+            },
+          },
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Se requiere application/json'),
+        },
+      },
+      delete: {
+        tags: ['Canales'],
+        operationId: 'deleteChannelRolePermissions',
+        summary: 'Restaurar herencia de un rol en un canal',
+        description:
+          'Owner o ADMINISTRATOR base. Elimina exclusivamente el override; idempotente si ya está ausente, validando que existan servidor, canal y rol.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          ...channelPermissionErrors,
+          '204': { description: 'Herencia restaurada; sin body' },
+        },
+      },
+    },
+    '/servers/{serverId}/roles/{roleId}/permissions': {
+      put: {
+        tags: ['Roles'],
+        operationId: 'updateRolePermissions',
+        summary: 'Reemplazar los permisos de un rol',
+        description:
+          'Owner o miembro con ADMINISTRATOR efectivo. Reemplaza el conjunto completo; [] es válido y duplicados se normalizan y ordenan. No permite quitar ADMINISTRATOR de un rol asignado al propio actor, incluso si es owner o tiene otro rol administrador. Cambia los permisos derivados al leer los roles actuales; sin integración con Channels/Voice/Bans ni invalidación de sesiones.',
+        security: [{ MockUserId: [] }],
+        parameters: ['serverId', 'roleId'].map((name) => ({
+          name,
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        })),
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/UpdateRolePermissions' } },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Rol actualizado',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Role' } } },
+          },
+          '400': errorResponse('UUID, body o permiso inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse(
+            'Sin autoridad administrativa o remoción de ADMINISTRATOR del propio rol',
+          ),
+          '404': errorResponse('Servidor o rol inexistente; incluye rol de otro servidor'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PUT'] } } },
+          },
+          '409': errorResponse('Un recurso referenciado cambió durante la operación'),
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/members/{membershipId}/roles/{roleId}': {
+      parameters: ['serverId', 'membershipId', 'roleId'].map((name) => ({
+        name,
+        in: 'path',
+        required: true,
+        schema: { type: 'string', format: 'uuid' },
+      })),
+      put: {
+        tags: ['Roles'],
+        operationId: 'assignMemberRole',
+        summary: 'Asignar un rol a un miembro (solo owner)',
+        description:
+          'Sin body. Idempotente: una relación existente devuelve 204 sin duplicarla. Membership y Role deben pertenecer al servidor. No emite eventos ni modifica permisos de otros módulos.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '204': { description: 'Rol asignado o relación ya existente; sin body' },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el owner puede asignar roles'),
+          '404': errorResponse(
+            'Servidor, membership o rol inexistente; incluye recursos de otro servidor',
+          ),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PUT, DELETE'] } } },
+          },
+          '409': errorResponse('Un recurso referenciado cambió durante la operación'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+      delete: {
+        tags: ['Roles'],
+        operationId: 'removeMemberRole',
+        summary: 'Quitar un rol a un miembro (solo owner)',
+        description:
+          'Sin body. Idempotente: si no existe la relación devuelve 204. Valida que Membership y Role aún existan en el servidor. Elimina exclusivamente esa asignación, no el rol ni otras asignaciones. No emite eventos.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '204': { description: 'Asignación eliminada o ya ausente; sin body' },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el owner puede quitar roles'),
+          '404': errorResponse(
+            'Servidor, membership o rol inexistente; incluye recursos de otro servidor',
+          ),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PUT, DELETE'] } } },
+          },
+          '409': errorResponse('Un recurso referenciado cambió durante la operación'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/roles': {
+      post: {
+        tags: ['Roles'],
+        operationId: 'createRole',
+        summary: 'Crear un rol (solo owner)',
+        description:
+          'SCRUM-25: crea un rol al final del orden del servidor con permissions vacío. La autorización y la creación se ejecutan en una transacción serializable. No asigna roles, no calcula permisos efectivos y no genera eventos.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateRole' } } },
+        },
+        responses: {
+          '201': {
+            description: 'Rol creado',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Role' } } },
+          },
+          '400': errorResponse('UUID, nombre o body inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo el owner puede crear roles'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '409': errorResponse('Posiciones agotadas o recurso referenciado modificado'),
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
           '500': errorResponse('Error interno'),
         },
       },
@@ -284,7 +503,7 @@ export const openapi = {
         operationId: 'checkChannelMembership',
         summary: 'Comprobar acceso de un usuario a un canal',
         description:
-          'Consulta interna para Messaging. userId es el usuario consultado, no la identidad del servicio llamante. Permite propietario o miembro del servidor, para TEXT y VOICE. Devuelve también el serverId del canal, con allowed true o false. Sin autenticación entre servicios por ahora: debe quedar restringida a la red interna y no exponerse mediante el Gateway público. Ante errores, Messaging debe denegar el acceso.',
+          'Consulta interna: permisos base de roles, luego overrides de esos roles para este canal. Se aplican todos los DENY y después todos los ALLOW: ALLOW gana. Owner o ADMINISTRATOR base obtiene todo el catálogo sin overrides. Sin roles o Membership devuelve []. allowed equivale a VIEW_CHANNEL aunque existan otros permisos. serverId/channelType se conservan y no filtran permisos por TEXT/VOICE. Consumidores deben comprobar allowed y el permiso específico. No invalida sesiones. Ruta solo interna; userId es el sujeto consultado.',
         security: [],
         parameters: [
           {
@@ -304,7 +523,7 @@ export const openapi = {
         responses: {
           '200': {
             description:
-              'Resultado de la consulta y servidor del canal. allowed=false si el usuario no pertenece al servidor.',
+              'Permisos actuales y servidor del canal. allowed=false si falta VIEW_CHANNEL, aunque exista Membership.',
             headers: {
               'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
             },
@@ -313,22 +532,54 @@ export const openapi = {
                 schema: {
                   type: 'object',
                   additionalProperties: false,
-                  required: ['allowed', 'serverId'],
+                  required: ['allowed', 'serverId', 'channelType', 'permissions'],
                   properties: {
-                    allowed: { type: 'boolean' },
+                    allowed: {
+                      type: 'boolean',
+                      description: 'True si y solo si permissions incluye VIEW_CHANNEL.',
+                    },
                     serverId: {
                       type: 'string',
                       format: 'uuid',
                       description: 'Servidor al que pertenece el canal.',
                     },
+                    channelType: {
+                      type: 'string',
+                      enum: ['TEXT', 'VOICE'],
+                      description: 'Tipo del canal (v2). Voice exige VOICE.',
+                    },
+                    permissions: {
+                      type: 'array',
+                      items: { type: 'string', enum: [...VALID_PERMISSIONS] },
+                      description:
+                        'Base de roles menos DENY más ALLOW del canal; ALLOW gana. Owner o ADMINISTRATOR base recibe todo el catálogo. Puede ser no vacío con allowed=false.',
+                    },
                   },
                 },
                 examples: {
                   member: {
-                    value: { allowed: true, serverId: '11111111-1111-4111-8111-111111111111' },
+                    value: {
+                      allowed: true,
+                      serverId: '11111111-1111-4111-8111-111111111111',
+                      channelType: 'VOICE',
+                      permissions: ['VIEW_CHANNEL', 'SEND_MESSAGES', 'CONNECT_VOICE'],
+                    },
                   },
                   outsider: {
-                    value: { allowed: false, serverId: '11111111-1111-4111-8111-111111111111' },
+                    value: {
+                      allowed: false,
+                      serverId: '11111111-1111-4111-8111-111111111111',
+                      channelType: 'VOICE',
+                      permissions: [],
+                    },
+                  },
+                  noViewPermission: {
+                    value: {
+                      allowed: false,
+                      serverId: '11111111-1111-4111-8111-111111111111',
+                      channelType: 'TEXT',
+                      permissions: ['SEND_MESSAGES'],
+                    },
                   },
                 },
               },
@@ -1329,6 +1580,72 @@ export const openapi = {
       },
     },
     schemas: {
+      ChannelRolePermissionsInput: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['allow', 'deny'],
+        description:
+          'No se permite intersección entre allow y deny; duplicados se normalizan y ordenan.',
+        properties: {
+          allow: { type: 'array', items: { type: 'string', enum: [...VALID_PERMISSIONS] } },
+          deny: { type: 'array', items: { type: 'string', enum: [...VALID_PERMISSIONS] } },
+        },
+      },
+      ChannelRolePermissions: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['channelId', 'roleId', 'allow', 'deny'],
+        properties: {
+          channelId: { type: 'string', format: 'uuid' },
+          roleId: { type: 'string', format: 'uuid' },
+          allow: { type: 'array', items: { type: 'string', enum: [...VALID_PERMISSIONS] } },
+          deny: { type: 'array', items: { type: 'string', enum: [...VALID_PERMISSIONS] } },
+        },
+      },
+      UpdateRolePermissions: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['permissions'],
+        properties: {
+          permissions: {
+            type: 'array',
+            items: { type: 'string', enum: [...VALID_PERMISSIONS] },
+            description:
+              'Reemplazo completo. Vacío permitido; duplicados se normalizan y el resultado se ordena.',
+          },
+        },
+      },
+      CreateRole: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name'],
+        properties: {
+          name: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 100,
+            description: 'Se aplica trim antes de validar y persistir.',
+          },
+        },
+      },
+      Role: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'serverId', 'name', 'position', 'permissions', 'createdAt', 'updatedAt'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          position: { type: 'integer', minimum: 0, maximum: 2147483647 },
+          permissions: {
+            type: 'array',
+            items: { type: 'string', enum: [...VALID_PERMISSIONS] },
+            description: 'Permisos del catálogo. Inicialmente vacíos; editables mediante SCRUM-26.',
+          },
+          createdAt: { type: 'string', format: 'date-time' },
+          updatedAt: { type: 'string', format: 'date-time' },
+        },
+      },
       CreateCategory: {
         type: 'object',
         additionalProperties: false,

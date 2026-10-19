@@ -95,7 +95,7 @@ test('leaving a server is atomic, idempotent and serializable against PostgreSQL
       await assert.rejects(channels.list(server.id, memberId), ForbiddenError);
       assert.deepEqual(
         await channels.checkMembership({ channelId: channel.id, userId: memberId }),
-        { allowed: false, serverId: server.id },
+        { allowed: false, serverId: server.id, channelType: channel.type, permissions: [] },
       );
 
       const replacement = await prisma.ownershipTransfer.create({

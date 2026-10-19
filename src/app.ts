@@ -1,7 +1,7 @@
 import http from 'node:http';
 
 import { serveDocs } from './docs/routes.js';
-import { MethodNotAllowedError, NotFoundError } from './http/errors.js';
+import { MethodNotAllowedError, NotFoundError, UnauthorizedError } from './http/errors.js';
 import { sendJson } from './http/json.js';
 import { requestPathname } from './http/problem-details.js';
 import { withHttpHandling } from './http/request-handler.js';
@@ -18,6 +18,7 @@ import { createServersController } from './modules/servers/index.js';
 import { createOwnershipController } from './modules/ownership/index.js';
 import { createStaffController } from './modules/staff/index.js';
 import { createMembershipsController } from './modules/memberships/index.js';
+import { createRolesController } from './modules/roles/index.js';
 import { config } from './config/index.js';
 import { issueSubscription, type RevocationCheck } from './realtime/protocol.js';
 
@@ -37,11 +38,24 @@ export const createApp = (
   const membershipsController = createMembershipsController(db);
   const bansController = createBansController(db, banDependencies);
   const staffController = createStaffController(db);
+  const rolesController = createRolesController(db);
 
   return http.createServer(
     withHttpHandling(async (req, res) => {
       const pathname = requestPathname(req);
       if (await serveDocs(req, res, pathname)) return;
+
+      // Token entre servicios: si INTERNAL_SERVICE_TOKEN está definido,
+      // las rutas /internal/* exigen el header x-internal-token. Si no se define,
+      // el comportamiento es el de siempre (red interna, docker-compose).
+      const internalToken = process.env.INTERNAL_SERVICE_TOKEN;
+      if (
+        internalToken &&
+        pathname.startsWith('/internal/') &&
+        req.headers['x-internal-token'] !== internalToken
+      ) {
+        throw new UnauthorizedError('a valid x-internal-token is required');
+      }
 
       const realtimeRoute = /^\/servers\/([^/]+)\/realtime\/?$/.exec(pathname);
       if (realtimeRoute) {
@@ -58,6 +72,52 @@ export const createApp = (
             authorization?.startsWith('Bearer ') ? authorization.slice(7) : '',
             realtimeDependencies.isRevoked,
           ),
+        );
+        return;
+      }
+
+      const membershipRoleRoute = /^\/servers\/([^/]+)\/members\/([^/]+)\/roles\/([^/]+)\/?$/.exec(
+        pathname,
+      );
+      if (membershipRoleRoute) {
+        await rolesController.membershipRole(
+          req,
+          res,
+          membershipRoleRoute[1],
+          membershipRoleRoute[2],
+          membershipRoleRoute[3],
+        );
+        return;
+      }
+
+      const rolePermissionsRoute = /^\/servers\/([^/]+)\/roles\/([^/]+)\/permissions\/?$/.exec(
+        pathname,
+      );
+      if (rolePermissionsRoute) {
+        await rolesController.updatePermissions(
+          req,
+          res,
+          rolePermissionsRoute[1],
+          rolePermissionsRoute[2],
+        );
+        return;
+      }
+
+      const rolesRoute = /^\/servers\/([^/]+)\/roles\/?$/.exec(pathname);
+      if (rolesRoute) {
+        await rolesController.create(req, res, rolesRoute[1]);
+        return;
+      }
+
+      const channelRolePermissionsRoute =
+        /^\/servers\/([^/]+)\/channels\/([^/]+)\/permissions\/roles\/([^/]+)\/?$/.exec(pathname);
+      if (channelRolePermissionsRoute) {
+        await channelsController.rolePermissions(
+          req,
+          res,
+          channelRolePermissionsRoute[1],
+          channelRolePermissionsRoute[2],
+          channelRolePermissionsRoute[3],
         );
         return;
       }

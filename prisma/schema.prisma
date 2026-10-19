@@ -21,6 +21,24 @@ model Server {
   categories  Category[]
   ownershipTransfers OwnershipTransfer[]
   bans               ServerBan[]
+  roles       Role[]
+}
+
+model Role {
+  id          String   @id @default(uuid())
+  serverId    String
+  name        String
+  position    Int
+  permissions String[] @default([])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  memberships MembershipRole[]
+  channelPermissions ChannelRolePermission[]
+
+  @@index([serverId, position])
+  @@unique([id, serverId])
 }
 
 enum OwnershipTransferStatus {
@@ -53,6 +71,7 @@ model Membership {
   joinedAt DateTime @default(now())
 
   server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  roles MembershipRole[]
 
   @@unique([serverId, userId])
   @@index([userId])
@@ -70,6 +89,17 @@ model ServerBan {
 
   @@unique([serverId, userId])
   @@index([serverId, createdAt, id])
+}
+
+model MembershipRole {
+  membershipId String
+  roleId       String
+
+  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([membershipId, roleId])
+  @@index([roleId])
 }
 
 model Invitation {
@@ -100,6 +130,23 @@ model Channel {
 
   server   Server    @relation(fields: [serverId], references: [id])
   category Category? @relation(fields: [categoryId], references: [id])
+  rolePermissions ChannelRolePermission[]
+
+  @@unique([id, serverId])
+}
+
+model ChannelRolePermission {
+  channelId String
+  roleId    String
+  serverId  String
+  allow     String[] @default([])
+  deny      String[] @default([])
+
+  channel Channel @relation(fields: [channelId, serverId], references: [id, serverId], onDelete: Cascade)
+  role Role @relation(fields: [roleId, serverId], references: [id, serverId], onDelete: Cascade)
+
+  @@id([channelId, roleId])
+  @@index([roleId, serverId])
 }
 
 model Category {
