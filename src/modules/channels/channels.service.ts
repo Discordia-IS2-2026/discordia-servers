@@ -39,6 +39,7 @@ export class ChannelsService {
       const base = effectivePermissions({
         isOwner: false,
         roles: membership?.roles.map(({ role }) => role) ?? [],
+        serverDefaults: server.defaultPermissions,
       });
       if (!base.includes(PERMISSION_ADMINISTRATOR))
         throw new ForbiddenError(
@@ -120,6 +121,7 @@ export class ChannelsService {
       const basePermissions = effectivePermissions({
         isOwner,
         roles: membership?.roles.map(({ role }) => role) ?? [],
+        serverDefaults: server.defaultPermissions,
       });
       const roleIds = membership?.roles.map(({ role }) => role.id) ?? [];
       const overrides =

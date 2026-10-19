@@ -1,5 +1,6 @@
 import { ConflictError, ForbiddenError, NotFoundError } from '../../http/errors.js';
 import type { CreateRoleInput } from './dtos/create-role.dto.js';
+import type { DefaultPermissionsResponseDto } from './dtos/default-permissions.dto.js';
 import { toRoleResponse, type RoleResponseDto } from './dtos/role-response.dto.js';
 import type { RolesRepository, RolesTransactionRepository } from './roles.repository.js';
 import type { UpdateRolePermissionsInput } from './dtos/update-role-permissions.dto.js';
@@ -12,6 +13,82 @@ export const DEFAULT_ROLE_PERMISSIONS: readonly string[] = Object.freeze([]);
 export class RolesService {
   constructor(private readonly repository: RolesRepository) {}
 
+  /** Roles del servidor, del de mayor jerarquía al de menor. Solo miembros. */
+  list(serverId: string, userId: string): Promise<{ data: RoleResponseDto[] }> {
+    return this.repository.transaction(async (repository) => {
+      const server = await repository.findServer(serverId);
+      if (!server) throw new NotFoundError('server not found');
+      const isMember =
+        server.ownerId === userId || (await repository.findMemberRoles(serverId, userId)) !== null;
+      if (!isMember) throw new ForbiddenError('only server members can view roles');
+
+      const roles = await repository.listRoles(serverId);
+      return { data: roles.map(toRoleResponse) };
+    });
+  }
+
+  /** Permisos que todo miembro del servidor tiene sin rol. Cualquier miembro. */
+  getDefaultPermissions(serverId: string, userId: string): Promise<DefaultPermissionsResponseDto> {
+    return this.repository.transaction(async (repository) => {
+      const server = await repository.findServer(serverId);
+      if (!server) throw new NotFoundError('server not found');
+      const isMember =
+        server.ownerId === userId || (await repository.findMemberRoles(serverId, userId)) !== null;
+      if (!isMember) {
+        throw new ForbiddenError('only server members can view the default permissions');
+      }
+      return { serverId, permissions: server.defaultPermissions };
+    });
+  }
+
+  /**
+   * Reemplaza los permisos por defecto del servidor (owner o ADMINISTRATOR).
+   * `[]` es válido y deja a los miembros sin rol sin ningún permiso.
+   */
+  updateDefaultPermissions(
+    serverId: string,
+    userId: string,
+    input: UpdateRolePermissionsInput,
+  ): Promise<DefaultPermissionsResponseDto> {
+    return this.repository.transaction(async (repository) => {
+      await this.requireAdministration(
+        repository,
+        serverId,
+        userId,
+        'edit the default permissions',
+      );
+      const updated = await repository.updateDefaultPermissions(serverId, input.permissions);
+      return { serverId, permissions: updated.defaultPermissions };
+    });
+  }
+
+  /**
+   * Autoriza al owner o a un miembro con ADMINISTRATOR en sus permisos base y
+   * devuelve los roles del actor ([] si es owner). `action` completa el mensaje
+   * de error (p. ej. "edit role permissions").
+   */
+  private async requireAdministration(
+    repository: RolesTransactionRepository,
+    serverId: string,
+    userId: string,
+    action: string,
+  ): Promise<readonly { id: string; permissions: string[] }[]> {
+    const server = await repository.findServer(serverId);
+    if (!server) throw new NotFoundError('server not found');
+
+    // Los roles del actor se leen siempre (incluso para el owner): la regla de
+    // "no quitarse ADMINISTRATOR del rol propio" de updatePermissions depende de ellos.
+    const membership = await repository.findMemberRoles(serverId, userId);
+    const actorRoles = membership?.roles.map(({ role }) => role) ?? [];
+    if (
+      server.ownerId !== userId &&
+      !unionRolePermissions(actorRoles).includes(PERMISSION_ADMINISTRATOR)
+    ) {
+      throw new ForbiddenError(`only the server owner or an administrator can ${action}`);
+    }
+    return actorRoles;
+  }
+
   updatePermissions(
     serverId: string,
     roleId: string,
@@ -19,18 +96,12 @@ export class RolesService {
     input: UpdateRolePermissionsInput,
   ): Promise<RoleResponseDto> {
     return this.repository.transaction(async (repository) => {
-      const server = await repository.findServer(serverId);
-      if (!server) throw new NotFoundError('server not found');
-      const membership = await repository.findMemberRoles(serverId, userId);
-      const actorRoles = membership?.roles.map(({ role }) => role) ?? [];
-      if (
-        server.ownerId !== userId &&
-        !unionRolePermissions(actorRoles).includes(PERMISSION_ADMINISTRATOR)
-      ) {
-        throw new ForbiddenError(
-          'only the server owner or an administrator can edit role permissions',
-        );
-      }
+      const actorRoles = await this.requireAdministration(
+        repository,
+        serverId,
+        userId,
+        'edit role permissions',
+      );
       const role = await repository.findRole(roleId);
       if (!role || role.serverId !== serverId) throw new NotFoundError('role not found');
       if (

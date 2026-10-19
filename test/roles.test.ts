@@ -14,14 +14,19 @@ test('role creation HTTP contract', async (t) => {
   const serverId = randomUUID();
   const ownerId = randomUUID();
   const memberId = randomUUID();
+  const outsiderId = randomUUID();
   const rows: Role[] = [];
   let exists = true;
   let transactions = 0;
   const tx = {
     server: { findUnique: async () => (exists ? { id: serverId, ownerId } : null) },
-    membership: { findUnique: async () => ({ serverId, userId: memberId }) },
+    membership: {
+      findUnique: async ({ where }: { where: { serverId_userId: { userId: string } } }) =>
+        where.serverId_userId.userId === memberId ? { serverId, userId: memberId } : null,
+    },
     role: {
       aggregate: async () => ({ _max: { position: rows.at(-1)?.position ?? null } }),
+      findMany: async () => [...rows].sort((a, b) => b.position - a.position),
       create: async ({
         data,
       }: {
@@ -111,9 +116,33 @@ test('role creation HTTP contract', async (t) => {
       status: 400,
     });
     await assertProblemDetails(await request({ name: 'valid' }, null), { status: 401 });
-    const response = await request(undefined, ownerId, path, 'GET');
-    await assertProblemDetails(response, { status: 405, instance: path });
-    assert.equal(response.headers.get('allow'), 'POST');
+    for (const method of ['PATCH', 'DELETE', 'PUT']) {
+      const response = await request({ name: 'valid' }, ownerId, path, method);
+      await assertProblemDetails(response, { status: 405, instance: path });
+      assert.equal(response.headers.get('allow'), 'GET, POST');
+    }
     assert.equal(transactions, before);
+  });
+
+  await t.test('members can list the roles of their server', async () => {
+    const response = await request(undefined, memberId, path, 'GET');
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as { data: { name: string; position: number }[] };
+    assert.deepEqual(
+      body.data.map((role) => role.position),
+      [1, 0],
+    );
+    assert.equal(body.data[0]!.name, 'x'.repeat(100));
+  });
+
+  await t.test('non-members and missing servers cannot list roles', async () => {
+    await assertProblemDetails(await request(undefined, outsiderId, path, 'GET'), {
+      status: 403,
+      detail: 'only server members can view roles',
+      instance: path,
+    });
+    exists = false;
+    await assertProblemDetails(await request(undefined, ownerId, path, 'GET'), { status: 404 });
+    exists = true;
   });
 });

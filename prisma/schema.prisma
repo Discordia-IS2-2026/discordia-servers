@@ -12,6 +12,13 @@ model Server {
   name      String   @db.VarChar(100)
   iconUrl   String?
   ownerId   String
+  /**
+   * Permisos que todo miembro del servidor tiene sin rol (equivalente al
+   * `@everyone` de Discord). El owner/ADMINISTRATOR los edita con
+   * `PUT /servers/{serverId}/permissions`; quitarlos revoca esa capacidad a
+   * quien no la tenga además por un rol. Ver `DEFAULT_MEMBER_PERMISSIONS`.
+   */
+  defaultPermissions String[] @default(["MENTION_ROLES"])
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

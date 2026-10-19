@@ -289,6 +289,48 @@ export const openapi = {
       },
     },
     '/servers/{serverId}/roles': {
+      get: {
+        tags: ['Roles'],
+        operationId: 'listRoles',
+        summary: 'Listar los roles del servidor (solo miembros)',
+        description:
+          'Cualquier miembro (o el owner) puede listar los roles, del de mayor jerarquía al de menor (position desc). Lo usa el autocompletado de menciones a roles (CA2) para ofrecer los roles y resolver sus nombres.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Roles del servidor',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['data'],
+                  properties: {
+                    data: { type: 'array', items: { $ref: '#/components/schemas/Role' } },
+                  },
+                },
+              },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo los miembros del servidor pueden ver sus roles'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, POST'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
       post: {
         tags: ['Roles'],
         operationId: 'createRole',
@@ -319,9 +361,82 @@ export const openapi = {
           '404': errorResponse('Servidor inexistente'),
           '405': {
             ...errorResponse('Método no permitido'),
-            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, POST'] } } },
           },
           '409': errorResponse('Posiciones agotadas o recurso referenciado modificado'),
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/permissions': {
+      parameters: [
+        {
+          name: 'serverId',
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        },
+      ],
+      get: {
+        tags: ['Roles'],
+        operationId: 'getDefaultPermissions',
+        summary: 'Consultar los permisos por defecto de los miembros (CA2)',
+        description:
+          '`Server.defaultPermissions`: permisos que todo miembro tiene sin necesidad de rol (equivalente al rol @everyone de Discord). Cualquier miembro o el owner puede consultarlos. Quitar MENTION_ROLES revoca la mención a roles a quien no la tenga además por un rol.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '200': {
+            description: 'Permisos por defecto del servidor',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/DefaultPermissions' },
+              },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo los miembros del servidor pueden consultarlos'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, PUT'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+      put: {
+        tags: ['Roles'],
+        operationId: 'updateDefaultPermissions',
+        summary: 'Reemplazar los permisos por defecto de los miembros (CA2)',
+        description:
+          'Owner o miembro con ADMINISTRATOR en sus permisos base. Reemplaza el conjunto completo; [] es válido y deja sin permisos a los miembros sin rol. Se valida contra el catálogo VALID_PERMISSIONS. Es el mecanismo por el que un moderador quita MENTION_ROLES a los miembros que no lo tengan por un rol.',
+        security: [{ MockUserId: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/UpdateRolePermissions' } },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Permisos por defecto actualizados',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/DefaultPermissions' },
+              },
+            },
+          },
+          '400': errorResponse('UUID, body o permiso inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Requiere owner o ADMINISTRATOR en permisos base'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, PUT'] } } },
+          },
+          '409': errorResponse('Un recurso referenciado cambió durante la operación'),
           '413': errorResponse('Cuerpo mayor a 16 KiB'),
           '415': errorResponse('Content-Type debe ser application/json'),
           '500': errorResponse('Error interno'),
@@ -599,9 +714,9 @@ export const openapi = {
       get: {
         tags: ['Membresías'],
         operationId: 'resolveMentionedMembers',
-        summary: 'Resolver ids de usuarios a miembros reales del servidor',
+        summary: 'Resolver menciones (usuarios y roles) contra el servidor',
         description:
-          'Consulta interna para Messaging. Devuelve la intersección entre los userIds pedidos y los miembros reales del servidor (el owner incluido, porque también tiene Membership); los ids inexistentes o ajenos se filtran. Messaging la usa al enviar un mensaje para validar los tokens <@userId> del content antes de publicarlos como mentions. Sin autenticación entre servicios por ahora: debe quedar restringida a la red interna y no exponerse mediante el Gateway público.',
+          'Consulta interna para Messaging. `userIds` devuelve la intersección con los miembros reales del servidor (el owner incluido, porque también tiene Membership); los ids inexistentes o ajenos se filtran. `roleIds` (CA2, `<@&roleId>`) solo se aceptan si el autor del mensaje (`x-user-id`) tiene MENTION_ROLES — permiso que todo miembro tiene por defecto (`Server.defaultPermissions`) y el moderador puede quitar — y si el rol pertenece al servidor; los roles aceptados se expanden a sus miembros. Sin identidad, sin permiso o con roles ajenos los roles no se expanden (fail-soft, nunca 403): el token queda como texto plano. El conjunto expandido (usuarios pedidos primero y después los miembros de roles, sin repetidos) se acota a MAX_RESOLVED_MENTION_USERS. Sin autenticación entre servicios por ahora: debe quedar restringida a la red interna y no exponerse mediante el Gateway público.',
         security: [],
         parameters: [
           {
@@ -613,14 +728,30 @@ export const openapi = {
           {
             name: 'userIds',
             in: 'query',
-            required: true,
-            description: `Lista separada por comas de UUID, sin repetidos. Hasta ${MAX_MENTION_IDS} ids.`,
+            required: false,
+            description: `Lista separada por comas de UUID, sin repetidos. Hasta ${MAX_MENTION_IDS} ids. Al menos uno de userIds o roleIds es obligatorio.`,
             schema: { type: 'string', minLength: 36 },
+          },
+          {
+            name: 'roleIds',
+            in: 'query',
+            required: false,
+            description: `Lista separada por comas de UUID de roles del servidor, sin repetidos. Hasta ${MAX_MENTION_IDS} ids. Requiere que el actor pueda mencionar roles.`,
+            schema: { type: 'string', minLength: 36 },
+          },
+          {
+            name: 'x-user-id',
+            in: 'header',
+            required: false,
+            description:
+              'Autor del mensaje. Opcional para menciones de usuario; necesario para expandir roles. Un valor inválido se ignora (no hay rol que expandir).',
+            schema: { type: 'string', format: 'uuid' },
           },
         ],
         responses: {
           '200': {
-            description: 'Intersección con los miembros reales; puede ser una lista vacía.',
+            description:
+              'Usuarios a notificar y roles aceptados. Cualquiera de las dos listas puede quedar vacía.',
             headers: {
               'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
             },
@@ -629,19 +760,40 @@ export const openapi = {
                 schema: {
                   type: 'object',
                   additionalProperties: false,
-                  required: ['userIds'],
+                  required: ['userIds', 'roleIds'],
                   properties: {
-                    userIds: { type: 'array', items: { type: 'string', format: 'uuid' } },
+                    userIds: {
+                      type: 'array',
+                      items: { type: 'string', format: 'uuid' },
+                      description:
+                        'Usuarios pedidos que son miembros + miembros de los roles aceptados.',
+                    },
+                    roleIds: {
+                      type: 'array',
+                      items: { type: 'string', format: 'uuid' },
+                      description: 'Roles que existen en el servidor y el actor puede mencionar.',
+                    },
                   },
                 },
                 examples: {
-                  someMembers: { value: { userIds: ['22222222-2222-4222-8222-222222222222'] } },
-                  none: { value: { userIds: [] } },
+                  someMembers: {
+                    value: {
+                      userIds: ['22222222-2222-4222-8222-222222222222'],
+                      roleIds: [],
+                    },
+                  },
+                  roleExpanded: {
+                    value: {
+                      userIds: ['22222222-2222-4222-8222-222222222222'],
+                      roleIds: ['77777777-7777-4777-8777-777777777777'],
+                    },
+                  },
+                  none: { value: { userIds: [], roleIds: [] } },
                 },
               },
             },
           },
-          '400': errorResponse('serverId, userIds o query inválidos'),
+          '400': errorResponse('serverId, userIds, roleIds o query inválidos'),
           '404': errorResponse('Servidor inexistente'),
           '405': {
             ...errorResponse('Método no permitido'),
@@ -1612,6 +1764,20 @@ export const openapi = {
             items: { type: 'string', enum: [...VALID_PERMISSIONS] },
             description:
               'Reemplazo completo. Vacío permitido; duplicados se normalizan y el resultado se ordena.',
+          },
+        },
+      },
+      DefaultPermissions: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['serverId', 'permissions'],
+        properties: {
+          serverId: { type: 'string', format: 'uuid' },
+          permissions: {
+            type: 'array',
+            items: { type: 'string', enum: [...VALID_PERMISSIONS] },
+            description:
+              'Permisos que todo miembro del servidor tiene sin rol. Inicialmente ["MENTION_ROLES"].',
           },
         },
       },

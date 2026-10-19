@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { BadRequestError, MethodNotAllowedError } from '../../http/errors.js';
-import { getUserId, isUuid } from '../../http/identity.js';
+import { getOptionalUserId, getUserId, isUuid } from '../../http/identity.js';
 import { sendJson } from '../../http/json.js';
 import { parseListMembers } from './dtos/list-members.dto.js';
 import { parseResolveMentions } from './dtos/resolve-mentions.dto.js';
@@ -43,7 +43,8 @@ export class MembershipsController {
 
     const query = new URL(req.url ?? '/', 'http://localhost').searchParams;
     const input = parseResolveMentions(serverId, query);
-    const result = await this.service.resolveMentions(input.serverId, input.userIds);
+    const authorId = getOptionalUserId(req.headers);
+    const result = await this.service.resolveMentions(input.serverId, authorId, input);
     res.setHeader('Cache-Control', 'private, no-store');
     sendJson(res, 200, result);
   }
