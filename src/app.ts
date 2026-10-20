@@ -4,6 +4,7 @@ import { serveDocs } from './docs/routes.js';
 import { MethodNotAllowedError, NotFoundError, UnauthorizedError } from './http/errors.js';
 import { sendJson } from './http/json.js';
 import { requestPathname } from './http/problem-details.js';
+import { createStaffAuthenticator, type SessionRevocationCheck } from './http/staff-auth.js';
 import { withHttpHandling } from './http/request-handler.js';
 import { prisma } from './infra/database/prisma.js';
 import { loggerFor } from './logging/logger.js';
@@ -29,6 +30,7 @@ export const createApp = (
   invitationDependencies: InvitationsDependencies = {},
   banDependencies: BansDependencies = {},
   realtimeDependencies: { secret?: string; isRevoked?: RevocationCheck } = {},
+  staffDependencies: { secret?: string; isSessionRevoked?: SessionRevocationCheck } = {},
 ): http.Server => {
   const channelsController = createChannelsController(db);
   const categoriesController = createCategoriesController(db);
@@ -38,7 +40,13 @@ export const createApp = (
   const membershipsController = createMembershipsController(db);
   const rolesController = createRolesController(db);
   const bansController = createBansController(db, banDependencies);
-  const staffController = createStaffController(db);
+  const staffController = createStaffController(
+    db,
+    createStaffAuthenticator(
+      staffDependencies.secret ?? config.jwtSecret,
+      staffDependencies.isSessionRevoked ?? (async () => false),
+    ),
+  );
 
   return http.createServer(
     withHttpHandling(async (req, res) => {
@@ -143,6 +151,16 @@ export const createApp = (
 
       if (/^\/staff\/servers\/?$/.test(pathname)) {
         await staffController.listServers(req, res);
+        return;
+      }
+
+      const staffServerActionRoute =
+        /^\/staff\/servers\/([^/]+)\/(suspend|reactivate|suspensions)\/?$/.exec(pathname);
+      if (staffServerActionRoute) {
+        const [, serverId, action] = staffServerActionRoute;
+        if (action === 'suspend') await staffController.suspend(req, res, serverId);
+        else if (action === 'reactivate') await staffController.reactivate(req, res, serverId);
+        else await staffController.listSuspensions(req, res, serverId);
         return;
       }
 

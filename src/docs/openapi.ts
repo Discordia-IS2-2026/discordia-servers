@@ -12,6 +12,7 @@ import {
   MAX_STAFF_SERVERS_LIMIT,
   MAX_STAFF_SERVERS_QUERY_LENGTH,
 } from '../modules/staff/dtos/list-staff-servers.dto.js';
+import { MAX_SUSPENSION_REASON_LENGTH } from '../modules/staff/dtos/suspend-server.dto.js';
 
 const errorResponse = (description: string) => ({
   description,
@@ -52,7 +53,7 @@ export const openapi = {
     title: 'Discordia Servers API',
     version: '0.1.0',
     description:
-      'API de servidores, canales e invitaciones. La identidad X-User-Id y la autorización de invitaciones son temporales y no constituyen autenticación ni permisos verificados.',
+      'API de servidores, canales e invitaciones. La identidad X-User-Id y la autorización de invitaciones son temporales y no constituyen autenticación ni permisos verificados. Mientras un servidor está suspendido por el staff, toda operación de sus miembros (owner incluido) sobre él responde 403 con detail "server is suspended", después de los chequeos de existencia y permisos habituales.',
   },
   servers: [{ url: '/', description: 'Servidor actual' }],
   tags: [
@@ -318,8 +319,8 @@ export const openapi = {
         operationId: 'listPlatformServers',
         summary: 'Listar todos los servidores de la plataforma (solo staff)',
         description:
-          'Requiere X-User-Role: staff. El Gateway ya exige el rol en /staff/*; el servicio lo vuelve a validar como segunda barrera. Ordenado de forma estable por createdAt descendente e id descendente. memberCount se calcula en la misma consulta. status vale siempre active hasta que SCRUM-84 agregue la columna.',
-        security: [{ MockUserRole: [] }],
+          'Requiere un access token con rol staff (Authorization: Bearer). El Gateway ya exige el rol en /staff/*; el servicio verifica el JWT, su revocación y el claim rol como segunda barrera, sin confiar en headers inyectados. Ordenado de forma estable por createdAt descendente e id descendente. memberCount y la suspensión vigente se resuelven en la misma consulta.',
+        security: [{ StaffBearer: [] }],
         parameters: [
           {
             name: 'q',
@@ -349,6 +350,13 @@ export const openapi = {
               'Cursor opaco nextCursor devuelto por la página anterior. Debe reenviarse con el mismo q.',
             schema: { type: 'string', minLength: 1 },
           },
+          {
+            name: 'status',
+            in: 'query',
+            required: false,
+            description: 'Filtra por estado vigente. Sin valor lista todos.',
+            schema: { type: 'string', enum: ['active', 'suspended'] },
+          },
         ],
         responses: {
           '200': {
@@ -360,13 +368,121 @@ export const openapi = {
               'application/json': { schema: { $ref: '#/components/schemas/StaffServerList' } },
             },
           },
-          '400': errorResponse('q, limit, cursor o query inválidos'),
-          '403': errorResponse('X-User-Role ausente o distinto de staff'),
+          '400': errorResponse('q, limit, cursor, status o query inválidos'),
+          '401': errorResponse('Access token ausente, inválido, vencido o revocado'),
+          '403': errorResponse('El access token no tiene rol staff'),
           '405': {
             ...errorResponse('Método no permitido'),
             headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
           },
           '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/staff/servers/{serverId}/suspend': {
+      post: {
+        tags: ['Staff'],
+        operationId: 'suspendServer',
+        summary: 'Suspender un servidor (solo staff)',
+        description:
+          'Bloquea toda operación de sus miembros (owner incluido) sin borrar membresías ni contenido: los endpoints del servidor responden 403 "server is suspended" y el check interno de membresía 200 { allowed: false }. Guarda el motivo en el historial y registra server.suspended en la outbox (con los channelIds) para cortar WebSockets, salas de voz y suscripciones de tiempo real ya abiertas.',
+        security: [{ StaffBearer: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/SuspendServer' } },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Servidor suspendido',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/StaffServer' } },
+            },
+          },
+          '400': errorResponse('serverId o motivo inválidos'),
+          '401': errorResponse('Access token ausente, inválido, vencido o revocado'),
+          '403': errorResponse('El access token no tiene rol staff'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': errorResponse('Método no permitido'),
+          '409': errorResponse('El servidor ya está suspendido'),
+          '415': errorResponse('Content-Type distinto de application/json'),
+        },
+      },
+    },
+    '/staff/servers/{serverId}/reactivate': {
+      post: {
+        tags: ['Staff'],
+        operationId: 'reactivateServer',
+        summary: 'Levantar la suspensión de un servidor (solo staff)',
+        description:
+          'Limpia el estado y cierra la suspensión del historial. Como suspender no borró nada, los miembros recuperan el acceso con sus membresías, canales e invitaciones originales. Registra server.reactivated en la outbox. Sin body.',
+        security: [{ StaffBearer: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Servidor activo',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/StaffServer' } },
+            },
+          },
+          '400': errorResponse('serverId inválido'),
+          '401': errorResponse('Access token ausente, inválido, vencido o revocado'),
+          '403': errorResponse('El access token no tiene rol staff'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': errorResponse('Método no permitido'),
+          '409': errorResponse('El servidor no está suspendido'),
+        },
+      },
+    },
+    '/staff/servers/{serverId}/suspensions': {
+      get: {
+        tags: ['Staff'],
+        operationId: 'listServerSuspensions',
+        summary: 'Historial de suspensiones de un servidor (solo staff)',
+        description:
+          'Todas las suspensiones, la más reciente primero. La abierta tiene reactivatedAt null.',
+        security: [{ StaffBearer: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Historial',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/StaffServerSuspensionList' },
+              },
+            },
+          },
+          '400': errorResponse('serverId inválido'),
+          '401': errorResponse('Access token ausente, inválido, vencido o revocado'),
+          '403': errorResponse('El access token no tiene rol staff'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': errorResponse('Método no permitido'),
         },
       },
     },
@@ -1749,11 +1865,11 @@ export const openapi = {
         name: 'X-User-Id',
         description: 'Ingresar el UUID del owner del servidor. Identidad mock temporal.',
       },
-      MockUserRole: {
-        type: 'apiKey',
-        in: 'header',
-        name: 'X-User-Role',
-        description: 'Rol global inyectado por el Gateway desde el JWT. Ingresar staff.',
+      StaffBearer: {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+        description: 'Access token de discordia-users con rol staff.',
       },
     },
     schemas: {
@@ -1902,12 +2018,17 @@ export const openapi = {
       ServerListItem: {
         type: 'object',
         additionalProperties: false,
-        required: ['id', 'name', 'iconUrl', 'ownerId'],
+        required: ['id', 'name', 'iconUrl', 'ownerId', 'status'],
         properties: {
           id: { type: 'string', format: 'uuid' },
           name: { type: 'string' },
           iconUrl: { type: 'string', nullable: true },
           ownerId: { type: 'string', format: 'uuid' },
+          status: {
+            type: 'string',
+            enum: ['active', 'suspended'],
+            description: 'Un servidor suspendido se sigue listando; sus endpoints responden 403.',
+          },
         },
       },
       ServerList: {
@@ -2166,7 +2287,16 @@ export const openapi = {
       StaffServer: {
         type: 'object',
         additionalProperties: false,
-        required: ['id', 'name', 'iconUrl', 'ownerId', 'memberCount', 'createdAt', 'status'],
+        required: [
+          'id',
+          'name',
+          'iconUrl',
+          'ownerId',
+          'memberCount',
+          'createdAt',
+          'status',
+          'suspension',
+        ],
         properties: {
           id: { type: 'string', format: 'uuid' },
           name: { type: 'string' },
@@ -2174,11 +2304,46 @@ export const openapi = {
           ownerId: { type: 'string', format: 'uuid' },
           memberCount: { type: 'integer', minimum: 0 },
           createdAt: { type: 'string', format: 'date-time' },
-          status: {
-            type: 'string',
-            enum: ['active'],
-            description: 'Temporalmente siempre active; SCRUM-84 agrega el estado real.',
+          status: { type: 'string', enum: ['active', 'suspended'] },
+          suspension: {
+            allOf: [{ $ref: '#/components/schemas/StaffServerSuspension' }],
+            nullable: true,
+            description: 'Suspensión vigente; null si el servidor está activo.',
           },
+        },
+      },
+      SuspendServer: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['reason'],
+        properties: {
+          reason: {
+            type: 'string',
+            minLength: 1,
+            maxLength: MAX_SUSPENSION_REASON_LENGTH,
+            description: 'Obligatorio. Se recortan espacios; vacío es 400.',
+          },
+        },
+      },
+      StaffServerSuspension: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'reason', 'suspendedBy', 'suspendedAt', 'reactivatedBy', 'reactivatedAt'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          reason: { type: 'string' },
+          suspendedBy: { type: 'string', format: 'uuid' },
+          suspendedAt: { type: 'string', format: 'date-time' },
+          reactivatedBy: { type: 'string', format: 'uuid', nullable: true },
+          reactivatedAt: { type: 'string', format: 'date-time', nullable: true },
+        },
+      },
+      StaffServerSuspensionList: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['data'],
+        properties: {
+          data: { type: 'array', items: { $ref: '#/components/schemas/StaffServerSuspension' } },
         },
       },
       StaffServerList: {

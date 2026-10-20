@@ -1,12 +1,19 @@
 import { BadRequestError } from '../../../http/errors.js';
 import { createTimestampCursorCodec, parsePageQuery } from '../../../http/pagination.js';
+import { serverStatus, type ServerStatus } from '../../servers/server-suspension.js';
 import { SERVER_NAME_MAX_LENGTH } from '../../servers/servers.constants.js';
+import {
+  toStaffServerSuspensionResponse,
+  type StaffServerSuspensionResponseDto,
+  type StaffServerSuspensionRow,
+} from './staff-server-suspension.dto.js';
 
 export const DEFAULT_STAFF_SERVERS_LIMIT = 50;
 export const MAX_STAFF_SERVERS_LIMIT = 100;
 export const MAX_STAFF_SERVERS_QUERY_LENGTH = SERVER_NAME_MAX_LENGTH;
 
-export type StaffServerStatus = 'active';
+export type StaffServerStatus = ServerStatus;
+const STAFF_SERVER_STATUSES: readonly StaffServerStatus[] = ['active', 'suspended'];
 
 export interface StaffServerCursor {
   createdAt: Date;
@@ -17,6 +24,7 @@ export interface ListStaffServersInput {
   limit: number;
   cursor: StaffServerCursor | null;
   q: string | null;
+  status: StaffServerStatus | null;
 }
 
 export interface StaffServerResponseDto {
@@ -27,6 +35,8 @@ export interface StaffServerResponseDto {
   memberCount: number;
   createdAt: string;
   status: StaffServerStatus;
+  /** Suspensión vigente (null si el servidor está activo). */
+  suspension: StaffServerSuspensionResponseDto | null;
 }
 
 export interface ListStaffServersResponseDto {
@@ -40,7 +50,10 @@ type StaffServerRow = {
   iconUrl: string | null;
   ownerId: string;
   createdAt: Date;
+  suspendedAt: Date | null;
   _count: { memberships: number };
+  /** Como mucho la suspensión abierta (reactivatedAt null). */
+  suspensions: StaffServerSuspensionRow[];
 };
 
 const staffServerCursor = createTimestampCursorCodec(
@@ -61,11 +74,21 @@ const parseSearch = (query: URLSearchParams): string | null => {
   return q === '' ? null : q;
 };
 
+const parseStatus = (query: URLSearchParams): StaffServerStatus | null => {
+  const values = query.getAll('status');
+  if (values.length === 0) return null;
+  const status = values[0] as StaffServerStatus;
+  if (values.length > 1 || !STAFF_SERVER_STATUSES.includes(status)) {
+    throw new BadRequestError('status must be one of: active, suspended');
+  }
+  return status;
+};
+
 export const parseListStaffServers = (query: URLSearchParams): ListStaffServersInput => {
   const page = parsePageQuery(
     query,
     { defaultLimit: DEFAULT_STAFF_SERVERS_LIMIT, maxLimit: MAX_STAFF_SERVERS_LIMIT },
-    ['q'],
+    ['q', 'status'],
   );
   const cursor = page.cursor === null ? null : staffServerCursor.decode(page.cursor);
 
@@ -73,6 +96,7 @@ export const parseListStaffServers = (query: URLSearchParams): ListStaffServersI
     limit: page.limit,
     cursor: cursor && { createdAt: cursor.timestamp, id: cursor.id },
     q: parseSearch(query),
+    status: parseStatus(query),
   };
 };
 
@@ -83,5 +107,9 @@ export const toStaffServerResponse = (row: StaffServerRow): StaffServerResponseD
   ownerId: row.ownerId,
   memberCount: row._count.memberships,
   createdAt: row.createdAt.toISOString(),
-  status: 'active',
+  status: serverStatus(row),
+  suspension:
+    row.suspendedAt && row.suspensions[0]
+      ? toStaffServerSuspensionResponse(row.suspensions[0])
+      : null,
 });

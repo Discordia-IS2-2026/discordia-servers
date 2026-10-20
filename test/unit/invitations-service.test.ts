@@ -17,6 +17,7 @@ const createdAt = new Date('2026-09-17T11:00:00.000Z');
 
 interface FixtureOptions {
   serverExists?: boolean;
+  suspended?: boolean;
   allowCreate?: boolean;
   allowRevoke?: boolean;
   createErrors?: unknown[];
@@ -31,7 +32,7 @@ interface FixtureOptions {
     maxUses: number | null;
     uses: number;
     revokedAt: Date | null;
-    server: { id: string; name: string; iconUrl: string | null };
+    server: { id: string; name: string; iconUrl: string | null; suspendedAt?: Date | null };
   } | null;
 }
 
@@ -54,7 +55,12 @@ const fixture = (options: FixtureOptions = {}) => {
         }
       : options.invitation!;
   const createErrors = [...(options.createErrors ?? [])];
+  const server = { id: serverId, suspendedAt: options.suspended ? now : null };
   const transactionRepository = {
+    findServer: async () => {
+      calls.push('findServer');
+      return server;
+    },
     create: async () => {
       calls.push('create');
       if (createErrors.length) throw createErrors.shift();
@@ -114,12 +120,17 @@ const fixture = (options: FixtureOptions = {}) => {
         maxUses: invitation.maxUses,
         uses: invitation.uses,
         revokedAt: invitation.revokedAt,
-        server: { id: serverId, name: 'Engineering', iconUrl: null },
+        server: {
+          id: serverId,
+          name: 'Engineering',
+          iconUrl: null,
+          suspendedAt: server.suspendedAt,
+        },
       };
     },
-    serverExists: async () => {
-      calls.push('serverExists');
-      return options.serverExists ?? true;
+    findServer: async () => {
+      calls.push('findServer');
+      return (options.serverExists ?? true) ? server : null;
     },
     transaction: async <T>(
       work: (repository: typeof transactionRepository, outbox: typeof outbox) => Promise<T>,
@@ -224,7 +235,7 @@ test('InvitationsService creates an invitation and an exact event without its be
 
   assert.equal(response.id, invitationId);
   assert.deepEqual(calls, [
-    'serverExists',
+    'findServer',
     'canGenerate',
     'generate',
     'transaction',
@@ -263,7 +274,7 @@ test('InvitationsService stops before code generation and transaction when creat
       service.create(serverId, userId, { expiresAt: null, maxUses: null }),
       NotFoundError,
     );
-    assert.deepEqual(calls, ['serverExists']);
+    assert.deepEqual(calls, ['findServer']);
     assert.equal(generated(), 0);
   });
 
@@ -273,7 +284,7 @@ test('InvitationsService stops before code generation and transaction when creat
       service.create(serverId, userId, { expiresAt: null, maxUses: null }),
       ForbiddenError,
     );
-    assert.deepEqual(calls, ['serverExists', 'canGenerate']);
+    assert.deepEqual(calls, ['findServer', 'canGenerate']);
     assert.equal(generated(), 0);
   });
 });
@@ -352,7 +363,7 @@ test('InvitationsService denial and missing invitation never emit revocation eve
   await t.test('permission denied', async () => {
     const { service, calls, events } = fixture({ allowRevoke: false });
     await assert.rejects(service.revoke(serverId, invitationId, userId), ForbiddenError);
-    assert.deepEqual(calls, ['serverExists', 'canRevoke']);
+    assert.deepEqual(calls, ['findServer', 'canRevoke']);
     assert.deepEqual(events, []);
   });
 
@@ -371,6 +382,7 @@ test('InvitationsService joins a server and emits the existing membership event'
   assert.deepEqual(calls, [
     'transaction',
     'findByCode',
+    'findServer',
     'findMembership',
     'isBanned',
     'createMembership',
@@ -410,17 +422,17 @@ test('InvitationsService treats unavailable invitations uniformly without later 
     {
       name: 'expired',
       invitation: { ...active, expiresAt: new Date(now) },
-      calls: ['transaction', 'findByCode', 'findMembership'],
+      calls: ['transaction', 'findByCode', 'findServer', 'findMembership'],
     },
     {
       name: 'revoked',
       invitation: { ...active, revokedAt: new Date(now) },
-      calls: ['transaction', 'findByCode', 'findMembership'],
+      calls: ['transaction', 'findByCode', 'findServer', 'findMembership'],
     },
     {
       name: 'uses exhausted',
       invitation: { ...active, maxUses: 1, uses: 1 },
-      calls: ['transaction', 'findByCode', 'findMembership'],
+      calls: ['transaction', 'findByCode', 'findServer', 'findMembership'],
     },
   ];
 
@@ -454,7 +466,13 @@ test('InvitationsService returns an existing member without consuming the invita
     serverId,
     alreadyMember: true,
   });
-  assert.deepEqual(calls, ['transaction', 'findByCode', 'findMembership', 'isBanned']);
+  assert.deepEqual(calls, [
+    'transaction',
+    'findByCode',
+    'findServer',
+    'findMembership',
+    'isBanned',
+  ]);
   assert.deepEqual(events, []);
 });
 
@@ -490,6 +508,46 @@ test('InvitationsService stops join writes after each failure', async (t) => {
       const { service, calls, events } = fixture({ failJoinAt: failure });
       await assert.rejects(service.join('a'.repeat(32), userId));
       if (forbiddenLaterCall !== 'none') assert.equal(calls.includes(forbiddenLaterCall), false);
+      assert.deepEqual(events, []);
+    });
+  }
+});
+
+test('InvitationsService blocks every invitation operation while the server is suspended', async (t) => {
+  await t.test('preview', async () => {
+    const { service } = fixture({ suspended: true });
+    await assert.rejects(service.preview('a'.repeat(32)), {
+      name: 'ForbiddenError',
+      message: 'server is suspended',
+    });
+  });
+
+  await t.test('create stops before generating a code or opening a transaction', async () => {
+    const { service, calls, events, generated } = fixture({ suspended: true });
+    await assert.rejects(
+      service.create(serverId, userId, { expiresAt: null, maxUses: null }),
+      ForbiddenError,
+    );
+    assert.deepEqual(calls, ['findServer', 'canGenerate']);
+    assert.equal(generated(), 0);
+    assert.deepEqual(events, []);
+  });
+
+  await t.test('revoke leaves the invitation untouched', async () => {
+    const { service, calls, events } = fixture({ suspended: true });
+    await assert.rejects(service.revoke(serverId, invitationId, userId), ForbiddenError);
+    assert.deepEqual(calls, ['findServer', 'canRevoke']);
+    assert.deepEqual(events, []);
+  });
+
+  for (const existingMembership of [false, true]) {
+    await t.test(`join (${existingMembership ? 'existing' : 'new'} member)`, async () => {
+      const { service, calls, events } = fixture({ suspended: true, existingMembership });
+      await assert.rejects(service.join('a'.repeat(32), userId), {
+        name: 'ForbiddenError',
+        message: 'server is suspended',
+      });
+      assert.deepEqual(calls, ['transaction', 'findByCode', 'findServer']);
       assert.deepEqual(events, []);
     });
   }

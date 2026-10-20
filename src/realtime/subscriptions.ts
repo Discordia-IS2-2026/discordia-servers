@@ -1,4 +1,5 @@
 import type { PrismaClient } from '../generated/prisma/client.js';
+import { isServerSuspended } from '../modules/servers/server-suspension.js';
 import {
   REALTIME_EXCHANGE,
   orderRoutingKey,
@@ -49,8 +50,10 @@ export class RabbitSubscriptions {
     await Promise.all(
       targets.map(async ({ login, identity }) => {
         if (!identity) return;
+        // Un servidor suspendido no tiene espectadores válidos: se cierran todas.
         if (
           !server ||
+          isServerSuspended(server) ||
           !permitted.has(identity.userId) ||
           identity.expiresAt <= Date.now() / 1000 ||
           (await this.isRevoked(identity.userId, identity.issuedAt))

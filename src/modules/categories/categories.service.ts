@@ -4,6 +4,7 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../../http/errors.js';
+import { assertServerNotSuspended } from '../servers/server-suspension.js';
 import type { CategoriesRepository } from './categories.repository.js';
 import { toCategoryResponse, type CategoryResponseDto } from './dtos/category-response.dto.js';
 import type { CreateCategoryInput } from './dtos/create-category.dto.js';
@@ -24,6 +25,7 @@ export class CategoriesService {
       if (!server) throw new NotFoundError('server not found');
       if (server.ownerId !== userId)
         throw new ForbiddenError('only the server owner can reorder categories');
+      assertServerNotSuspended(server);
       const category = await repository.findCategory(categoryId);
       if (!category || category.serverId !== serverId)
         throw new NotFoundError('category not found');
@@ -49,6 +51,7 @@ export class CategoriesService {
       if (!server) throw new NotFoundError('server not found');
       if (server.ownerId !== userId)
         throw new ForbiddenError('only the server owner can create categories');
+      assertServerNotSuspended(server);
       if (await repository.findByName(serverId, input.name)) {
         throw new ConflictError('a category with this name already exists in this server');
       }
@@ -65,6 +68,7 @@ export class CategoriesService {
       if (server.ownerId !== userId && !(await repository.findMembership(serverId, userId))) {
         throw new ForbiddenError('only server members can view categories');
       }
+      assertServerNotSuspended(server);
       return (await repository.list(serverId)).map(toCategoryResponse);
     });
   }

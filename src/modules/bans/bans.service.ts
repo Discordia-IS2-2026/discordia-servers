@@ -6,6 +6,7 @@ import {
   NotFoundError,
 } from '../../http/errors.js';
 import type { MembershipRevokedEvent } from '../outbox/domain-event.js';
+import { assertServerNotSuspended } from '../servers/server-suspension.js';
 import type { BanPermissionChecker } from './ban-permission-checker.js';
 import type { BansRepository } from './bans.repository.js';
 import { toBanResponse, type BanResponseDto } from './dtos/ban-response.dto.js';
@@ -34,6 +35,7 @@ export class BansService {
       if (!(await this.permissionChecker.canBan(actorId, input.userId, server))) {
         throw new ForbiddenError('missing permission to ban members of this server');
       }
+      assertServerNotSuspended(server);
       // Invariantes que valen con o sin roles: nadie se banea a sí mismo ni banea al owner.
       if (input.userId === actorId) throw new BadRequestError('users cannot ban themselves');
       if (input.userId === server.ownerId) {
@@ -72,6 +74,7 @@ export class BansService {
       if (!(await this.permissionChecker.canRevoke(actorId, server))) {
         throw new ForbiddenError('missing permission to revoke bans of this server');
       }
+      assertServerNotSuspended(server);
       if ((await repository.deleteBan(serverId, userId)).count === 0) {
         throw new NotFoundError('ban not found');
       }
@@ -88,6 +91,7 @@ export class BansService {
     if (!(await this.permissionChecker.canListBans(actorId, server))) {
       throw new ForbiddenError('missing permission to view bans of this server');
     }
+    assertServerNotSuspended(server);
 
     const rows = await this.repository.listBans(serverId, input);
     const hasMore = rows.length > input.limit;

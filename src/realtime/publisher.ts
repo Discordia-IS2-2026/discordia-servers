@@ -7,6 +7,10 @@ const notifications = new Set([
   'channel.deleted',
   'membership.revoked',
   'server.deleted',
+  // Cierran las suscripciones del servidor (beforePublish) y avisan a los clientes
+  // para que vuelvan a pedir el estado: 403 al suspender, acceso normal al reactivar.
+  'server.suspended',
+  'server.reactivated',
 ]);
 
 /** Publish directly to the client exchange; no Servers consumer or Socket.IO relay. */

@@ -11,7 +11,7 @@ export class BansTransactionRepository {
   findServer(serverId: string) {
     return this.tx.server.findUnique({
       where: { id: serverId },
-      select: { id: true, ownerId: true },
+      select: { id: true, ownerId: true, suspendedAt: true },
     });
   }
 
@@ -56,7 +56,7 @@ export class BansRepository {
   findServer(serverId: string) {
     return this.db.server.findUnique({
       where: { id: serverId },
-      select: { id: true, ownerId: true },
+      select: { id: true, ownerId: true, suspendedAt: true },
     });
   }
 

@@ -7,12 +7,19 @@ import { createApp } from '../../src/app.js';
 import { prisma as sharedPrisma } from '../../src/infra/database/prisma.js';
 import { createIsolatedPrisma } from '../helpers/isolated-schema.js';
 import { assertProblemDetails } from '../helpers/problem-details.js';
+import { bearer, signAccessToken, TEST_JWT_SECRET } from '../helpers/tokens.js';
 
 // Schema aislado: "staff ve todos" necesita conocer exactamente qué servidores existen.
 test('staff server listing against PostgreSQL', async (t) => {
   const prisma = await createIsolatedPrisma(t);
   t.after(() => sharedPrisma.$disconnect());
-  const app = createApp(prisma);
+  const app = createApp(
+    prisma,
+    {},
+    {},
+    {},
+    { secret: TEST_JWT_SECRET, isSessionRevoked: async () => false },
+  );
   app.listen(0, '127.0.0.1');
   await once(app, 'listening');
   t.after(
@@ -24,7 +31,7 @@ test('staff server listing against PostgreSQL', async (t) => {
   const base = `http://127.0.0.1:${(app.address() as AddressInfo).port}/staff/servers`;
   const list = async (params: Record<string, string> = {}) => {
     const response = await fetch(`${base}?${new URLSearchParams(params)}`, {
-      headers: { 'x-user-role': 'staff' },
+      headers: bearer(signAccessToken(randomUUID())),
     });
     assert.equal(response.status, 200);
     return (await response.json()) as {
@@ -129,11 +136,16 @@ test('staff server listing against PostgreSQL', async (t) => {
   });
 
   await t.test('non-staff callers are rejected', async () => {
-    for (const headers of [{}, { 'x-user-role': 'user' }]) {
+    // Sin token (aunque se falsifique X-User-Role) es 401; un token sin rol staff, 403.
+    for (const headers of [{}, { 'x-user-role': 'staff' }]) {
       await assertProblemDetails(await fetch(base, { headers }), {
-        status: 403,
+        status: 401,
         instance: '/staff/servers',
       });
     }
+    await assertProblemDetails(
+      await fetch(base, { headers: bearer(signAccessToken(randomUUID(), 'user')) }),
+      { status: 403, instance: '/staff/servers' },
+    );
   });
 });
