@@ -35,7 +35,7 @@ model Role {
   id          String   @id @default(uuid())
   serverId    String
   name        String
-  position    Int
+  position    Int // Higher means higher hierarchy; APIs maintain 0..N-1 per server.
   permissions String[] @default([])
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -44,7 +44,8 @@ model Role {
   memberships MembershipRole[]
   channelPermissions ChannelRolePermission[]
 
-  @@index([serverId, position])
+  // DEFERRABLE INITIALLY DEFERRED in the role_hierarchy SQL migration.
+  @@unique([serverId, position])
   @@unique([id, serverId])
 }
 

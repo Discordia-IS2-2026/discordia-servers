@@ -8,8 +8,13 @@ export class RolesTransactionRepository {
     return this.tx.server.findUnique({ where: { id: serverId } });
   }
 
-  findMembership(membershipId: string) {
-    return this.tx.membership.findUnique({ where: { id: membershipId } });
+  findMembership(membershipId: string, serverId: string) {
+    return this.tx.membership.findUnique({
+      where: { id: membershipId },
+      include: {
+        roles: { where: { role: { serverId } }, include: { role: { select: { position: true } } } },
+      },
+    });
   }
 
   findRole(roleId: string) {
@@ -39,7 +44,7 @@ export class RolesTransactionRepository {
       include: {
         roles: {
           where: { role: { serverId } },
-          include: { role: { select: { id: true, permissions: true } } },
+          include: { role: { select: { id: true, position: true, permissions: true } } },
         },
       },
     });
@@ -47,6 +52,15 @@ export class RolesTransactionRepository {
 
   updatePermissions(roleId: string, permissions: readonly string[]) {
     return this.tx.role.update({ where: { id: roleId }, data: { permissions: [...permissions] } });
+  }
+
+  reorder(serverId: string, roleIds: readonly string[]) {
+    return this.tx.$executeRaw`
+      UPDATE "Role" r SET position = (${roleIds.length} - ordering.ordinal)::INTEGER, "updatedAt" = now()
+      FROM unnest(${[...roleIds]}::TEXT[]) WITH ORDINALITY AS ordering(id, ordinal)
+      WHERE r.id = ordering.id AND r."serverId" = ${serverId}
+        AND r.position IS DISTINCT FROM (${roleIds.length} - ordering.ordinal)::INTEGER
+    `;
   }
 
   assign(membershipId: string, roleId: string) {

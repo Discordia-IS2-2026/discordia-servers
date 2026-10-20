@@ -1,0 +1,53 @@
+/** Authority is built from the current server and actual Membership inside a transaction. */
+export interface RoleAuthority {
+  isOwner: boolean;
+  isAdministrator: boolean;
+  userId: string;
+  membershipId: string | null;
+  highestPosition: number | null;
+}
+
+export const highestRolePosition = (roles: readonly { position: number }[]): number | null =>
+  roles.reduce<number | null>(
+    (highest, role) => (highest === null ? role.position : Math.max(highest, role.position)),
+    null,
+  );
+
+const hasAdministrativeLevel = (actor: RoleAuthority): boolean =>
+  actor.isAdministrator && actor.membershipId !== null && actor.highestPosition !== null;
+
+export const canEditRole = (actor: RoleAuthority, role: { position: number }): boolean =>
+  actor.isOwner || (hasAdministrativeLevel(actor) && role.position < actor.highestPosition!);
+
+export const canAssignRole = (actor: RoleAuthority, role: { position: number }): boolean =>
+  actor.isOwner || (hasAdministrativeLevel(actor) && role.position <= actor.highestPosition!);
+
+export const canManageMemberAssignments = (
+  actor: RoleAuthority,
+  target: { id: string; userId: string; roles: readonly { role: { position: number } }[] },
+  ownerId: string,
+): boolean =>
+  actor.isOwner ||
+  (hasAdministrativeLevel(actor) &&
+    target.id !== actor.membershipId &&
+    target.userId !== actor.userId &&
+    target.userId !== ownerId &&
+    (highestRolePosition(target.roles.map(({ role }) => role)) ?? -1) <= actor.highestPosition!);
+
+/** The complete-set validation is done by the service before evaluating protected positions. */
+export const canReorderRoles = (
+  actor: RoleAuthority,
+  roles: readonly { id: string; position: number }[],
+  roleIds: readonly string[],
+): boolean => {
+  if (actor.isOwner) return true;
+  if (!hasAdministrativeLevel(actor)) return false;
+  const positions = new Map(roleIds.map((id, index) => [id, roleIds.length - 1 - index]));
+  return roles.every((role) => {
+    const next = positions.get(role.id);
+    return (
+      next === role.position ||
+      (next !== undefined && next < actor.highestPosition! && canEditRole(actor, role))
+    );
+  });
+};

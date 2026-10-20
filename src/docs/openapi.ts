@@ -134,7 +134,7 @@ export const openapi = {
         operationId: 'putChannelRolePermissions',
         summary: 'Reemplazar override de rol en un canal',
         description:
-          'Owner o miembro real con ADMINISTRATOR por rol asignado. TEXT admite VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES y MENTION_EVERYONE; VOICE admite VIEW_CHANNEL y CONNECT_VOICE. ADMINISTRATOR nunca es un override. Requests incompatibles devuelven 400, sin conversión. Reemplaza ambos arrays, acepta vacío, normaliza duplicados y rechaza intersección. DENY primero y ALLOW después: ALLOW gana sin prioridad jerárquica. Owner/ADMINISTRATOR por rol hacen bypass.',
+          'Owner o miembro real con ADMINISTRATOR por rol asignado. TEXT admite VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES y MENTION_EVERYONE; VOICE admite VIEW_CHANNEL y CONNECT_VOICE. ADMINISTRATOR nunca es un override. Requests incompatibles devuelven 400, sin conversión. Reemplaza ambos arrays, acepta vacío, normaliza duplicados y rechaza intersección. Para cada permiso gana la primera regla explícita del rol de mayor position; INHERIT continúa con roles inferiores. Owner/ADMINISTRATOR por rol hacen bypass.',
         security: [{ MockUserId: [] }],
         requestBody: {
           required: true,
@@ -171,13 +171,55 @@ export const openapi = {
         },
       },
     },
+    '/servers/{serverId}/roles/order': {
+      put: {
+        tags: ['Roles'],
+        operationId: 'reorderRoles',
+        summary: 'Reordenar la jerarquía completa de roles',
+        description:
+          'roleIds contiene todos los roles, de mayor a menor jerarquía. Mayor position significa mayor autoridad. Owner puede reordenar todos; un miembro con ADMINISTRATOR por rol asignado solo puede cambiar posiciones estrictamente inferiores a su máximo, sin desplazar roles protegidos. Operación atómica serializable; creación permanece owner-only.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/ReorderRoles' } },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Orden actualizado, mayor jerarquía primero',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/RoleOrder' } } },
+          },
+          '400': errorResponse('UUID, body o conjunto completo de roles inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Sin autoridad administrativa o cambio de posiciones protegidas'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PUT'] } } },
+          },
+          '409': errorResponse('Un recurso referenciado cambió durante la operación'),
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/servers/{serverId}/roles/{roleId}/permissions': {
       put: {
         tags: ['Roles'],
         operationId: 'updateRolePermissions',
         summary: 'Reemplazar los permisos de un rol',
         description:
-          'Owner o miembro con ADMINISTRATOR efectivo. Reemplaza el conjunto completo; [] es válido y duplicados se normalizan y ordenan. No permite quitar ADMINISTRATOR de un rol asignado al propio actor, incluso si es owner o tiene otro rol administrador. Cambia los permisos derivados al leer los roles actuales; sin integración con Channels/Voice/Bans ni invalidación de sesiones.',
+          'Owner o miembro real con ADMINISTRATOR por rol asignado. El administrador no-owner solo puede editar roles estrictamente inferiores a su rol más alto. Reemplaza el conjunto completo; [] es válido y duplicados se normalizan y ordenan. No permite quitar ADMINISTRATOR de un rol asignado al propio actor, incluso si es owner o tiene otro rol administrador. Cambia los permisos derivados al leer los roles actuales; sin invalidación de sesiones.',
         security: [{ MockUserId: [] }],
         parameters: ['serverId', 'roleId'].map((name) => ({
           name,
@@ -223,15 +265,15 @@ export const openapi = {
       put: {
         tags: ['Roles'],
         operationId: 'assignMemberRole',
-        summary: 'Asignar un rol a un miembro (solo owner)',
+        summary: 'Asignar un rol a un miembro',
         description:
-          'Sin body. Idempotente: una relación existente devuelve 204 sin duplicarla. Membership y Role deben pertenecer al servidor. No emite eventos ni modifica permisos de otros módulos.',
+          'Sin body. Idempotente: una relación existente devuelve 204 sin duplicarla. Owner sin restricciones jerárquicas. Administrador por rol asignado puede gestionar roles y miembros de nivel igual o inferior al propio, pero no sus propias asignaciones ni las del owner. Membership y Role deben pertenecer al servidor. No emite eventos.',
         security: [{ MockUserId: [] }],
         responses: {
           '204': { description: 'Rol asignado o relación ya existente; sin body' },
           '400': errorResponse('UUID inválido'),
           '401': errorResponse('Identidad ausente o inválida'),
-          '403': errorResponse('Solo el owner puede asignar roles'),
+          '403': errorResponse('Sin autoridad o asignación protegida por jerarquía/autogestión'),
           '404': errorResponse(
             'Servidor, membership o rol inexistente; incluye recursos de otro servidor',
           ),
@@ -246,15 +288,15 @@ export const openapi = {
       delete: {
         tags: ['Roles'],
         operationId: 'removeMemberRole',
-        summary: 'Quitar un rol a un miembro (solo owner)',
+        summary: 'Quitar un rol a un miembro',
         description:
-          'Sin body. Idempotente: si no existe la relación devuelve 204. Valida que Membership y Role aún existan en el servidor. Elimina exclusivamente esa asignación, no el rol ni otras asignaciones. No emite eventos.',
+          'Sin body. Idempotente: si no existe la relación devuelve 204. Misma autorización jerárquica que PUT: administrador no-owner no puede autogestionar asignaciones ni gestionar al owner o roles/miembros superiores. Valida que Membership y Role aún existan en el servidor. Elimina exclusivamente esa asignación. No emite eventos.',
         security: [{ MockUserId: [] }],
         responses: {
           '204': { description: 'Asignación eliminada o ya ausente; sin body' },
           '400': errorResponse('UUID inválido'),
           '401': errorResponse('Identidad ausente o inválida'),
-          '403': errorResponse('Solo el owner puede quitar roles'),
+          '403': errorResponse('Sin autoridad o asignación protegida por jerarquía/autogestión'),
           '404': errorResponse(
             'Servidor, membership o rol inexistente; incluye recursos de otro servidor',
           ),
@@ -657,7 +699,7 @@ export const openapi = {
         operationId: 'checkChannelMembership',
         summary: 'Comprobar acceso de un usuario a un canal',
         description:
-          'Consulta interna: defaults del servidor unidos a permisos de roles, luego overrides para este canal. DENY primero y ALLOW después: ALLOW gana, sin prioridad jerárquica. Owner o ADMINISTRATOR por rol asignado recibe todo el catálogo sin overrides. Un miembro sin roles hereda los defaults; sin Membership devuelve [] salvo owner. allowed equivale a VIEW_CHANNEL. Los permisos base siguen siendo globales, no se filtran por TEXT/VOICE; solo se restringe la configuración de overrides. Consumidores deben comprobar allowed, permiso específico y channelType. No invalida sesiones.',
+          'Consulta interna: defaults del servidor unidos a permisos de roles, luego overrides para este canal. Para cada permiso gana la primera regla explícita, ordenando roles por position descendente; INHERIT continúa y sin regla se conserva la base. Owner o ADMINISTRATOR por rol asignado recibe todo el catálogo sin overrides. Un miembro sin roles hereda los defaults; sin Membership devuelve [] salvo owner. allowed equivale a VIEW_CHANNEL. Los permisos base siguen siendo globales, no se filtran por TEXT/VOICE; solo se restringe la configuración de overrides. Consumidores deben comprobar allowed, permiso específico y channelType. No invalida sesiones.',
         security: [],
         parameters: [
           {
@@ -706,7 +748,7 @@ export const openapi = {
                       type: 'array',
                       items: { type: 'string', enum: [...VALID_PERMISSIONS] },
                       description:
-                        'Base de roles menos DENY más ALLOW del canal; ALLOW gana. Owner o ADMINISTRATOR base recibe todo el catálogo. Puede ser no vacío con allowed=false.',
+                        'Base de defaults y roles; para cada permiso prevalece el override explícito de mayor jerarquía. Owner o ADMINISTRATOR por rol recibe todo el catálogo. Puede ser no vacío con allowed=false.',
                     },
                   },
                 },
@@ -1905,6 +1947,25 @@ export const openapi = {
           },
         },
       },
+      ReorderRoles: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['roleIds'],
+        properties: {
+          roleIds: {
+            type: 'array',
+            uniqueItems: true,
+            items: { type: 'string', format: 'uuid' },
+            description:
+              'Conjunto completo, de mayor a menor jerarquía. Vacío solo si no existen roles.',
+          },
+        },
+      },
+      RoleOrder: {
+        type: 'object',
+        required: ['data'],
+        properties: { data: { type: 'array', items: { $ref: '#/components/schemas/Role' } } },
+      },
       CreateRole: {
         type: 'object',
         additionalProperties: false,
@@ -1926,7 +1987,13 @@ export const openapi = {
           id: { type: 'string', format: 'uuid' },
           serverId: { type: 'string', format: 'uuid' },
           name: { type: 'string' },
-          position: { type: 'integer', minimum: 0, maximum: 2147483647 },
+          position: {
+            type: 'integer',
+            minimum: 0,
+            maximum: 2147483647,
+            description:
+              'Mayor posición significa mayor jerarquía. Las operaciones mantienen 0..N-1 por servidor.',
+          },
           permissions: {
             type: 'array',
             items: { type: 'string', enum: [...VALID_PERMISSIONS] },

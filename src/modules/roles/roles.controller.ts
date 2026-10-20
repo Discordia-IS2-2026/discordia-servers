@@ -5,10 +5,23 @@ import { readJson, sendJson } from '../../http/json.js';
 import { parseCreateRole } from './dtos/create-role.dto.js';
 import { parseDefaultPermissions } from './dtos/default-permissions.dto.js';
 import { parseUpdateRolePermissions } from './dtos/update-role-permissions.dto.js';
+import { parseReorderRoles } from './dtos/reorder-roles.dto.js';
 import type { RolesService } from './roles.service.js';
 
 export class RolesController {
   constructor(private readonly service: RolesService) {}
+
+  async reorder(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'PUT') throw new MethodNotAllowedError(['PUT']);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    const userId = getUserId(req.headers);
+    const input = parseReorderRoles(await readJson(req));
+    sendJson(res, 200, await this.service.reorder(serverId, userId, input));
+  }
 
   async list(
     req: IncomingMessage,

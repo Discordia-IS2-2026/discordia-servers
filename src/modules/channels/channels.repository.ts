@@ -42,11 +42,16 @@ export class ChannelsTransactionRepository {
     });
   }
 
-  findChannelRolePermissions(channelId: string, serverId: string, roleIds: readonly string[]) {
-    return this.tx.channelRolePermission.findMany({
+  async findChannelRolePermissions(
+    channelId: string,
+    serverId: string,
+    roleIds: readonly string[],
+  ) {
+    const overrides = await this.tx.channelRolePermission.findMany({
       where: { channelId, serverId, roleId: { in: [...roleIds] } },
-      select: { allow: true, deny: true },
+      select: { roleId: true, allow: true, deny: true, role: { select: { position: true } } },
     });
+    return overrides.map(({ role, ...override }) => ({ ...override, position: role.position }));
   }
 
   findRolePermissionOverride(channelId: string, roleId: string) {

@@ -90,6 +90,12 @@ export const createApp = (
         return;
       }
 
+      const roleOrderRoute = /^\/servers\/([^/]+)\/roles\/order\/?$/.exec(pathname);
+      if (roleOrderRoute) {
+        await rolesController.reorder(req, res, roleOrderRoute[1]);
+        return;
+      }
+
       const rolePermissionsRoute = /^\/servers\/([^/]+)\/roles\/([^/]+)\/permissions\/?$/.exec(
         pathname,
       );

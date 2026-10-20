@@ -1,4 +1,9 @@
-import { ConflictError, ForbiddenError, NotFoundError } from '../../http/errors.js';
+import {
+  BadRequestError,
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+} from '../../http/errors.js';
 import type { CreateRoleInput } from './dtos/create-role.dto.js';
 import type { DefaultPermissionsResponseDto } from './dtos/default-permissions.dto.js';
 import { validateDefaultPermissions } from './dtos/default-permissions.dto.js';
@@ -7,6 +12,14 @@ import type { RolesRepository, RolesTransactionRepository } from './roles.reposi
 import type { UpdateRolePermissionsInput } from './dtos/update-role-permissions.dto.js';
 import { ALL_PERMISSIONS, PERMISSION_ADMINISTRATOR } from './permissions.js';
 import { effectivePermissions, hasAdministratorRole } from './effective-permissions.js';
+import {
+  highestRolePosition,
+  canEditRole,
+  canAssignRole,
+  canManageMemberAssignments,
+  canReorderRoles,
+} from './role-hierarchy.js';
+import type { ReorderRolesInput } from './dtos/reorder-roles.dto.js';
 
 // Initial permissions on newly created roles; this does not define a server default role.
 export const DEFAULT_ROLE_PERMISSIONS: readonly string[] = Object.freeze([]);
@@ -83,7 +96,7 @@ export class RolesService {
 
   /**
    * Autoriza al owner o a un miembro real con ADMINISTRATOR por rol asignado y
-   * devuelve los roles del actor, incluido el owner. `action` completa el mensaje
+   * devuelve el contexto jerárquico y los roles del actor, incluido el owner. `action` completa el mensaje
    * de error (p. ej. "edit role permissions").
    */
   private async requireAdministration(
@@ -91,7 +104,7 @@ export class RolesService {
     serverId: string,
     userId: string,
     action: string,
-  ): Promise<readonly { id: string; permissions: string[] }[]> {
+  ) {
     const server = await repository.findServer(serverId);
     if (!server) throw new NotFoundError('server not found');
 
@@ -102,7 +115,46 @@ export class RolesService {
     if (server.ownerId !== userId && (!membership || !hasAdministratorRole(actorRoles))) {
       throw new ForbiddenError(`only the server owner or an administrator can ${action}`);
     }
-    return actorRoles;
+    return {
+      server,
+      roles: actorRoles,
+      authority: {
+        isOwner: server.ownerId === userId,
+        isAdministrator: membership !== null && hasAdministratorRole(actorRoles),
+        membershipId: membership?.id ?? null,
+        userId,
+        highestPosition: highestRolePosition(actorRoles),
+      },
+    };
+  }
+
+  reorder(
+    serverId: string,
+    userId: string,
+    input: ReorderRolesInput,
+  ): Promise<{ data: RoleResponseDto[] }> {
+    return this.repository.transaction(async (repository) => {
+      const { authority } = await this.requireAdministration(
+        repository,
+        serverId,
+        userId,
+        'reorder roles',
+      );
+      const roles = await repository.listRoles(serverId);
+      const ids = new Set(input.roleIds);
+      if (
+        input.roleIds.length !== roles.length ||
+        ids.size !== roles.length ||
+        roles.some((role) => !ids.has(role.id))
+      )
+        throw new BadRequestError('roleIds must contain every role of this server exactly once');
+      if (!canReorderRoles(authority, roles, input.roleIds))
+        throw new ForbiddenError(
+          'administrators may only reorder roles strictly below their highest role',
+        );
+      await repository.reorder(serverId, input.roleIds);
+      return { data: (await repository.listRoles(serverId)).map(toRoleResponse) };
+    });
   }
 
   updatePermissions(
@@ -112,7 +164,7 @@ export class RolesService {
     input: UpdateRolePermissionsInput,
   ): Promise<RoleResponseDto> {
     return this.repository.transaction(async (repository) => {
-      const actorRoles = await this.requireAdministration(
+      const { roles: actorRoles, authority } = await this.requireAdministration(
         repository,
         serverId,
         userId,
@@ -127,6 +179,10 @@ export class RolesService {
       ) {
         throw new ForbiddenError('cannot remove ADMINISTRATOR from your own assigned role');
       }
+      if (!canEditRole(authority, role))
+        throw new ForbiddenError(
+          'administrators may only edit roles strictly below their highest role',
+        );
       return toRoleResponse(await repository.updatePermissions(roleId, input.permissions));
     });
   }
@@ -139,7 +195,7 @@ export class RolesService {
   ): Promise<void> {
     const server = await repository.findServer(serverId);
     if (!server) throw new NotFoundError('server not found');
-    // Replace here when administrative permissions based on roles are implemented.
+    // Creation deliberately remains owner-only: a new role receives the highest position.
     if (server.ownerId !== userId) throw new ForbiddenError(`only the server owner can ${action}`);
   }
 
@@ -148,26 +204,61 @@ export class RolesService {
     serverId: string,
     membershipId: string,
     roleId: string,
-  ): Promise<void> {
-    const membership = await repository.findMembership(membershipId);
+  ) {
+    const membership = await repository.findMembership(membershipId, serverId);
     if (!membership || membership.serverId !== serverId)
       throw new NotFoundError('membership not found');
     const role = await repository.findRole(roleId);
     if (!role || role.serverId !== serverId) throw new NotFoundError('role not found');
+    return { membership, role };
   }
 
   assign(serverId: string, membershipId: string, roleId: string, userId: string): Promise<void> {
     return this.repository.transaction(async (repository) => {
-      await this.requireOwner(repository, serverId, userId, 'assign roles');
-      await this.validateAssignment(repository, serverId, membershipId, roleId);
+      const { authority, server } = await this.requireAdministration(
+        repository,
+        serverId,
+        userId,
+        'assign roles',
+      );
+      const { membership, role } = await this.validateAssignment(
+        repository,
+        serverId,
+        membershipId,
+        roleId,
+      );
+      if (
+        !canAssignRole(authority, role) ||
+        !canManageMemberAssignments(authority, membership, server.ownerId)
+      )
+        throw new ForbiddenError(
+          'cannot assign roles above your hierarchy, manage superior members or the owner, or manage your own assignments',
+        );
       await repository.assign(membershipId, roleId);
     });
   }
 
   remove(serverId: string, membershipId: string, roleId: string, userId: string): Promise<void> {
     return this.repository.transaction(async (repository) => {
-      await this.requireOwner(repository, serverId, userId, 'remove roles');
-      await this.validateAssignment(repository, serverId, membershipId, roleId);
+      const { authority, server } = await this.requireAdministration(
+        repository,
+        serverId,
+        userId,
+        'remove roles',
+      );
+      const { membership, role } = await this.validateAssignment(
+        repository,
+        serverId,
+        membershipId,
+        roleId,
+      );
+      if (
+        !canAssignRole(authority, role) ||
+        !canManageMemberAssignments(authority, membership, server.ownerId)
+      )
+        throw new ForbiddenError(
+          'cannot remove roles above your hierarchy, manage superior members or the owner, or manage your own assignments',
+        );
       await repository.removeAssignment(membershipId, roleId);
     });
   }
