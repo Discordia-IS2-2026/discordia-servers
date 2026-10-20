@@ -103,9 +103,16 @@ export const createApp = (
         return;
       }
 
+      const serverPermissionsRoute = /^\/servers\/([^/]+)\/permissions\/?$/.exec(pathname);
+      if (serverPermissionsRoute) {
+        await rolesController.defaultPermissions(req, res, serverPermissionsRoute[1]);
+        return;
+      }
+
       const rolesRoute = /^\/servers\/([^/]+)\/roles\/?$/.exec(pathname);
       if (rolesRoute) {
-        await rolesController.create(req, res, rolesRoute[1]);
+        if (req.method === 'GET') await rolesController.list(req, res, rolesRoute[1]);
+        else await rolesController.create(req, res, rolesRoute[1]);
         return;
       }
 

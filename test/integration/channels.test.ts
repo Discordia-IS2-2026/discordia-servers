@@ -40,8 +40,13 @@ test('channel creation against PostgreSQL', async (t) => {
   });
   await prisma.server.createMany({
     data: [
-      { id: serverId, name: 'API integration fixture', ownerId },
-      { id: otherServerId, name: 'API integration fixture other', ownerId },
+      { id: serverId, name: 'API integration fixture', ownerId, defaultPermissions: [] },
+      {
+        id: otherServerId,
+        name: 'API integration fixture other',
+        ownerId,
+        defaultPermissions: [],
+      },
     ],
   });
   await prisma.category.createMany({

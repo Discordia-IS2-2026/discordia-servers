@@ -9,6 +9,43 @@ import type { RolesService } from './roles.service.js';
 export class RolesController {
   constructor(private readonly service: RolesService) {}
 
+  async list(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'GET') throw new MethodNotAllowedError(['GET']);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    const userId = getUserId(req.headers);
+    sendJson(res, 200, await this.service.list(serverId, userId));
+  }
+
+  /**
+   * Permisos por defecto del servidor (`Server.defaultPermissions`): GET para
+   * cualquier miembro, PUT para el owner o un ADMINISTRATOR (CA2: quitar
+   * MENTION_ROLES revoca la mención a roles).
+   */
+  async defaultPermissions(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'GET' && req.method !== 'PUT') {
+      throw new MethodNotAllowedError(['GET', 'PUT']);
+    }
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    const userId = getUserId(req.headers);
+    const result =
+      req.method === 'GET'
+        ? await this.service.getDefaultPermissions(serverId, userId)
+        : await this.service.updateDefaultPermissions(
+            serverId,
+            userId,
+            parseUpdateRolePermissions(await readJson(req)),
+          );
+    sendJson(res, 200, result);
+  }
+
   async updatePermissions(
     req: IncomingMessage,
     res: ServerResponse,
@@ -47,7 +84,7 @@ export class RolesController {
     res: ServerResponse,
     serverId: string | undefined,
   ): Promise<void> {
-    if (req.method !== 'POST') throw new MethodNotAllowedError(['POST']);
+    if (req.method !== 'POST') throw new MethodNotAllowedError(['GET', 'POST']);
     if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
     const userId = getUserId(req.headers);
     const input = parseCreateRole(await readJson(req));

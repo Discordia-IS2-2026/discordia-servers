@@ -16,6 +16,23 @@ export class RolesTransactionRepository {
     return this.tx.role.findUnique({ where: { id: roleId } });
   }
 
+  /** Roles del servidor, del de mayor jerarquía al de menor (posición desc). */
+  listRoles(serverId: string) {
+    return this.tx.role.findMany({
+      where: { serverId },
+      orderBy: [{ position: 'desc' }, { id: 'asc' }],
+    });
+  }
+
+  /** `Server.defaultPermissions`: permisos que todo miembro tiene sin rol. */
+  updateDefaultPermissions(serverId: string, permissions: readonly string[]) {
+    return this.tx.server.update({
+      where: { id: serverId },
+      data: { defaultPermissions: [...permissions] },
+      select: { id: true, defaultPermissions: true },
+    });
+  }
+
   findMemberRoles(serverId: string, userId: string) {
     return this.tx.membership.findUnique({
       where: { serverId_userId: { serverId, userId } },

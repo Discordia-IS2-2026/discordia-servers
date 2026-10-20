@@ -30,8 +30,13 @@ test('check-membership reads current role permissions from PostgreSQL', async (t
   });
   await prisma.server.createMany({
     data: [
-      { id: serverId, ownerId, name: 'Permission check fixture' },
-      { id: foreignServerId, ownerId, name: 'Other permission check fixture' },
+      { id: serverId, ownerId, name: 'Permission check fixture', defaultPermissions: [] },
+      {
+        id: foreignServerId,
+        ownerId,
+        name: 'Other permission check fixture',
+        defaultPermissions: [],
+      },
     ],
   });
   const membership = await prisma.membership.create({ data: { serverId, userId } });

@@ -30,8 +30,8 @@ test('channel role permissions against PostgreSQL', async (t) => {
   });
   await prisma.server.createMany({
     data: [
-      { id: serverId, ownerId, name: 'Channel overrides' },
-      { id: foreignServerId, ownerId, name: 'Foreign overrides' },
+      { id: serverId, ownerId, name: 'Channel overrides', defaultPermissions: [] },
+      { id: foreignServerId, ownerId, name: 'Foreign overrides', defaultPermissions: [] },
     ],
   });
   const member = await prisma.membership.create({ data: { serverId, userId } });

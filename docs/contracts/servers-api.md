@@ -518,6 +518,19 @@ método inválidos usan Problem Details y los códigos documentados en OpenAPI.
 Las resoluciones concurrentes se serializan: una sola transición puede
 confirmarse y los retries observan el estado ganador.
 
+## Listar roles
+
+```http
+GET /servers/{serverId}/roles
+X-User-Id: <UUID>
+```
+
+Cualquier miembro del servidor (o el owner) puede listar los roles. Devuelve
+`200 { "data": [Role] }` ordenados por `position` descendente (el de mayor
+jerarquía primero) y luego por `id`. Un no-miembro recibe `403`; un servidor
+inexistente, `404`. Lo consume el autocompletado de menciones a roles (CA2):
+necesita los ids y nombres de los roles del servidor.
+
 ## Crear rol (SCRUM-25)
 
 ```http
@@ -619,8 +632,10 @@ ISO y updatedAt actualizado por Prisma. `[]` es válido. Duplicados se eliminan
 y el resultado se ordena, como hace el helper de unión de permisos.
 
 El catálogo `VALID_PERMISSIONS` vive en `src/modules/roles/permissions.ts`:
-ADMINISTRATOR, VIEW_CHANNEL, SEND_MESSAGES y CONNECT_VOICE. Los nombres son
-exactos y case-sensitive; no se aceptan strings arbitrarios ni campos extra.
+ADMINISTRATOR, VIEW_CHANNEL, SEND_MESSAGES, CONNECT_VOICE, MENTION_ROLES
+(CA2: mencionar roles con `<@&roleId>`) y MENTION_EVERYONE (CA3: mencionar a todo
+el servidor con `@everyone`). Los nombres son exactos y
+case-sensitive; no se aceptan strings arbitrarios ni campos extra.
 Check-membership usa el mismo catálogo para los permisos de canales y voz,
 sin filtrar por tipo de canal. La migración agrega el CHECK PostgreSQL
 `Role_permissions_valid`, específico de SQL y no representado por Prisma:
@@ -659,6 +674,57 @@ no implementa MANAGE_ROLES, BAN_MEMBERS ni invalidación de sesiones/cache
 ni eventos Outbox. La aplicación inmediata en esta US se refiere a permisos
 derivados desde roles actuales, a la autorización de este endpoint y a las
 siguientes consultas de check-membership. No invalida conexiones existentes.
+
+## Permisos por defecto de los miembros (CA2)
+
+```http
+GET /servers/{serverId}/permissions
+PUT /servers/{serverId}/permissions
+Content-Type: application/json
+X-User-Id: <UUID del actor>
+
+{ "permissions": ["MENTION_ROLES"] }
+```
+
+`Server.defaultPermissions` son los permisos que **todo miembro** del servidor
+tiene sin necesidad de rol: el equivalente al rol `@everyone` de Discord. El
+valor inicial de todo servidor es
+`["VIEW_CHANNEL", "SEND_MESSAGES", "CONNECT_VOICE", "MENTION_ROLES"]`
+(`DEFAULT_MEMBER_PERMISSIONS` en `src/modules/roles/permissions.ts`): por
+defecto cualquier miembro puede ver y enviar en los canales y mencionar roles.
+`MENTION_EVERYONE` (CA3) es **opt-in**: no viene en el default; se concede
+agregándolo a `defaultPermissions` con este mismo `PUT` o asignándolo a un rol.
+Owner y `ADMINISTRATOR` siempre pueden mencionar a todo el servidor.
+Sin `VIEW_CHANNEL` en esta base, un miembro sin roles no puede abrir canales
+(check-membership responde `allowed: false`).
+
+`GET` devuelve `200 { serverId, permissions, canManage, actorPermissions }` y lo
+puede consultar cualquier miembro (no-miembro `403`, servidor inexistente `404`).
+`canManage` es `true` para el owner y para un miembro con `ADMINISTRATOR` en sus
+permisos base; la UI lo usa para habilitar el toggle sin adivinar.
+`actorPermissions` son los permisos efectivos del actor (defaults ∪ roles, todo
+el catálogo para owner/`ADMINISTRATOR`): el autocompletado ofrece `@everyone`
+solo si incluye `MENTION_EVERYONE`. `PUT` reemplaza el
+conjunto completo con las mismas reglas de body que
+`PUT /servers/{serverId}/roles/{roleId}/permissions` (`[]` válido, duplicados
+normalizados, salida ordenada, permiso desconocido `400`) y exige owner o
+`ADMINISTRATOR` en los permisos base del actor (`403` si no). Devuelve
+`200 { serverId, permissions, canManage: true, actorPermissions }`; quien puede
+editar es owner o `ADMINISTRATOR`, así que `actorPermissions` trae todo el
+catálogo.
+
+Los permisos base de un miembro son `defaultPermissions ∪ permisos de sus
+roles` (y todo el catálogo para el owner o un `ADMINISTRATOR`). Por eso:
+
+- quitar `MENTION_ROLES` del default le revoca la mención a roles a todos los
+  miembros que no la tengan además por un rol;
+- volver a agregarlo (o dárselo a un rol) la habilita otra vez;
+- `MENTION_EVERYONE` funciona igual pero arranca apagado: agregarlo al default
+  habilita `@everyone` para todos los miembros; quitarlo lo restringe al owner,
+  a los `ADMINISTRATOR` y a quien lo tenga por un rol.
+
+Check-membership y la resolución de menciones usan la misma composición. Estos
+endpoints no emiten eventos Outbox ni invalidan sesiones/cachés.
 
 ## Endpoint interno de membresía
 
@@ -808,49 +874,74 @@ su integración actual y deben comprobar cada permiso relevante.
 
 ## Endpoint interno de validación de menciones
 
-Endpoint previsto para la integración con Messaging (US de menciones — CA1):
+Endpoint para la integración con Messaging (US de menciones — CA1 usuarios y CA2
+roles):
 
 ```http
-GET /internal/servers/{serverId}/mentions?userIds={csv}
+GET /internal/servers/{serverId}/mentions?userIds={csv}&roleIds={csv}&everyone=true
+X-User-Id: <UUID del autor>        # opcional; necesario para roles y @everyone
 ```
 
 Respuesta permitida:
 
 ```json
 {
-  "userIds": ["11111111-1111-4111-8111-111111111111"]
+  "userIds": ["11111111-1111-4111-8111-111111111111"],
+  "roleIds": ["77777777-7777-4777-8777-777777777777"],
+  "everyone": false
 }
 ```
 
-Devuelve la **intersección** entre los `userIds` pedidos y los miembros reales del
-servidor: los ids que no son miembros (o no existen) se filtran. El owner también
-califica porque tiene su propia `Membership`. Consulta la membresía actual sin
-caché, con `Cache-Control: private, no-store`.
+- `userIds` (`<@userId>`): **intersección** entre los `userIds` pedidos y los
+  miembros reales del servidor. Los ids que no son miembros (o no existen) se
+  filtran. El owner también califica porque tiene su propia `Membership`.
+- `roleIds` (`<@&roleId>`, CA2): roles **aceptados**. Un rol se acepta solo si
+  pertenece al servidor y el actor (`X-User-Id`) tiene `MENTION_ROLES` en sus
+  permisos base (`defaultPermissions ∪ roles`; el owner y los `ADMINISTRATOR`
+  siempre). Los roles aceptados se **expanden a sus miembros**, que se suman a
+  `userIds`.
+- `everyone=true` (`@everyone`, CA3): se acepta solo si el actor tiene
+  `MENTION_EVERYONE` (opt-in: owner/`ADMINISTRATOR` o un rol que lo conceda) y se
+  **expande a todos los miembros del servidor**. La respuesta devuelve
+  `everyone: true`; sin el permiso devuelve `everyone: false` y no expande nada.
+- `userIds` devuelve primero los usuarios pedidos (en el orden pedido), después
+  los miembros de los roles aceptados y por último los miembros agregados por
+  `@everyone`, sin repetidos, con tope `MAX_RESOLVED_MENTION_USERS` (1000). El
+  request acepta hasta `MAX_MENTION_IDS` (100) ids por parámetro.
 
-`serverId` debe ser UUID y `userIds` es una lista separada por comas de UUID; se
-deduplica y no se admiten parámetros adicionales. No requiere cuerpo ni
-`X-User-Id`: es una consulta interna, no una operación del usuario autenticado.
+`userIds`, `roleIds` y `everyone` son opcionales pero al menos uno debe venir.
+Cada lista es una única cadena separada por comas de UUID, sin entradas vacías,
+deduplicada y normalizada a minúsculas. `everyone`, si viene, debe valer
+exactamente `true`; su ausencia equivale a `false` y cualquier otro valor es
+`400`.
+
+**Fail-soft (nunca 403):** sin `X-User-Id`, con un actor que no es miembro, sin
+el permiso correspondiente o con roles de otro servidor, los roles y `@everyone`
+simplemente no se aceptan ni se expanden (`roleIds: []`, `everyone: false`).
+Messaging persiste el mensaje igual y el token queda como texto plano. Un
+`X-User-Id` malformado se ignora (se trata como ausente).
+
+Consulta la membresía actual sin caché, con `Cache-Control: private, no-store`.
+`serverId` debe ser UUID.
 
 Errores mediante las abstracciones HTTP compartidas y Problem Details:
 
-- `400`: `serverId`, `userIds` o query inválidos.
+- `400`: `serverId`, `userIds`, `roleIds`, `everyone` o query inválidos.
 - `404`: servidor inexistente.
 - `405`: método distinto de GET, con `Allow: GET`.
 - `500`: error interno, sin exponer detalles de persistencia.
 
-Messaging lo llama al enviar un mensaje para validar los tokens `<@userId>` del
-`content` antes de publicarlos como `mentions` (ver
+Messaging lo llama al enviar un mensaje para validar los tokens `<@userId>` y
+`<@&roleId>` del `content` antes de publicarlos como `mentions` y
+`mentionedRoles` (ver
 `discordia-messaging/docs/contracts/mensajeria.contract.md`). La validación es
 **fail-soft**: ante timeout o error, Messaging persiste el mensaje con `mentions`
-vacío en lugar de fallar el envío.
-
-Es el **punto de extensión para roles y `@everyone`**: cuando exista el épico de
-roles, este mismo endpoint expandirá `<@&roleId>` y `@everyone` al conjunto de
-usuarios notificados, sin cambiar el contrato de Messaging.
+y `mentionedRoles` vacíos en lugar de fallar el envío.
 
 **Autenticación pendiente:** igual que el endpoint de membresía, todavía no se
 autentica al servicio llamante; debe restringirse a la red interna y excluirse del
-Gateway público.
+Gateway público. `x-user-id` es el autor del mensaje, no una identidad verificada
+por este servicio.
 
 ## Eventos de dominio iniciales
 

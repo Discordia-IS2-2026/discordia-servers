@@ -5,6 +5,31 @@ import { ChannelsService } from '../../src/modules/channels/channels.service.js'
 import type { ChannelsRepository } from '../../src/modules/channels/channels.repository.js';
 import { ALL_PERMISSIONS } from '../../src/modules/roles/permissions.js';
 
+test('check-membership never grants server defaults to a non-member', async () => {
+  const repository = {
+    transaction: async <T>(work: (tx: object) => Promise<T>) =>
+      work({
+        findChannel: async () => ({ serverId: 'server', type: 'TEXT' }),
+        findServer: async () => ({
+          ownerId: 'owner',
+          defaultPermissions: ['VIEW_CHANNEL', 'SEND_MESSAGES'],
+        }),
+        findMembershipWithRoles: async () => null,
+        findChannelRolePermissions: async () => {
+          throw new Error('channel overrides must not be read without membership');
+        },
+      }),
+  } as unknown as ChannelsRepository;
+
+  assert.deepEqual(
+    await new ChannelsService(repository).checkMembership({
+      channelId: 'channel',
+      userId: 'outsider',
+    }),
+    { allowed: false, serverId: 'server', channelType: 'TEXT', permissions: [] },
+  );
+});
+
 test('check-membership loads the channel server and scoped member roles in one transaction', async () => {
   for (const scenario of [
     'owner',
