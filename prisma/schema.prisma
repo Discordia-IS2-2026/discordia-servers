@@ -27,8 +27,8 @@ model Server {
   channels    Channel[]
   categories  Category[]
   ownershipTransfers OwnershipTransfer[]
-  bans               ServerBan[]
   roles       Role[]
+  bans        ServerBan[]
 }
 
 model Role {

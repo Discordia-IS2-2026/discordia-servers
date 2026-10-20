@@ -36,9 +36,9 @@ export const createApp = (
   const serversController = createServersController(db);
   const ownershipController = createOwnershipController(db);
   const membershipsController = createMembershipsController(db);
+  const rolesController = createRolesController(db);
   const bansController = createBansController(db, banDependencies);
   const staffController = createStaffController(db);
-  const rolesController = createRolesController(db);
 
   return http.createServer(
     withHttpHandling(async (req, res) => {
