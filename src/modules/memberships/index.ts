@@ -8,3 +8,4 @@ export const createMembershipsController = (db: PrismaClient): MembershipsContro
 
 export type { LeaveServerResponseDto } from './dtos/leave-server-response.dto.js';
 export type { ListMembersResponseDto, MemberResponseDto } from './dtos/list-members.dto.js';
+export type { ResolveMentionsResponseDto } from './dtos/resolve-mentions.dto.js';

@@ -8,12 +8,19 @@ datasource db {
 }
 
 model Server {
-  id          String    @id @default(uuid())
-  name        String    @db.VarChar(100)
-  iconUrl     String?
-  ownerId     String
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  id        String   @id @default(uuid())
+  name      String   @db.VarChar(100)
+  iconUrl   String?
+  ownerId   String
+  /**
+   * Permisos que todo miembro del servidor tiene sin rol (equivalente al
+   * `@everyone` de Discord). El owner/ADMINISTRATOR los edita con
+   * `PUT /servers/{serverId}/permissions`; quitarlos revoca esa capacidad a
+   * quien no la tenga además por un rol. Ver `DEFAULT_MEMBER_PERMISSIONS`.
+   */
+  defaultPermissions String[] @default(["VIEW_CHANNEL", "SEND_MESSAGES", "CONNECT_VOICE", "MENTION_ROLES"])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
   // Estado vigente: no nulo = suspendido. El detalle y el historial viven en ServerSuspension.
   suspendedAt DateTime?
 
@@ -22,6 +29,7 @@ model Server {
   channels           Channel[]
   categories         Category[]
   ownershipTransfers OwnershipTransfer[]
+  roles              Role[]
   bans               ServerBan[]
   suspensions        ServerSuspension[]
 }
@@ -41,6 +49,23 @@ model ServerSuspension {
   server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
 
   @@index([serverId, suspendedAt, id])
+}
+
+model Role {
+  id          String   @id @default(uuid())
+  serverId    String
+  name        String
+  position    Int
+  permissions String[] @default([])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  memberships MembershipRole[]
+  channelPermissions ChannelRolePermission[]
+
+  @@index([serverId, position])
+  @@unique([id, serverId])
 }
 
 enum OwnershipTransferStatus {
@@ -73,9 +98,21 @@ model Membership {
   joinedAt DateTime @default(now())
 
   server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  roles MembershipRole[]
 
   @@unique([serverId, userId])
   @@index([userId])
+}
+
+model MembershipRole {
+  membershipId String
+  roleId       String
+
+  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([membershipId, roleId])
+  @@index([roleId])
 }
 
 model ServerBan {
@@ -120,6 +157,23 @@ model Channel {
 
   server   Server    @relation(fields: [serverId], references: [id])
   category Category? @relation(fields: [categoryId], references: [id])
+  rolePermissions ChannelRolePermission[]
+
+  @@unique([id, serverId])
+}
+
+model ChannelRolePermission {
+  channelId String
+  roleId    String
+  serverId  String
+  allow     String[] @default([])
+  deny      String[] @default([])
+
+  channel Channel @relation(fields: [channelId, serverId], references: [id, serverId], onDelete: Cascade)
+  role Role @relation(fields: [roleId, serverId], references: [id, serverId], onDelete: Cascade)
+
+  @@id([channelId, roleId])
+  @@index([roleId, serverId])
 }
 
 model Category {

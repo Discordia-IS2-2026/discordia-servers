@@ -1,3 +1,10 @@
+import { effectivePermissions } from '../roles/effective-permissions.js';
+import { effectiveChannelPermissions } from '../roles/effective-channel-permissions.js';
+import { PERMISSION_ADMINISTRATOR, PERMISSION_VIEW_CHANNEL } from '../roles/permissions.js';
+import type {
+  ChannelRolePermissionsInput,
+  ChannelRolePermissionsResponseDto,
+} from './dtos/channel-role-permissions.dto.js';
 import { channelDeletedEvent } from '../outbox/deletion-events.js';
 import { serverOrderUpdatedEvent } from '../outbox/server-order-events.js';
 import {
@@ -19,6 +26,78 @@ import type { UpdateChannelInput } from './dtos/update-channel.dto.js';
 export class ChannelsService {
   constructor(private readonly repository: ChannelsRepository) {}
 
+  private async requirePermissionAdministration(
+    repository: ChannelsTransactionRepository,
+    serverId: string,
+    userId: string,
+    channelId: string,
+    roleId: string,
+  ): Promise<void> {
+    const server = await repository.findServer(serverId);
+    if (!server) throw new NotFoundError('server not found');
+    if (server.ownerId !== userId) {
+      const membership = await repository.findMembershipWithRoles(serverId, userId);
+      const base = effectivePermissions({
+        isOwner: false,
+        roles: membership?.roles.map(({ role }) => role) ?? [],
+        serverDefaults: server.defaultPermissions,
+      });
+      if (!base.includes(PERMISSION_ADMINISTRATOR))
+        throw new ForbiddenError(
+          'only the server owner or an administrator can manage channel permissions',
+        );
+    }
+    assertServerNotSuspended(server);
+    const channel = await repository.findChannel(channelId);
+    if (!channel || channel.serverId !== serverId) throw new NotFoundError('channel not found');
+    const role = await repository.findRole(roleId);
+    if (!role || role.serverId !== serverId) throw new NotFoundError('role not found');
+  }
+
+  getRolePermissions(
+    serverId: string,
+    channelId: string,
+    roleId: string,
+    userId: string,
+  ): Promise<ChannelRolePermissionsResponseDto> {
+    return this.repository.transaction(async (repository) => {
+      await this.requirePermissionAdministration(repository, serverId, userId, channelId, roleId);
+      const override = await repository.findRolePermissionOverride(channelId, roleId);
+      return { channelId, roleId, allow: override?.allow ?? [], deny: override?.deny ?? [] };
+    });
+  }
+
+  putRolePermissions(
+    serverId: string,
+    channelId: string,
+    roleId: string,
+    userId: string,
+    input: ChannelRolePermissionsInput,
+  ): Promise<ChannelRolePermissionsResponseDto> {
+    return this.repository.transaction(async (repository) => {
+      await this.requirePermissionAdministration(repository, serverId, userId, channelId, roleId);
+      const override = await repository.putRolePermissionOverride(
+        channelId,
+        roleId,
+        serverId,
+        input,
+      );
+      return { channelId, roleId, allow: override.allow, deny: override.deny };
+    });
+  }
+
+  deleteRolePermissions(
+    serverId: string,
+    channelId: string,
+    roleId: string,
+    userId: string,
+  ): Promise<void> {
+    return this.repository.transaction(async (repository) => {
+      await this.requirePermissionAdministration(repository, serverId, userId, channelId, roleId);
+      await repository.deleteRolePermissionOverride(channelId, roleId);
+    });
+  }
+
   private async findServerForMember(
     repository: ChannelsTransactionRepository,
     serverId: string,
@@ -38,12 +117,43 @@ export class ChannelsService {
     return this.repository.transaction(async (repository) => {
       const channel = await repository.findChannel(input.channelId);
       if (!channel) throw new NotFoundError('channel not found');
-      const { server, isMember } = await this.findServerForMember(
-        repository,
-        channel.serverId,
-        input.userId,
-      );
-      return { allowed: isMember && !isServerSuspended(server), serverId: channel.serverId };
+      const server = await repository.findServer(channel.serverId);
+      if (!server) throw new NotFoundError('server not found');
+      const isOwner = server.ownerId === input.userId;
+      const membership = isOwner
+        ? null
+        : await repository.findMembershipWithRoles(channel.serverId, input.userId);
+      // Los defaults del servidor son para sus miembros, no para cualquiera que
+      // conozca el channelId. Sin membership (y sin ser owner) no hay acceso.
+      if ((!isOwner && !membership) || isServerSuspended(server)) {
+        return {
+          allowed: false,
+          serverId: channel.serverId,
+          channelType: channel.type,
+          permissions: [],
+        };
+      }
+      const basePermissions = effectivePermissions({
+        isOwner,
+        roles: membership?.roles.map(({ role }) => role) ?? [],
+        serverDefaults: server.defaultPermissions,
+      });
+      const roleIds = membership?.roles.map(({ role }) => role.id) ?? [];
+      const overrides =
+        !isOwner && !basePermissions.includes(PERMISSION_ADMINISTRATOR) && roleIds.length > 0
+          ? await repository.findChannelRolePermissions(input.channelId, channel.serverId, roleIds)
+          : [];
+      const permissions = effectiveChannelPermissions({
+        isOwner,
+        basePermissions,
+        channelRolePermissions: overrides,
+      });
+      return {
+        allowed: permissions.includes(PERMISSION_VIEW_CHANNEL),
+        serverId: channel.serverId,
+        channelType: channel.type,
+        permissions,
+      };
     });
   }
 
