@@ -6,6 +6,7 @@ import test from 'node:test';
 import { createApp } from '../../src/app.js';
 import { prisma } from '../../src/infra/database/prisma.js';
 import { assertProblemDetails } from '../helpers/problem-details.js';
+import { ALL_PERMISSIONS } from '../../src/modules/roles/permissions.js';
 
 // Explicitly run against DATABASE_URL; fixtures are isolated by random UUIDs.
 test('channel creation against PostgreSQL', async (t) => {
@@ -114,14 +115,20 @@ test('channel creation against PostgreSQL', async (t) => {
       ) => {
         const result = await fetch(`${baseUrl}/internal/channels/${id}/membership?userId=${user}`);
         assert.equal(result.status, 200);
-        assert.deepEqual(await result.json(), { allowed, serverId: channelServerId });
+        const channel = await prisma.channel.findUniqueOrThrow({ where: { id } });
+        assert.deepEqual(await result.json(), {
+          allowed,
+          serverId: channelServerId,
+          channelType: channel.type,
+          permissions: user === ownerId ? [...ALL_PERMISSIONS] : [],
+        });
       };
       assert.deepEqual(
         rows.map((row: { type: string }) => row.type),
         ['TEXT', 'VOICE'],
       );
       for (const row of rows) {
-        await checkMembership(row.id, memberId, true);
+        await checkMembership(row.id, memberId, false);
         await checkMembership(row.id, ownerId, true);
         await checkMembership(row.id, randomUUID(), false);
       }

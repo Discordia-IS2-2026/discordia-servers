@@ -1,0 +1,56 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { BadRequestError, MethodNotAllowedError } from '../../http/errors.js';
+import { getUserId, isUuid } from '../../http/identity.js';
+import { readJson, sendJson } from '../../http/json.js';
+import { parseCreateRole } from './dtos/create-role.dto.js';
+import { parseUpdateRolePermissions } from './dtos/update-role-permissions.dto.js';
+import type { RolesService } from './roles.service.js';
+
+export class RolesController {
+  constructor(private readonly service: RolesService) {}
+
+  async updatePermissions(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+    roleId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'PUT') throw new MethodNotAllowedError(['PUT']);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    if (!isUuid(roleId)) throw new BadRequestError('roleId must be a UUID');
+    const userId = getUserId(req.headers);
+    const input = parseUpdateRolePermissions(await readJson(req));
+    sendJson(res, 200, await this.service.updatePermissions(serverId, roleId, userId, input));
+  }
+
+  async membershipRole(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+    membershipId: string | undefined,
+    roleId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'PUT' && req.method !== 'DELETE')
+      throw new MethodNotAllowedError(['PUT', 'DELETE']);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    if (!isUuid(membershipId)) throw new BadRequestError('membershipId must be a UUID');
+    if (!isUuid(roleId)) throw new BadRequestError('roleId must be a UUID');
+    const userId = getUserId(req.headers);
+    if (req.method === 'PUT') await this.service.assign(serverId, membershipId, roleId, userId);
+    else await this.service.remove(serverId, membershipId, roleId, userId);
+    res.writeHead(204);
+    res.end();
+  }
+
+  async create(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'POST') throw new MethodNotAllowedError(['POST']);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    const userId = getUserId(req.headers);
+    const input = parseCreateRole(await readJson(req));
+    sendJson(res, 201, await this.service.create(serverId, userId, input));
+  }
+}

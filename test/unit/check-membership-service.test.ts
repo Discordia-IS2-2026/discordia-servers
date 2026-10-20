@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { NotFoundError } from '../../src/http/errors.js';
+import { ChannelsService } from '../../src/modules/channels/channels.service.js';
+import type { ChannelsRepository } from '../../src/modules/channels/channels.repository.js';
+import { ALL_PERMISSIONS } from '../../src/modules/roles/permissions.js';
+
+test('check-membership loads the channel server and scoped member roles in one transaction', async () => {
+  for (const scenario of [
+    'owner',
+    'member',
+    'no membership',
+    'missing channel',
+    'missing server',
+  ]) {
+    const calls: string[] = [];
+    const repository = {
+      transaction: async <T>(work: (tx: object) => Promise<T>) => {
+        calls.push('transaction');
+        return work({
+          findChannel: async (id: string) => {
+            calls.push('channel');
+            assert.equal(id, 'channel');
+            return scenario === 'missing channel' ? null : { serverId: 'server', type: 'VOICE' };
+          },
+          findServer: async (id: string) => {
+            calls.push('server');
+            assert.equal(id, 'server');
+            return scenario === 'missing server' ? null : { ownerId: 'owner' };
+          },
+          findMembershipWithRoles: async (serverId: string, userId: string) => {
+            calls.push('member roles');
+            assert.deepEqual([serverId, userId], ['server', 'member']);
+            return scenario === 'no membership'
+              ? null
+              : { roles: [{ role: { id: 'role', permissions: ['SEND_MESSAGES'] } }] };
+          },
+          findChannelRolePermissions: async (
+            channelId: string,
+            serverId: string,
+            roleIds: string[],
+          ) => {
+            assert.deepEqual([channelId, serverId, roleIds], ['channel', 'server', ['role']]);
+            return [];
+          },
+        });
+      },
+    } as unknown as ChannelsRepository;
+    const promise = new ChannelsService(repository).checkMembership({
+      channelId: 'channel',
+      userId: scenario === 'owner' ? 'owner' : 'member',
+    });
+    if (scenario.startsWith('missing')) {
+      await assert.rejects(promise, NotFoundError);
+      assert.deepEqual(
+        calls,
+        scenario === 'missing channel'
+          ? ['transaction', 'channel']
+          : ['transaction', 'channel', 'server'],
+      );
+    } else {
+      assert.deepEqual(await promise, {
+        serverId: 'server',
+        channelType: 'VOICE',
+        allowed: scenario === 'owner',
+        permissions:
+          scenario === 'owner'
+            ? [...ALL_PERMISSIONS]
+            : scenario === 'member'
+              ? ['SEND_MESSAGES']
+              : [],
+      });
+      assert.deepEqual(
+        calls,
+        scenario === 'owner'
+          ? ['transaction', 'channel', 'server']
+          : ['transaction', 'channel', 'server', 'member roles'],
+      );
+    }
+  }
+});

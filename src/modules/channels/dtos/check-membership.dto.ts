@@ -7,9 +7,14 @@ export interface CheckMembershipInput {
 }
 
 export interface CheckMembershipResponseDto {
+  /** True only when permissions contains VIEW_CHANNEL. */
   allowed: boolean;
-  /** Servidor al que pertenece el canal (lo usa Messaging para sus eventos). */
+  /*Servidor al que pertenece el canal (lo usa Messaging para sus eventos). */
   serverId: string;
+  /*tipo del canal; Voice exige 'VOICE'. */
+  channelType: 'TEXT' | 'VOICE';
+  /* Permisos base + overrides de este canal; pueden existir sin VIEW_CHANNEL. */
+  permissions: string[];
 }
 
 export const parseCheckMembership = (

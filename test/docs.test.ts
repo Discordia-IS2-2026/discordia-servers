@@ -46,17 +46,80 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/categories/{categoryId}',
     '/servers/{serverId}/channels',
     '/servers/{serverId}/channels/{channelId}',
+    '/servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}',
     '/servers/{serverId}/invites',
     '/servers/{serverId}/invites/{invitationId}',
     '/servers/{serverId}/members',
     '/servers/{serverId}/members/me',
+    '/servers/{serverId}/members/{membershipId}/roles/{roleId}',
     '/servers/{serverId}/ownership-transfers',
     '/servers/{serverId}/ownership-transfers/{transferId}/accept',
     '/servers/{serverId}/ownership-transfers/{transferId}/cancel',
     '/servers/{serverId}/ownership-transfers/{transferId}/reject',
+    '/servers/{serverId}/roles',
+    '/servers/{serverId}/roles/{roleId}/permissions',
     '/staff/servers',
   ]);
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
+  const channelPermissions =
+    spec.paths['/servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}'];
+  assert.deepEqual(
+    channelPermissions.parameters.map((parameter: { name: string }) => parameter.name),
+    ['serverId', 'channelId', 'roleId'],
+  );
+  for (const method of ['get', 'put', 'delete']) {
+    assert.deepEqual(channelPermissions[method].security, [{ MockUserId: [] }]);
+    assert.ok(channelPermissions[method].responses[method === 'delete' ? '204' : '200']);
+    for (const status of ['400', '401', '403', '404', '405', '409', '500'])
+      assert.ok(channelPermissions[method].responses[status].content['application/problem+json']);
+  }
+  assert.deepEqual(spec.components.schemas.ChannelRolePermissionsInput.required, ['allow', 'deny']);
+  assert.equal(spec.components.schemas.ChannelRolePermissionsInput.additionalProperties, false);
+  assert.deepEqual(
+    spec.components.schemas.ChannelRolePermissionsInput.properties.allow.items.enum,
+    spec.components.schemas.UpdateRolePermissions.properties.permissions.items.enum,
+  );
+  const editPermissions = spec.paths['/servers/{serverId}/roles/{roleId}/permissions'].put;
+  assert.equal(editPermissions.operationId, 'updateRolePermissions');
+  assert.equal(
+    editPermissions.responses['200'].content['application/json'].schema.$ref,
+    '#/components/schemas/Role',
+  );
+  assert.deepEqual(spec.components.schemas.UpdateRolePermissions.required, ['permissions']);
+  assert.equal(spec.components.schemas.UpdateRolePermissions.additionalProperties, false);
+  assert.deepEqual(
+    spec.components.schemas.UpdateRolePermissions.properties.permissions.items.enum,
+    ['ADMINISTRATOR', 'VIEW_CHANNEL', 'SEND_MESSAGES', 'CONNECT_VOICE'],
+  );
+  for (const status of ['400', '401', '403', '404', '405', '500'])
+    assert.ok(editPermissions.responses[status].content['application/problem+json']);
+  const assignment = spec.paths['/servers/{serverId}/members/{membershipId}/roles/{roleId}'];
+  assert.deepEqual(
+    assignment.parameters.map((parameter: { name: string }) => parameter.name),
+    ['serverId', 'membershipId', 'roleId'],
+  );
+  for (const method of ['put', 'delete']) {
+    assert.ok(assignment[method].responses['204']);
+    assert.equal(assignment[method].responses['204'].content, undefined);
+    assert.equal(assignment[method].requestBody, undefined);
+    assert.deepEqual(assignment[method].security, [{ MockUserId: [] }]);
+    for (const status of ['400', '401', '403', '404', '405', '409', '500']) {
+      assert.ok(assignment[method].responses[status].content['application/problem+json']);
+    }
+  }
+  const createRole = spec.paths['/servers/{serverId}/roles'].post;
+  assert.equal(createRole.operationId, 'createRole');
+  assert.equal(
+    createRole.responses['201'].content['application/json'].schema.$ref,
+    '#/components/schemas/Role',
+  );
+  assert.deepEqual(spec.components.schemas.CreateRole.required, ['name']);
+  assert.equal(spec.components.schemas.CreateRole.additionalProperties, false);
+  assert.equal(spec.components.schemas.CreateRole.properties.name.maxLength, 100);
+  assert.equal(spec.components.schemas.Role.properties.permissions.items.type, 'string');
+  for (const status of ['400', '401', '403', '404', '405', '409', '500']) {
+    assert.ok(createRole.responses[status].content['application/problem+json']);
+  }
   assert.ok(spec.paths['/servers/{serverId}/categories'].get.responses['200']);
   assert.ok(spec.paths['/servers/{serverId}/categories'].post.responses['201']);
   assert.ok(spec.paths['/servers/{serverId}/categories/{categoryId}'].patch.responses['200']);
@@ -78,7 +141,25 @@ test('Swagger documentation is available without database access', async (t) => 
     'boolean',
   );
   const membershipSchema = membership.responses['200'].content['application/json'].schema;
-  assert.deepEqual(membershipSchema.required, ['allowed', 'serverId']);
+  assert.deepEqual(
+    membershipSchema.properties.permissions.items.enum,
+    spec.components.schemas.UpdateRolePermissions.properties.permissions.items.enum,
+  );
+  assert.deepEqual(
+    membership.responses['200'].content['application/json'].examples.noViewPermission.value
+      .permissions,
+    ['SEND_MESSAGES'],
+  );
+  assert.equal(
+    membership.responses['200'].content['application/json'].examples.noViewPermission.value.allowed,
+    false,
+  );
+  assert.deepEqual(membershipSchema.required, [
+    'allowed',
+    'serverId',
+    'channelType',
+    'permissions',
+  ]);
   assert.deepEqual(membershipSchema.properties.serverId, {
     type: 'string',
     format: 'uuid',
