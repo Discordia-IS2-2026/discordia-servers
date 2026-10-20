@@ -40,6 +40,7 @@ de `src/http/` y el cliente compartido de Prisma.
 Además de `GET /livez` y `GET /readyz`, están implementados `POST /servers`,
 `GET /servers/:serverId/categories`, `POST /servers/:serverId/categories`,
 `POST /servers/:serverId/roles`,
+`GET /servers/:serverId/roles`, `GET/PUT /servers/:serverId/permissions`,
 `PUT /servers/:serverId/roles/:roleId/permissions`,
 `PUT /servers/:serverId/members/:membershipId/roles/:roleId`,
 `DELETE /servers/:serverId/members/:membershipId/roles/:roleId`,
@@ -59,6 +60,15 @@ categoría, distinguiendo mayúsculas y minúsculas. La creación y el
 desplazamiento de posiciones se realizan en una transacción.
 
 ## Documentación de la API
+
+La administración de overrides por rol conserva GET/PUT/DELETE individuales y
+agrega GET `/servers/{serverId}/channels/{channelId}/permissions`, con todos los
+roles y estado configured. El catálogo central define ámbitos: roles globales,
+defaults sin ADMINISTRATOR, overrides TEXT con menciones y VOICE sin ellas.
+Owner o ADMINISTRATOR mediante un rol de Membership real administra permisos;
+los defaults nunca dan esa autoridad. Los helpers puros componen defaults y
+roles y después DENY/ALLOW; no hay prioridad jerárquica todavía.
+La persistencia usa channelType interno, FK compuesta y CHECKs PostgreSQL.
 
 - Contrato de servidores: [servers-api.md](contracts/servers-api.md)
 - Contrato de canales: [channels-api.md](contracts/channels-api.md)

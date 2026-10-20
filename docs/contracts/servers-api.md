@@ -544,7 +544,8 @@ X-User-Id: <UUID del actor>
 Solo `Server.ownerId` puede crear roles por ahora. Otros miembros o usuarios
 ajenos reciben `403`; servidor inexistente, `404`. Identidad ausente/inválida
 devuelve `401`. UUID, body, nombres vacíos o mayores a 100 caracteres tras trim
-y campos desconocidos devuelven `400`. Solo se permite POST (`405`, `Allow: POST`).
+y campos desconocidos devuelven `400`. La colección admite GET y POST
+(`405`, `Allow: GET, POST` para métodos no soportados).
 Los errores usan Problem Details.
 
 Responde `201` con `{ id, serverId, name, position, permissions, createdAt, updatedAt }`.
@@ -708,10 +709,17 @@ solo si incluye `MENTION_EVERYONE`. `PUT` reemplaza el
 conjunto completo con las mismas reglas de body que
 `PUT /servers/{serverId}/roles/{roleId}/permissions` (`[]` válido, duplicados
 normalizados, salida ordenada, permiso desconocido `400`) y exige owner o
-`ADMINISTRATOR` en los permisos base del actor (`403` si no). Devuelve
+`ADMINISTRATOR` mediante un rol asignado a su Membership real (`403` si no). Devuelve
 `200 { serverId, permissions, canManage: true, actorPermissions }`; quien puede
 editar es owner o `ADMINISTRATOR`, así que `actorPermissions` trae todo el
 catálogo.
+
+Los defaults admiten todos los permisos conocidos **excepto ADMINISTRATOR**.
+El PUT rechaza ese permiso con `400 Problem Details`, sin transformar el request.
+Ni los defaults ni los overrides conceden autoridad administrativa: solo el
+owner inherente o ADMINISTRATOR de un rol asignado al miembro real. PostgreSQL
+impide guardar ADMINISTRATOR en defaults incluso mediante SQL directo.
+La migración histórica elimina solo ese permiso de defaults y conserva los demás.
 
 Los permisos base de un miembro son `defaultPermissions ∪ permisos de sus
 roles` (y todo el catálogo para el owner o un `ADMINISTRATOR`). Por eso:
@@ -753,13 +761,15 @@ canal concreto, dentro de la misma transacción serializable. Incluye siempre
 - Owner: todos los permisos del catálogo, aun sin Membership.
 - Miembro con ADMINISTRATOR en cualquiera de sus roles: todo el catálogo.
 - Miembro común: unión de permisos base, menos los DENY y más los ALLOW del canal.
-- Miembro sin roles o usuario sin Membership: `permissions: []`.
+- Miembro sin roles: hereda `Server.defaultPermissions`.
+- Usuario sin Membership y que no sea owner: `permissions: []`.
 
 `allowed` significa exactamente `permissions.includes('VIEW_CHANNEL')`. Por ejemplo,
 `permissions: ['SEND_MESSAGES']` devuelve `allowed: false`, conservando ese permiso
-en la respuesta. No hay permisos implícitos por pertenencia. Los miembros sin roles
-pierden acceso por este endpoint intencionalmente; el rol por defecto queda para una
-US posterior. No se filtra SEND_MESSAGES ni CONNECT_VOICE según el tipo de canal.
+en la respuesta. Los defaults solo se aplican a miembros reales. Si están vacíos,
+un miembro sin roles recibe `[]`. No se implementa un rol especial @everyone.
+Los permisos base siguen siendo globales: no se filtra SEND_MESSAGES ni
+CONNECT_VOICE del resultado según el tipo de canal.
 
 Los helpers puros `roles/effective-permissions.ts` y
 `roles/effective-channel-permissions.ts` reutilizan unionRolePermissions y
@@ -810,7 +820,7 @@ PUT /servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}
 DELETE /servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}
 ```
 
-Solo el owner o un miembro con ADMINISTRATOR en sus permisos **base** puede
+Solo el owner o un miembro real con ADMINISTRATOR mediante **roles asignados** puede
 consultar/configurar/resetear overrides. Esta autoridad no depende de permisos
 concedidos por overrides. La identidad es X-User-Id/getUserId.
 GET y PUT devuelven `200` con `{ channelId, roleId, allow, deny }`.
@@ -825,7 +835,13 @@ PUT reemplaza completamente ambos arrays, que son obligatorios:
 { "allow": ["VIEW_CHANNEL"], "deny": ["SEND_MESSAGES"] }
 ```
 
-Acepta [] y solo strings exactos del catálogo VALID_PERMISSIONS. Normaliza
+Acepta [] y strings exactos del catálogo central aplicables al tipo de canal:
+
+- TEXT: VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE.
+- VOICE: VIEW_CHANNEL, CONNECT_VOICE.
+- ADMINISTRATOR no es configurable en ningún canal.
+
+Requests incompatibles devuelven `400`, nunca se convierten automáticamente. Normaliza
 duplicados y ordena; rechaza intersección allow/deny y campos extra con `400`.
 UUID inválido también devuelve `400`, identidad ausente `401`, actor sin autoridad
 `403`, recursos inexistentes o de otro servidor `404`. Otros métodos: `405` y
@@ -851,18 +867,23 @@ Los overrides de un canal no afectan otro. No se filtra por TEXT/VOICE ni se qui
 SEND_MESSAGES/CONNECT_VOICE cuando falta VIEW_CHANNEL: el consumidor debe comprobar
 allowed además del permiso específico y channelType cuando corresponda.
 
-ADMINISTRATOR está en el catálogo y puede aparecer en allow/deny, pero el bypass
-y la autoridad administrativa se evalúan **solo con la base**, antes de overrides.
-Un ALLOW ADMINISTRATOR de canal no expande a todos los permisos ni habilita editar
-roles u overrides. Los consumidores no deben interpretarlo como administrador global.
+ADMINISTRATOR está en el catálogo global para roles, pero está prohibido en
+defaults y en allow/deny. El bypass del miembro requiere ese permiso desde un
+rol asignado; nunca desde defaults. El owner conserva autoridad inherente.
 
-`ChannelRolePermission` tiene PK (channelId, roleId), serverId, allow TEXT[] y
-deny TEXT[]. serverId permite FKs compuestas hacia Channel(id, serverId) y
+`ChannelRolePermission` tiene PK (channelId, roleId), serverId, channelType interno,
+allow TEXT[] y deny TEXT[]. La FK compuesta hacia Channel(id, serverId, type)
+garantiza que el tipo redundante coincida con el canal. Se conserva la FK hacia
 Role(id, serverId), ambas con cascade. Índices únicos compuestos en Channel y Role
 permiten esas FKs sin cambiar sus IDs públicos. Esto impide cruces de servidor
 incluso mediante SQL directo. CHECKs PostgreSQL validan catálogo e intersección;
 no se expresan en Prisma y se mantienen en migraciones como Role_permissions_valid.
-Al ampliar el catálogo habrá que actualizar estos CHECKs además del de Role.
+Un CHECK adicional limita los arrays según channelType. Un cambio de Channel.type
+se propaga por ON UPDATE CASCADE y se rechaza atómicamente si dejaría overrides
+incompatibles; también se protege SQL concurrente. No se usan triggers ni locks
+manuales. El cliente nunca envía channelType en el PUT.
+Al ampliar el catálogo habrá que actualizar estos CHECKs además del de Role y
+los helpers centrales. Role.permissions mantiene el catálogo global completo.
 Eliminar Role o Channel limpia sus overrides automáticamente; resetear uno no
 elimina roles, canales ni configuraciones de otras parejas.
 
@@ -871,6 +892,57 @@ sin copiar permisos y sin reescribir overrides. No hay eventos Outbox ni
 invalidación de sesiones abiertas. Categorías, usuarios específicos, @everyone,
 rol por defecto y frontend no se implementan aquí. Messaging y Voice conservan
 su integración actual y deben comprobar cada permiso relevante.
+
+### Listado agregado para administración
+
+`GET /servers/{serverId}/channels/{channelId}/permissions` requiere la misma
+autoridad owner/administrador por rol y devuelve `200`:
+
+```json
+{
+  "channelId": "uuid",
+  "channelType": "TEXT",
+  "availablePermissions": ["VIEW_CHANNEL", "SEND_MESSAGES", "MENTION_ROLES", "MENTION_EVERYONE"],
+  "data": [
+    {
+      "channelId": "uuid",
+      "roleId": "uuid",
+      "name": "Miembro",
+      "position": 0,
+      "configured": false,
+      "allow": [],
+      "deny": []
+    }
+  ]
+}
+```
+
+Incluye todos los roles del servidor, con orden actual position **DESC** e id
+**ASC**, sin prioridad jerárquica en el cálculo. Sin roles, data=[].
+configured=false significa ausencia de fila; true identifica una configuración
+explícita, incluso si ambos arrays están vacíos. No crea ni modifica datos y no
+expone el channelType redundante por rol. Permite la vista simple y la avanzada
+sin requests por cada rol. Errores Problem Details: 400/401/403/404/500; método
+no soportado, 405 con Allow: GET. Se conserva el GET individual por rol.
+
+### Limpieza histórica e integridad
+
+La migración `20261020000000_scope_channel_and_default_permissions` es posterior
+a las de menciones/defaults; no las modifica. Quita ADMINISTRATOR de defaults
+sin eliminar otros permisos. En overrides TEXT mantiene menciones; en VOICE las
+elimina. En ambos elimina ADMINISTRATOR.
+
+Convierte CONNECT_VOICE→SEND_MESSAGES en TEXT y SEND_MESSAGES→CONNECT_VOICE en
+VOICE solo si el compatible no existe en **ninguna** lista. Si ya existe, su
+estado ALLOW/DENY prevalece y se descarta el incompatible. Se conserva el estado
+de las conversiones, el orden de primera aparición y las filas vacías; se
+normalizan duplicados sin introducir intersecciones. Role.permissions,
+MembershipRole y memberships no se modifican.
+
+Esta conversión es exclusiva de datos históricos, no una equivalencia funcional
+entre permisos. Requests nuevos incompatibles se rechazan con 400. El CHECK de
+defaults prohíbe ADMINISTRATOR; las FKs compuestas y CHECKs de canal garantizan
+tipo, catálogo, disjunción y mismo servidor incluso mediante SQL directo.
 
 ## Endpoint interno de validación de menciones
 

@@ -152,6 +152,21 @@ test('server default permissions HTTP contract (CA2)', async (t) => {
     await assertProblemDetails(await request({ permissions: [] }, outsiderId), { status: 403 });
   });
 
+  await t.test(
+    'rejects ADMINISTRATOR without opening a transaction or changing defaults',
+    async () => {
+      const before = [...defaultPermissions];
+      const count = transactions;
+      for (const user of [ownerId, adminId])
+        await assertProblemDetails(
+          await request({ permissions: ['VIEW_CHANNEL', 'ADMINISTRATOR'] }, user),
+          { status: 400 },
+        );
+      assert.deepEqual(defaultPermissions, before);
+      assert.equal(transactions, count);
+    },
+  );
+
   await t.test('validates body, identity, server and methods', async () => {
     const before = transactions;
     for (const body of [

@@ -46,6 +46,7 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/categories/{categoryId}',
     '/servers/{serverId}/channels',
     '/servers/{serverId}/channels/{channelId}',
+    '/servers/{serverId}/channels/{channelId}/permissions',
     '/servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}',
     '/servers/{serverId}/invites',
     '/servers/{serverId}/invites/{invitationId}',
@@ -78,7 +79,33 @@ test('Swagger documentation is available without database access', async (t) => 
   assert.equal(spec.components.schemas.ChannelRolePermissionsInput.additionalProperties, false);
   assert.deepEqual(
     spec.components.schemas.ChannelRolePermissionsInput.properties.allow.items.enum,
-    spec.components.schemas.UpdateRolePermissions.properties.permissions.items.enum,
+    ['VIEW_CHANNEL', 'SEND_MESSAGES', 'MENTION_ROLES', 'MENTION_EVERYONE', 'CONNECT_VOICE'],
+  );
+  const aggregate = spec.paths['/servers/{serverId}/channels/{channelId}/permissions'].get;
+  assert.equal(aggregate.operationId, 'listChannelRolePermissions');
+  assert.deepEqual(aggregate.security, [{ MockUserId: [] }]);
+  assert.ok(
+    spec.components.schemas.ChannelPermissions.properties.data.items.required.includes(
+      'configured',
+    ),
+  );
+  assert.equal(aggregate.responses['405'].headers.Allow.schema.enum[0], 'GET');
+  assert.equal(
+    spec.paths['/servers/{serverId}/permissions'].put.requestBody.content['application/json'].schema
+      .$ref,
+    '#/components/schemas/UpdateDefaultPermissions',
+  );
+  assert.equal(
+    spec.components.schemas.UpdateDefaultPermissions.properties.permissions.items.enum.includes(
+      'ADMINISTRATOR',
+    ),
+    false,
+  );
+  assert.equal(
+    spec.components.schemas.DefaultPermissions.properties.permissions.items.enum.includes(
+      'ADMINISTRATOR',
+    ),
+    false,
   );
   const editPermissions = spec.paths['/servers/{serverId}/roles/{roleId}/permissions'].put;
   assert.equal(editPermissions.operationId, 'updateRolePermissions');

@@ -55,7 +55,9 @@ test('channel permissions inherit, deny then allow across every role regardless 
 });
 
 test('only owner or base ADMINISTRATOR bypass channel overrides', () => {
-  const denyAll = [{ allow: [], deny: [...ALL_PERMISSIONS] }];
+  const denyAll = [
+    { allow: [], deny: ['VIEW_CHANNEL', 'SEND_MESSAGES', 'MENTION_ROLES', 'MENTION_EVERYONE'] },
+  ];
   for (const isOwner of [true, false]) {
     assert.deepEqual(
       effectiveChannelPermissions({
@@ -66,15 +68,6 @@ test('only owner or base ADMINISTRATOR bypass channel overrides', () => {
       ALL_PERMISSIONS,
     );
   }
-  // An override may mention ADMINISTRATOR, but it cannot trigger a second bypass.
-  assert.deepEqual(
-    effectiveChannelPermissions({
-      isOwner: false,
-      basePermissions: ['SEND_MESSAGES'],
-      channelRolePermissions: [{ allow: ['ADMINISTRATOR'], deny: ['SEND_MESSAGES'] }],
-    }),
-    ['ADMINISTRATOR'],
-  );
 });
 
 test('channel permission parser validates catalog, normalizes duplicates and rejects overlap', () => {

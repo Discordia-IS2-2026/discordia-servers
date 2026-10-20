@@ -5,7 +5,11 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import { createApp } from '../../src/app.js';
 import { prisma } from '../../src/infra/database/prisma.js';
-import { ALL_PERMISSIONS } from '../../src/modules/roles/permissions.js';
+import {
+  ALL_PERMISSIONS,
+  VALID_DEFAULT_PERMISSIONS,
+  permissionsForChannelType,
+} from '../../src/modules/roles/permissions.js';
 import { assertProblemDetails } from '../helpers/problem-details.js';
 
 test('channel role permissions against PostgreSQL', async (t) => {
@@ -130,8 +134,8 @@ test('channel role permissions against PostgreSQL', async (t) => {
   await t.test(
     'DENY removes base permissions, ALLOW adds them and other channels stay unchanged',
     async () => {
-      await put(roleA.id, ['CONNECT_VOICE'], ['SEND_MESSAGES']);
-      await expect(['CONNECT_VOICE', 'VIEW_CHANNEL']);
+      await put(roleA.id, [], ['SEND_MESSAGES']);
+      await expect(['VIEW_CHANNEL']);
       await expect(['SEND_MESSAGES', 'VIEW_CHANNEL'], userId, voice);
       await put(roleA.id, [], ['VIEW_CHANNEL']);
       await expect(['SEND_MESSAGES']);
@@ -141,10 +145,154 @@ test('channel role permissions against PostgreSQL', async (t) => {
       await reset();
     },
   );
+  await t.test(
+    'server defaults and TEXT mentions participate in effective permissions without granting administration',
+    async () => {
+      const defaultsUrl = `${base}/servers/${serverId}/permissions`;
+      const writeDefaults = (permissions: readonly string[], actor = ownerId) =>
+        fetch(defaultsUrl, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json', 'x-user-id': actor },
+          body: JSON.stringify({ permissions }),
+        });
+      assert.equal((await writeDefaults(VALID_DEFAULT_PERMISSIONS)).status, 200);
+      const defaults = [...VALID_DEFAULT_PERMISSIONS].sort();
+      await expect(defaults, noRolesId);
+      await expect([], randomUUID());
+      await expect(ALL_PERMISSIONS, ownerId);
+      await expect(ALL_PERMISSIONS, adminId);
+      await put(roleA.id, [], ['SEND_MESSAGES', 'MENTION_ROLES']);
+      await expect(['CONNECT_VOICE', 'MENTION_EVERYONE', 'VIEW_CHANNEL']);
+      await put(roleB.id, ['SEND_MESSAGES'], []);
+      await expect(['CONNECT_VOICE', 'MENTION_EVERYONE', 'SEND_MESSAGES', 'VIEW_CHANNEL']);
+      await expect(defaults, noRolesId);
+      for (const actor of [userId, noRolesId, randomUUID()]) {
+        await assertProblemDetails(await writeDefaults([], actor), { status: 403 });
+        await assertProblemDetails(await request('PUT', roleA.id, { allow: [], deny: [] }, actor), {
+          status: 403,
+        });
+      }
+      await assertProblemDetails(await writeDefaults(['ADMINISTRATOR']), { status: 400 });
+      assert.deepEqual(
+        (await prisma.server.findUniqueOrThrow({ where: { id: serverId } })).defaultPermissions,
+        defaults,
+      );
+      await assert.rejects(
+        prisma.server.update({
+          where: { id: serverId },
+          data: { defaultPermissions: ['VIEW_CHANNEL', 'ADMINISTRATOR'] },
+        }),
+      );
+      assert.equal((await writeDefaults([], adminId)).status, 200);
+      await reset();
+    },
+  );
+  await t.test(
+    'typed PUT accepts correct scopes and preserves stored data on rejection',
+    async () => {
+      for (const channel of [text, voice]) {
+        const valid = permissionsForChannelType(channel.type);
+        for (const field of ['allow', 'deny'])
+          assert.equal(
+            (
+              await request(
+                'PUT',
+                roleA.id,
+                { allow: [], deny: [], [field]: [...valid, valid[0]] },
+                ownerId,
+                channel.id,
+              )
+            ).status,
+            200,
+          );
+        const before = await prisma.channelRolePermission.findMany({
+          where: { serverId },
+          orderBy: [{ channelId: 'asc' }, { roleId: 'asc' }],
+        });
+        for (const permission of ALL_PERMISSIONS.filter(
+          (permission) => !valid.includes(permission),
+        )) {
+          for (const field of ['allow', 'deny'])
+            await assertProblemDetails(
+              await request(
+                'PUT',
+                roleA.id,
+                { allow: [], deny: [], [field]: [permission] },
+                ownerId,
+                channel.id,
+              ),
+              { status: 400 },
+            );
+        }
+        assert.deepEqual(
+          await prisma.channelRolePermission.findMany({
+            where: { serverId },
+            orderBy: [{ channelId: 'asc' }, { roleId: 'asc' }],
+          }),
+          before,
+        );
+      }
+      await reset();
+    },
+  );
+  await t.test(
+    'aggregate GET includes all and only server roles in position DESC/id ASC order',
+    async () => {
+      const tied = await prisma.role.create({ data: { serverId, name: 'Tie', position: 1 } });
+      const url = `${base}/servers/${serverId}/channels/${text.id}/permissions`;
+      const list = (actor = ownerId, target = url) =>
+        fetch(target, { headers: { 'x-user-id': actor } });
+      await put(roleA.id, [], []);
+      const response = await list(adminId);
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      const ordered = [roleA, roleB, adminRole, tied].sort(
+        (a, b) => b.position - a.position || a.id.localeCompare(b.id),
+      );
+      assert.deepEqual(body, {
+        channelId: text.id,
+        channelType: 'TEXT',
+        availablePermissions: permissionsForChannelType('TEXT'),
+        data: ordered.map((role) => ({
+          channelId: text.id,
+          roleId: role.id,
+          name: role.name,
+          position: role.position,
+          configured: role.id === roleA.id,
+          allow: [],
+          deny: [],
+        })),
+      });
+      assert.equal(await prisma.channelRolePermission.count({ where: { serverId } }), 1);
+      const voiceList = await list(
+        ownerId,
+        `${base}/servers/${serverId}/channels/${voice.id}/permissions`,
+      );
+      const voiceBody = await voiceList.json();
+      assert.equal(voiceBody.channelType, 'VOICE');
+      assert.deepEqual(voiceBody.availablePermissions, ['VIEW_CHANNEL', 'CONNECT_VOICE']);
+      assert.ok(voiceBody.data.every((row: { configured: boolean }) => !row.configured));
+      await assertProblemDetails(await list(userId), { status: 403 });
+      await assertProblemDetails(
+        await list(
+          ownerId,
+          `${base}/servers/${serverId}/channels/${foreignChannel.id}/permissions`,
+        ),
+        { status: 404 },
+      );
+      // A server with no roles is represented by an empty list, not a missing resource.
+      await prisma.role.delete({ where: { id: foreignRole.id } });
+      const emptyUrl = `${base}/servers/${foreignServerId}/channels/${foreignChannel.id}/permissions`;
+      assert.deepEqual((await (await list(ownerId, emptyUrl)).json()).data, []);
+      await prisma.role.create({ data: foreignRole });
+      await prisma.role.delete({ where: { id: tied.id } });
+      await reset();
+    },
+  );
   await t.test('all DENY apply before all ALLOW across assigned roles', async () => {
-    await put(roleA.id, ['CONNECT_VOICE'], ['SEND_MESSAGES']);
+    await put(roleA.id, [], ['SEND_MESSAGES']);
     await put(roleB.id, ['SEND_MESSAGES'], []);
-    await expect(['CONNECT_VOICE', 'SEND_MESSAGES', 'VIEW_CHANNEL']);
+    await expect(['SEND_MESSAGES', 'VIEW_CHANNEL']);
     await put(roleA.id, [], ['SEND_MESSAGES']);
     await put(roleB.id, [], ['SEND_MESSAGES', 'VIEW_CHANNEL']);
     await expect([]);
@@ -153,29 +301,38 @@ test('channel role permissions against PostgreSQL', async (t) => {
   await t.test(
     'owner and base ADMINISTRATOR bypass every deny and may configure overrides',
     async () => {
-      await put(roleA.id, [], ALL_PERMISSIONS, adminId);
-      await put(adminRole.id, [], ALL_PERMISSIONS);
+      await put(
+        roleA.id,
+        [],
+        ['VIEW_CHANNEL', 'SEND_MESSAGES', 'MENTION_ROLES', 'MENTION_EVERYONE'],
+        adminId,
+      );
+      await put(
+        adminRole.id,
+        [],
+        ['VIEW_CHANNEL', 'SEND_MESSAGES', 'MENTION_ROLES', 'MENTION_EVERYONE'],
+      );
       await expect(ALL_PERMISSIONS, ownerId);
       await expect(ALL_PERMISSIONS, adminId);
       await expect([], userId);
       await reset();
     },
   );
-  await t.test(
-    'channel ALLOW ADMINISTRATOR never creates a base administrator or bypass',
-    async () => {
-      await put(roleA.id, ['ADMINISTRATOR'], ['VIEW_CHANNEL']);
-      await expect(['ADMINISTRATOR', 'SEND_MESSAGES']);
-      await assertProblemDetails(await request('PUT', roleB.id, { allow: [], deny: [] }, userId), {
-        status: 403,
-      });
-      await reset();
-    },
-  );
+  await t.test('channel ADMINISTRATOR is rejected and cannot create an administrator', async () => {
+    await assertProblemDetails(
+      await request('PUT', roleA.id, { allow: ['ADMINISTRATOR'], deny: ['VIEW_CHANNEL'] }),
+      { status: 400 },
+    );
+    await expect(['SEND_MESSAGES', 'VIEW_CHANNEL']);
+    await assertProblemDetails(await request('PUT', roleB.id, { allow: [], deny: [] }, userId), {
+      status: 403,
+    });
+    await reset();
+  });
   await t.test(
     'PUT replaces one configuration and idempotent DELETE restores inheritance',
     async () => {
-      await put(roleA.id, ['CONNECT_VOICE'], ['SEND_MESSAGES']);
+      await put(roleA.id, [], ['SEND_MESSAGES']);
       await put(roleA.id, [], ['VIEW_CHANNEL']);
       assert.equal(
         await prisma.channelRolePermission.count({
@@ -230,7 +387,7 @@ test('channel role permissions against PostgreSQL', async (t) => {
   await t.test(
     'base edits and assignment changes affect the next check without rewriting overrides',
     async () => {
-      await put(roleA.id, ['CONNECT_VOICE'], []);
+      await put(roleA.id, ['SEND_MESSAGES'], []);
       const before = await prisma.channelRolePermission.findMany({ where: { serverId } });
       const edit = await fetch(`${base}/servers/${serverId}/roles/${roleA.id}/permissions`, {
         method: 'PUT',
@@ -238,7 +395,7 @@ test('channel role permissions against PostgreSQL', async (t) => {
         body: JSON.stringify({ permissions: ['VIEW_CHANNEL'] }),
       });
       assert.equal(edit.status, 200);
-      await expect(['CONNECT_VOICE', 'VIEW_CHANNEL']);
+      await expect(['SEND_MESSAGES', 'VIEW_CHANNEL']);
       const assignmentUrl = `${base}/servers/${serverId}/members/${member.id}/roles/${roleA.id}`;
       assert.equal(
         (await fetch(assignmentUrl, { method: 'DELETE', headers: { 'x-user-id': ownerId } }))
@@ -250,7 +407,7 @@ test('channel role permissions against PostgreSQL', async (t) => {
         (await fetch(assignmentUrl, { method: 'PUT', headers: { 'x-user-id': ownerId } })).status,
         204,
       );
-      await expect(['CONNECT_VOICE', 'VIEW_CHANNEL']);
+      await expect(['SEND_MESSAGES', 'VIEW_CHANNEL']);
       assert.deepEqual(
         await prisma.channelRolePermission.findMany({ where: { serverId } }),
         before,
@@ -264,6 +421,7 @@ test('channel role permissions against PostgreSQL', async (t) => {
       const data = {
         serverId,
         channelId: text.id,
+        channelType: 'TEXT' as const,
         roleId: roleA.id,
         allow: [] as string[],
         deny: [] as string[],
