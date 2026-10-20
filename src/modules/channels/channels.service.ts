@@ -1,9 +1,15 @@
-import { effectivePermissions } from '../roles/effective-permissions.js';
+import { effectivePermissions, hasAdministratorRole } from '../roles/effective-permissions.js';
 import { effectiveChannelPermissions } from '../roles/effective-channel-permissions.js';
-import { PERMISSION_ADMINISTRATOR, PERMISSION_VIEW_CHANNEL } from '../roles/permissions.js';
+import {
+  PERMISSION_ADMINISTRATOR,
+  PERMISSION_VIEW_CHANNEL,
+  areChannelPermissionsCompatible,
+  permissionsForChannelType,
+} from '../roles/permissions.js';
 import type {
   ChannelRolePermissionsInput,
   ChannelRolePermissionsResponseDto,
+  ChannelPermissionsResponseDto,
 } from './dtos/channel-role-permissions.dto.js';
 import { channelDeletedEvent } from '../outbox/deletion-events.js';
 import { serverOrderUpdatedEvent } from '../outbox/server-order-events.js';
@@ -30,26 +36,54 @@ export class ChannelsService {
     serverId: string,
     userId: string,
     channelId: string,
-    roleId: string,
-  ): Promise<void> {
+    roleId?: string,
+  ) {
     const server = await repository.findServer(serverId);
     if (!server) throw new NotFoundError('server not found');
     if (server.ownerId !== userId) {
       const membership = await repository.findMembershipWithRoles(serverId, userId);
-      const base = effectivePermissions({
-        isOwner: false,
-        roles: membership?.roles.map(({ role }) => role) ?? [],
-        serverDefaults: server.defaultPermissions,
-      });
-      if (!base.includes(PERMISSION_ADMINISTRATOR))
+      if (!membership || !hasAdministratorRole(membership.roles.map(({ role }) => role)))
         throw new ForbiddenError(
           'only the server owner or an administrator can manage channel permissions',
         );
     }
     const channel = await repository.findChannel(channelId);
     if (!channel || channel.serverId !== serverId) throw new NotFoundError('channel not found');
-    const role = await repository.findRole(roleId);
-    if (!role || role.serverId !== serverId) throw new NotFoundError('role not found');
+    if (roleId !== undefined) {
+      const role = await repository.findRole(roleId);
+      if (!role || role.serverId !== serverId) throw new NotFoundError('role not found');
+    }
+    return channel;
+  }
+
+  listRolePermissions(
+    serverId: string,
+    channelId: string,
+    userId: string,
+  ): Promise<ChannelPermissionsResponseDto> {
+    return this.repository.transaction(async (repository) => {
+      const channel = await this.requirePermissionAdministration(
+        repository,
+        serverId,
+        userId,
+        channelId,
+      );
+      const roles = await repository.listRolesWithChannelPermissions(serverId, channelId);
+      return {
+        channelId,
+        channelType: channel.type,
+        availablePermissions: permissionsForChannelType(channel.type),
+        data: roles.map((role) => ({
+          channelId,
+          roleId: role.id,
+          name: role.name,
+          position: role.position,
+          configured: role.channelPermissions.length > 0,
+          allow: role.channelPermissions[0]?.allow ?? [],
+          deny: role.channelPermissions[0]?.deny ?? [],
+        })),
+      };
+    });
   }
 
   getRolePermissions(
@@ -73,12 +107,23 @@ export class ChannelsService {
     input: ChannelRolePermissionsInput,
   ): Promise<ChannelRolePermissionsResponseDto> {
     return this.repository.transaction(async (repository) => {
-      await this.requirePermissionAdministration(repository, serverId, userId, channelId, roleId);
+      const channel = await this.requirePermissionAdministration(
+        repository,
+        serverId,
+        userId,
+        channelId,
+        roleId,
+      );
+      if (!areChannelPermissionsCompatible(channel.type, [...input.allow, ...input.deny]))
+        throw new BadRequestError(
+          `allow and deny may only contain ${permissionsForChannelType(channel.type).join(', ')} for ${channel.type} channels`,
+        );
       const override = await repository.putRolePermissionOverride(
         channelId,
         roleId,
         serverId,
         input,
+        channel.type,
       );
       return { channelId, roleId, allow: override.allow, deny: override.deny };
     });

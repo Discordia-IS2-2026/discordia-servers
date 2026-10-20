@@ -30,3 +30,33 @@ export const DEFAULT_MEMBER_PERMISSIONS: readonly Permission[] = Object.freeze([
 
 export const isPermission = (value: unknown): value is Permission =>
   typeof value === 'string' && VALID_PERMISSIONS.some((permission) => permission === value);
+
+export const VALID_DEFAULT_PERMISSIONS = Object.freeze(
+  VALID_PERMISSIONS.filter((permission) => permission !== PERMISSION_ADMINISTRATOR),
+);
+
+export const isDefaultPermission = (
+  value: unknown,
+): value is (typeof VALID_DEFAULT_PERMISSIONS)[number] =>
+  isPermission(value) && value !== PERMISSION_ADMINISTRATOR;
+
+const CHANNEL_PERMISSIONS = Object.freeze({
+  TEXT: Object.freeze([
+    PERMISSION_VIEW_CHANNEL,
+    PERMISSION_SEND_MESSAGES,
+    PERMISSION_MENTION_ROLES,
+    PERMISSION_MENTION_EVERYONE,
+  ] as const),
+  VOICE: Object.freeze([PERMISSION_VIEW_CHANNEL, PERMISSION_CONNECT_VOICE] as const),
+});
+
+export const permissionsForChannelType = (type: 'TEXT' | 'VOICE'): readonly Permission[] =>
+  CHANNEL_PERMISSIONS[type];
+
+export const areChannelPermissionsCompatible = (
+  type: 'TEXT' | 'VOICE',
+  permissions: readonly string[],
+): boolean =>
+  permissions.every((permission) =>
+    permissionsForChannelType(type).some((applicable) => applicable === permission),
+  );

@@ -11,6 +11,22 @@ import { parseUpdateChannel } from './dtos/update-channel.dto.js';
 export class ChannelsController {
   constructor(private readonly service: ChannelsService) {}
 
+  async listRolePermissions(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+    channelId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'GET') throw new MethodNotAllowedError(['GET']);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    if (!isUuid(channelId)) throw new BadRequestError('channelId must be a UUID');
+    sendJson(
+      res,
+      200,
+      await this.service.listRolePermissions(serverId, channelId, getUserId(req.headers)),
+    );
+  }
+
   async rolePermissions(
     req: IncomingMessage,
     res: ServerResponse,

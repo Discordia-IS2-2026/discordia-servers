@@ -116,6 +116,18 @@ export const createApp = (
         return;
       }
 
+      const channelPermissionsRoute =
+        /^\/servers\/([^/]+)\/channels\/([^/]+)\/permissions\/?$/.exec(pathname);
+      if (channelPermissionsRoute) {
+        await channelsController.listRolePermissions(
+          req,
+          res,
+          channelPermissionsRoute[1],
+          channelPermissionsRoute[2],
+        );
+        return;
+      }
+
       const channelRolePermissionsRoute =
         /^\/servers\/([^/]+)\/channels\/([^/]+)\/permissions\/roles\/([^/]+)\/?$/.exec(pathname);
       if (channelRolePermissionsRoute) {

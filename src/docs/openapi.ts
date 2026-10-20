@@ -1,7 +1,11 @@
 import { SERVER_NAME_MAX_LENGTH } from '../modules/servers/servers.constants.js';
 import { MAX_BAN_REASON_LENGTH } from '../modules/bans/dtos/create-ban.dto.js';
 import { DEFAULT_BANS_LIMIT, MAX_BANS_LIMIT } from '../modules/bans/dtos/list-bans.dto.js';
-import { VALID_PERMISSIONS } from '../modules/roles/permissions.js';
+import {
+  VALID_PERMISSIONS,
+  VALID_DEFAULT_PERMISSIONS,
+  permissionsForChannelType,
+} from '../modules/roles/permissions.js';
 import {
   DEFAULT_MEMBERS_LIMIT,
   MAX_MEMBERS_LIMIT,
@@ -19,6 +23,10 @@ const errorResponse = (description: string) => ({
     'application/problem+json': { schema: { $ref: '#/components/schemas/ProblemDetails' } },
   },
 });
+
+const configurableChannelPermissions = [
+  ...new Set([...permissionsForChannelType('TEXT'), ...permissionsForChannelType('VOICE')]),
+];
 
 const channelPermissionErrors = {
   '400': errorResponse('UUID o configuración inválida'),
@@ -66,6 +74,35 @@ export const openapi = {
     { name: 'Staff' },
   ],
   paths: {
+    '/servers/{serverId}/channels/{channelId}/permissions': {
+      get: {
+        tags: ['Canales'],
+        operationId: 'listChannelRolePermissions',
+        summary: 'Listar todos los roles y su configuración en el canal',
+        description:
+          'Owner o miembro real con ADMINISTRATOR por roles asignados. Orden position DESC e id ASC. Incluye roles sin override (configured=false) y configuraciones explícitas vacías (configured=true). availablePermissions informa los permisos configurables para channelType. No escribe datos.',
+        security: [{ MockUserId: [] }],
+        parameters: ['serverId', 'channelId'].map((name) => ({
+          name,
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        })),
+        responses: {
+          ...channelPermissionErrors,
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '200': {
+            description: 'Roles y configuraciones explícitas o heredadas',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/ChannelPermissions' } },
+            },
+          },
+        },
+      },
+    },
     '/servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}': {
       parameters: ['serverId', 'channelId', 'roleId'].map((name) => ({
         name,
@@ -97,7 +134,7 @@ export const openapi = {
         operationId: 'putChannelRolePermissions',
         summary: 'Reemplazar override de rol en un canal',
         description:
-          'Owner o ADMINISTRATOR base. Reemplaza allow y deny; ambos arrays son obligatorios, aceptan vacío y normalizan duplicados. Un permiso no puede estar en ambos. DENY se aplica primero y ALLOW después entre todos los roles asignados. Owner/ADMINISTRATOR base hacen bypass.',
+          'Owner o miembro real con ADMINISTRATOR por rol asignado. TEXT admite VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES y MENTION_EVERYONE; VOICE admite VIEW_CHANNEL y CONNECT_VOICE. ADMINISTRATOR nunca es un override. Requests incompatibles devuelven 400, sin conversión. Reemplaza ambos arrays, acepta vacío, normaliza duplicados y rechaza intersección. DENY primero y ALLOW después: ALLOW gana sin prioridad jerárquica. Owner/ADMINISTRATOR por rol hacen bypass.',
         security: [{ MockUserId: [] }],
         requestBody: {
           required: true,
@@ -411,12 +448,14 @@ export const openapi = {
         operationId: 'updateDefaultPermissions',
         summary: 'Reemplazar los permisos por defecto de los miembros (CA2)',
         description:
-          'Owner o miembro con ADMINISTRATOR en sus permisos base. Reemplaza el conjunto completo; [] es válido y deja sin permisos a los miembros sin rol. Se valida contra el catálogo VALID_PERMISSIONS. Es el mecanismo por el que un moderador quita MENTION_ROLES a los miembros que no lo tengan por un rol.',
+          'Owner o miembro real con ADMINISTRATOR por rol asignado. Reemplaza el conjunto completo; [] es válido y deja sin permisos a los miembros sin rol. Permite todo el catálogo excepto ADMINISTRATOR (400). Los defaults no conceden autoridad administrativa. Conserva MENTION_ROLES y MENTION_EVERYONE como capacidades configurables del servidor.',
         security: [{ MockUserId: [] }],
         requestBody: {
           required: true,
           content: {
-            'application/json': { schema: { $ref: '#/components/schemas/UpdateRolePermissions' } },
+            'application/json': {
+              schema: { $ref: '#/components/schemas/UpdateDefaultPermissions' },
+            },
           },
         },
         responses: {
@@ -618,7 +657,7 @@ export const openapi = {
         operationId: 'checkChannelMembership',
         summary: 'Comprobar acceso de un usuario a un canal',
         description:
-          'Consulta interna: permisos base de roles, luego overrides de esos roles para este canal. Se aplican todos los DENY y después todos los ALLOW: ALLOW gana. Owner o ADMINISTRATOR base obtiene todo el catálogo sin overrides. Sin roles o Membership devuelve []. allowed equivale a VIEW_CHANNEL aunque existan otros permisos. serverId/channelType se conservan y no filtran permisos por TEXT/VOICE. Consumidores deben comprobar allowed y el permiso específico. No invalida sesiones. Ruta solo interna; userId es el sujeto consultado.',
+          'Consulta interna: defaults del servidor unidos a permisos de roles, luego overrides para este canal. DENY primero y ALLOW después: ALLOW gana, sin prioridad jerárquica. Owner o ADMINISTRATOR por rol asignado recibe todo el catálogo sin overrides. Un miembro sin roles hereda los defaults; sin Membership devuelve [] salvo owner. allowed equivale a VIEW_CHANNEL. Los permisos base siguen siendo globales, no se filtran por TEXT/VOICE; solo se restringe la configuración de overrides. Consumidores deben comprobar allowed, permiso específico y channelType. No invalida sesiones.',
         security: [],
         parameters: [
           {
@@ -1762,10 +1801,10 @@ export const openapi = {
         additionalProperties: false,
         required: ['allow', 'deny'],
         description:
-          'No se permite intersección entre allow y deny; duplicados se normalizan y ordenan.',
+          'TEXT: VIEW_CHANNEL/SEND_MESSAGES/MENTION_ROLES/MENTION_EVERYONE. VOICE: VIEW_CHANNEL/CONNECT_VOICE. ADMINISTRATOR prohibido. Sin intersección; duplicados normalizados. Incompatibles: 400 sin conversión histórica.',
         properties: {
-          allow: { type: 'array', items: { type: 'string', enum: [...VALID_PERMISSIONS] } },
-          deny: { type: 'array', items: { type: 'string', enum: [...VALID_PERMISSIONS] } },
+          allow: { type: 'array', items: { type: 'string', enum: configurableChannelPermissions } },
+          deny: { type: 'array', items: { type: 'string', enum: configurableChannelPermissions } },
         },
       },
       ChannelRolePermissions: {
@@ -1775,8 +1814,57 @@ export const openapi = {
         properties: {
           channelId: { type: 'string', format: 'uuid' },
           roleId: { type: 'string', format: 'uuid' },
-          allow: { type: 'array', items: { type: 'string', enum: [...VALID_PERMISSIONS] } },
-          deny: { type: 'array', items: { type: 'string', enum: [...VALID_PERMISSIONS] } },
+          allow: { type: 'array', items: { type: 'string', enum: configurableChannelPermissions } },
+          deny: { type: 'array', items: { type: 'string', enum: configurableChannelPermissions } },
+        },
+      },
+      ChannelPermissions: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['channelId', 'channelType', 'availablePermissions', 'data'],
+        properties: {
+          channelId: { type: 'string', format: 'uuid' },
+          channelType: { type: 'string', enum: ['TEXT', 'VOICE'] },
+          availablePermissions: {
+            type: 'array',
+            items: { type: 'string', enum: configurableChannelPermissions },
+          },
+          data: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['channelId', 'roleId', 'name', 'position', 'configured', 'allow', 'deny'],
+              properties: {
+                channelId: { type: 'string', format: 'uuid' },
+                roleId: { type: 'string', format: 'uuid' },
+                name: { type: 'string' },
+                position: { type: 'integer' },
+                configured: { type: 'boolean' },
+                allow: {
+                  type: 'array',
+                  items: { type: 'string', enum: configurableChannelPermissions },
+                },
+                deny: {
+                  type: 'array',
+                  items: { type: 'string', enum: configurableChannelPermissions },
+                },
+              },
+            },
+          },
+        },
+      },
+      UpdateDefaultPermissions: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['permissions'],
+        properties: {
+          permissions: {
+            type: 'array',
+            items: { type: 'string', enum: [...VALID_DEFAULT_PERMISSIONS] },
+            description:
+              'Reemplazo completo; vacío válido, duplicados normalizados. ADMINISTRATOR no es un default.',
+          },
         },
       },
       UpdateRolePermissions: {
@@ -1800,7 +1888,7 @@ export const openapi = {
           serverId: { type: 'string', format: 'uuid' },
           permissions: {
             type: 'array',
-            items: { type: 'string', enum: [...VALID_PERMISSIONS] },
+            items: { type: 'string', enum: [...VALID_DEFAULT_PERMISSIONS] },
             description:
               'Permisos que todo miembro del servidor tiene sin rol. Inicialmente ["VIEW_CHANNEL", "SEND_MESSAGES", "CONNECT_VOICE", "MENTION_ROLES"].',
           },

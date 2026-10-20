@@ -29,6 +29,19 @@ export class ChannelsTransactionRepository {
     return this.tx.role.findUnique({ where: { id: roleId } });
   }
 
+  listRolesWithChannelPermissions(serverId: string, channelId: string) {
+    return this.tx.role.findMany({
+      where: { serverId },
+      orderBy: [{ position: 'desc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        name: true,
+        position: true,
+        channelPermissions: { where: { serverId, channelId }, select: { allow: true, deny: true } },
+      },
+    });
+  }
+
   findChannelRolePermissions(channelId: string, serverId: string, roleIds: readonly string[]) {
     return this.tx.channelRolePermission.findMany({
       where: { channelId, serverId, roleId: { in: [...roleIds] } },
@@ -47,10 +60,11 @@ export class ChannelsTransactionRepository {
     roleId: string,
     serverId: string,
     input: { allow: string[]; deny: string[] },
+    channelType: 'TEXT' | 'VOICE',
   ) {
     return this.tx.channelRolePermission.upsert({
       where: { channelId_roleId: { channelId, roleId } },
-      create: { channelId, roleId, serverId, ...input },
+      create: { channelId, roleId, serverId, channelType, ...input },
       update: input,
     });
   }

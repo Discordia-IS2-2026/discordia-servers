@@ -1,12 +1,12 @@
 import { ConflictError, ForbiddenError, NotFoundError } from '../../http/errors.js';
 import type { CreateRoleInput } from './dtos/create-role.dto.js';
 import type { DefaultPermissionsResponseDto } from './dtos/default-permissions.dto.js';
+import { validateDefaultPermissions } from './dtos/default-permissions.dto.js';
 import { toRoleResponse, type RoleResponseDto } from './dtos/role-response.dto.js';
 import type { RolesRepository, RolesTransactionRepository } from './roles.repository.js';
 import type { UpdateRolePermissionsInput } from './dtos/update-role-permissions.dto.js';
 import { ALL_PERMISSIONS, PERMISSION_ADMINISTRATOR } from './permissions.js';
-import { effectivePermissions } from './effective-permissions.js';
-import { unionRolePermissions } from './role-permissions.js';
+import { effectivePermissions, hasAdministratorRole } from './effective-permissions.js';
 
 // Initial permissions on newly created roles; this does not define a server default role.
 export const DEFAULT_ROLE_PERMISSIONS: readonly string[] = Object.freeze([]);
@@ -39,8 +39,7 @@ export class RolesService {
         throw new ForbiddenError('only server members can view the default permissions');
       }
       const actorRoles = membership?.roles.map(({ role }) => role) ?? [];
-      const isAdministrator =
-        membership !== null && unionRolePermissions(actorRoles).includes(PERMISSION_ADMINISTRATOR);
+      const isAdministrator = membership !== null && hasAdministratorRole(actorRoles);
       return {
         serverId,
         permissions: server.defaultPermissions,
@@ -63,6 +62,7 @@ export class RolesService {
     userId: string,
     input: UpdateRolePermissionsInput,
   ): Promise<DefaultPermissionsResponseDto> {
+    validateDefaultPermissions(input.permissions);
     return this.repository.transaction(async (repository) => {
       await this.requireAdministration(
         repository,
@@ -82,8 +82,8 @@ export class RolesService {
   }
 
   /**
-   * Autoriza al owner o a un miembro con ADMINISTRATOR en sus permisos base y
-   * devuelve los roles del actor ([] si es owner). `action` completa el mensaje
+   * Autoriza al owner o a un miembro real con ADMINISTRATOR por rol asignado y
+   * devuelve los roles del actor, incluido el owner. `action` completa el mensaje
    * de error (p. ej. "edit role permissions").
    */
   private async requireAdministration(
@@ -99,10 +99,7 @@ export class RolesService {
     // "no quitarse ADMINISTRATOR del rol propio" de updatePermissions depende de ellos.
     const membership = await repository.findMemberRoles(serverId, userId);
     const actorRoles = membership?.roles.map(({ role }) => role) ?? [];
-    if (
-      server.ownerId !== userId &&
-      !unionRolePermissions(actorRoles).includes(PERMISSION_ADMINISTRATOR)
-    ) {
+    if (server.ownerId !== userId && (!membership || !hasAdministratorRole(actorRoles))) {
       throw new ForbiddenError(`only the server owner or an administrator can ${action}`);
     }
     return actorRoles;

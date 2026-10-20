@@ -139,17 +139,20 @@ model Channel {
   category Category? @relation(fields: [categoryId], references: [id])
   rolePermissions ChannelRolePermission[]
 
-  @@unique([id, serverId])
+  @@unique([id, serverId]) // Legacy, retained because of compatibility with the old schema
+  @@unique([id, serverId, type])
 }
 
 model ChannelRolePermission {
   channelId String
   roleId    String
   serverId  String
+  // Internal FK discriminator; never supplied by the HTTP client.
+  channelType ChannelType
   allow     String[] @default([])
   deny      String[] @default([])
 
-  channel Channel @relation(fields: [channelId, serverId], references: [id, serverId], onDelete: Cascade)
+  channel Channel @relation(fields: [channelId, serverId, channelType], references: [id, serverId, type], onDelete: Cascade, onUpdate: Cascade)
   role Role @relation(fields: [roleId, serverId], references: [id, serverId], onDelete: Cascade)
 
   @@id([channelId, roleId])

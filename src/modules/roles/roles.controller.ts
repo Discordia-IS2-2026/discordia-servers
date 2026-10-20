@@ -3,6 +3,7 @@ import { BadRequestError, MethodNotAllowedError } from '../../http/errors.js';
 import { getUserId, isUuid } from '../../http/identity.js';
 import { readJson, sendJson } from '../../http/json.js';
 import { parseCreateRole } from './dtos/create-role.dto.js';
+import { parseDefaultPermissions } from './dtos/default-permissions.dto.js';
 import { parseUpdateRolePermissions } from './dtos/update-role-permissions.dto.js';
 import type { RolesService } from './roles.service.js';
 
@@ -41,7 +42,7 @@ export class RolesController {
         : await this.service.updateDefaultPermissions(
             serverId,
             userId,
-            parseUpdateRolePermissions(await readJson(req)),
+            parseDefaultPermissions(await readJson(req)),
           );
     sendJson(res, 200, result);
   }
