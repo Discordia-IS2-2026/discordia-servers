@@ -86,6 +86,14 @@ permisos seleccionables/obligatorios y slots de reordenamiento; asignación sigu
 necesitando validación del destinatario. Es lectura privada sin caché, con consultas
 acotadas dentro de una transacción, sin escrituras, eventos ni nuevo schema.
 
+El menú de un miembro consulta
+`GET /servers/{serverId}/members/{membershipId}/roles`. Incluye todos los roles
+ordenados, estado `assigned` y capacidades `canAssign`/`canRemove` para ese
+destinatario, con códigos estables de indisponibilidad. Reutiliza la evaluación
+de asignaciones de PUT/DELETE y las lecturas del módulo Roles, sin N+1, escrituras
+ni migraciones. Owner y miembros pueden consultar; solo actores autorizados
+reciben acciones habilitadas. No sustituye la revalidación de las mutaciones.
+
 - Contrato de servidores: [servers-api.md](contracts/servers-api.md)
 - Contrato de canales: [channels-api.md](contracts/channels-api.md)
 - Swagger UI: [swagger.md](swagger.md)

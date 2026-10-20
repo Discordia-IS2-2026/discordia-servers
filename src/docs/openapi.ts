@@ -295,6 +295,44 @@ export const openapi = {
         },
       },
     },
+    '/servers/{serverId}/members/{membershipId}/roles': {
+      get: {
+        tags: ['Roles'],
+        operationId: 'getMemberRoles',
+        summary: 'Consultar roles asignados y capacidades para un destinatario concreto',
+        description:
+          'Owner o miembro real. Todos los roles del servidor, position DESC/id ASC. Capacidades orientativas evaluadas con la misma política que PUT/DELETE; las mutaciones revalidan en su transacción. Razones: primero falta de gestión, destinatario protegido, jerarquía del rol y permisos fuera de alcance; luego estado ya asignado/no asignado. Un estado sin cambios deshabilita la acción en UI pero PUT/DELETE siguen siendo idempotentes. No modifica asignaciones ni genera eventos.',
+        security: [{ MockUserId: [] }],
+        parameters: ['serverId', 'membershipId'].map((name) => ({
+          name,
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        })),
+        responses: {
+          '200': {
+            description: 'Contexto de asignaciones del miembro',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/MemberRolesContext' },
+              },
+            },
+          },
+          '400': errorResponse('serverId o membershipId debe ser UUID'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Actor ajeno al servidor, salvo owner'),
+          '404': errorResponse('Servidor o membership inexistente; incluye membership ajena'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/servers/{serverId}/members/{membershipId}/roles/{roleId}': {
       parameters: ['serverId', 'membershipId', 'roleId'].map((name) => ({
         name,
@@ -1984,6 +2022,59 @@ export const openapi = {
             items: { type: 'string', enum: [...VALID_PERMISSIONS] },
             description:
               'Permisos efectivos del actor: defaults más los de sus roles (todo el catálogo para owner/ADMINISTRATOR). La UI ofrece @everyone en el autocompletado si incluye MENTION_EVERYONE.',
+          },
+        },
+      },
+      MemberRoleUnavailableReason: {
+        type: 'string',
+        nullable: true,
+        enum: [
+          'MISSING_MANAGE_ROLES_PERMISSION',
+          'TARGET_PROTECTED',
+          'INSUFFICIENT_ROLE_HIERARCHY',
+          'ROLE_PERMISSIONS_OUT_OF_SCOPE',
+          'ROLE_ALREADY_ASSIGNED',
+          'ROLE_NOT_ASSIGNED',
+          null,
+        ],
+      },
+      MemberRolesContext: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['serverId', 'membershipId', 'roles'],
+        properties: {
+          serverId: { type: 'string', format: 'uuid' },
+          membershipId: { type: 'string', format: 'uuid' },
+          roles: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: [
+                'roleId',
+                'name',
+                'position',
+                'assigned',
+                'canAssign',
+                'canRemove',
+                'assignUnavailableReason',
+                'removeUnavailableReason',
+              ],
+              properties: {
+                roleId: { type: 'string', format: 'uuid' },
+                name: { type: 'string' },
+                position: { type: 'integer', minimum: 0 },
+                assigned: { type: 'boolean' },
+                canAssign: { type: 'boolean' },
+                canRemove: { type: 'boolean' },
+                assignUnavailableReason: {
+                  $ref: '#/components/schemas/MemberRoleUnavailableReason',
+                },
+                removeUnavailableReason: {
+                  $ref: '#/components/schemas/MemberRoleUnavailableReason',
+                },
+              },
+            },
           },
         },
       },

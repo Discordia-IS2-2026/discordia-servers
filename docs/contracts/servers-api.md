@@ -582,6 +582,72 @@ individual todavía. No se genera `role.created`
 porque no hay un consumidor identificado. Roles permanece preparado en su propio
 módulo para futuras US.
 
+## Roles de un miembro y capacidades del actor
+
+```http
+GET /servers/{serverId}/members/{membershipId}/roles
+X-User-Id: <UUID del actor>
+```
+
+Lectura para los menús «Dar rol» y «Quitar rol». Requiere owner o Membership
+real del actor en el servidor. Un miembro sin gestión puede consultar, pero sus
+capacidades son false. El destinatario debe pertenecer al mismo servidor.
+Devuelve todos los roles del servidor, ordenados por `position DESC, id ASC`:
+
+```json
+{
+  "serverId": "aef94943-279e-46c8-a780-88892745314c",
+  "membershipId": "fe970b28-46dc-45b5-b688-fcf720909975",
+  "roles": [
+    {
+      "roleId": "50163d09-c8c0-4929-af11-c6a0efab2033",
+      "name": "Miembro",
+      "position": 0,
+      "assigned": true,
+      "canAssign": false,
+      "canRemove": true,
+      "assignUnavailableReason": "ROLE_ALREADY_ASSIGNED",
+      "removeUnavailableReason": null
+    }
+  ]
+}
+```
+
+Sin roles: `roles: []`. No se exponen permisos del rol, identidad del destinatario
+ni detalles internos adicionales. Las razones son códigos estables, traducibles
+por el cliente; ambas claves están siempre presentes y son null cuando la acción
+está disponible. Se selecciona una sola razón, con esta prioridad:
+
+| Código                            | Significado                                                          |
+| --------------------------------- | -------------------------------------------------------------------- |
+| `MISSING_MANAGE_ROLES_PERMISSION` | Sin autoridad de gestión por roles asignados.                        |
+| `TARGET_PROTECTED`                | Destinatario owner, el propio actor o miembro de jerarquía superior. |
+| `INSUFFICIENT_ROLE_HIERARCHY`     | Rol de igual o mayor jerarquía que el actor no-owner.                |
+| `ROLE_PERMISSIONS_OUT_OF_SCOPE`   | MANAGE_ROLES sin ADMINISTRATOR no posee todos los permisos del rol.  |
+| `ROLE_ALREADY_ASSIGNED`           | Asignación ya existente; no hay cambio que ofrecer.                  |
+| `ROLE_NOT_ASSIGNED`               | Asignación ausente; no hay remoción que ofrecer.                     |
+
+Owner sin límites de jerarquía o destinatario. Para otros actores se reutiliza
+exactamente la política de PUT/DELETE: ADMINISTRATOR o MANAGE_ROLES por roles
+asignados, jerarquía estrictamente inferior, sin autogestión ni gestión del owner
+o miembros superiores. Los defaults ordinarios participan del alcance de un
+gestor, pero nunca conceden autoridad de gestión. Overrides no participan.
+
+`canAssign`/`canRemove` describen una acción **con efecto** sobre ese destinatario,
+no solo la elegibilidad del rol de `management-context`. Una asignación existente
+deshabilita «Dar rol», y una ausente deshabilita «Quitar rol»; esto no modifica la
+idempotencia de PUT/DELETE: siguen devolviendo 204 en esos casos tras autorizar.
+
+Snapshot serializable, sin escrituras ni eventos Outbox y sin consultas por cada
+rol. `Cache-Control: private, no-store`. Las capacidades son orientativas: una
+mutación posterior revalida todo dentro de su transacción y puede recibir 403
+por cambios concurrentes. No cambia el listado de miembros ni el de menciones.
+
+Errores Problem Details: UUID inválido 400; identidad ausente/inválida 401;
+actor ajeno 403; servidor o Membership inexistente/ajena 404; método incorrecto
+405 con `Allow: GET`; error inesperado 500 genérico. Para actores ajenos se
+rechaza antes de consultar la Membership destinataria.
+
 ## Contexto administrativo de roles
 
 ```http

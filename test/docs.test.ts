@@ -52,6 +52,7 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/invites/{invitationId}',
     '/servers/{serverId}/members',
     '/servers/{serverId}/members/me',
+    '/servers/{serverId}/members/{membershipId}/roles',
     '/servers/{serverId}/members/{membershipId}/roles/{roleId}',
     '/servers/{serverId}/ownership-transfers',
     '/servers/{serverId}/ownership-transfers/{transferId}/accept',
@@ -65,6 +66,32 @@ test('Swagger documentation is available without database access', async (t) => 
     '/staff/servers',
   ]);
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
+  const memberRoles = spec.paths['/servers/{serverId}/members/{membershipId}/roles'].get;
+  assert.equal(memberRoles.operationId, 'getMemberRoles');
+  assert.deepEqual(memberRoles.security, [{ MockUserId: [] }]);
+  assert.deepEqual(memberRoles.responses['405'].headers.Allow.schema.enum, ['GET']);
+  assert.equal(
+    memberRoles.responses['200'].headers['Cache-Control'].schema.enum[0],
+    'private, no-store',
+  );
+  assert.equal(
+    memberRoles.responses['200'].content['application/json'].schema.$ref,
+    '#/components/schemas/MemberRolesContext',
+  );
+  assert.deepEqual(spec.components.schemas.MemberRolesContext.required, [
+    'serverId',
+    'membershipId',
+    'roles',
+  ]);
+  assert.deepEqual(spec.components.schemas.MemberRoleUnavailableReason.enum, [
+    'MISSING_MANAGE_ROLES_PERMISSION',
+    'TARGET_PROTECTED',
+    'INSUFFICIENT_ROLE_HIERARCHY',
+    'ROLE_PERMISSIONS_OUT_OF_SCOPE',
+    'ROLE_ALREADY_ASSIGNED',
+    'ROLE_NOT_ASSIGNED',
+    null,
+  ]);
   const management = spec.paths['/servers/{serverId}/roles/management-context'].get;
   assert.equal(management.operationId, 'getRoleManagementContext');
   assert.deepEqual(management.security, [{ MockUserId: [] }]);
