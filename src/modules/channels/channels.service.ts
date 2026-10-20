@@ -118,6 +118,16 @@ export class ChannelsService {
       const membership = isOwner
         ? null
         : await repository.findMembershipWithRoles(channel.serverId, input.userId);
+      // Los defaults del servidor son para sus miembros, no para cualquiera que
+      // conozca el channelId. Sin membership (y sin ser owner) no hay acceso.
+      if (!isOwner && !membership) {
+        return {
+          allowed: false,
+          serverId: channel.serverId,
+          channelType: channel.type,
+          permissions: [],
+        };
+      }
       const basePermissions = effectivePermissions({
         isOwner,
         roles: membership?.roles.map(({ role }) => role) ?? [],
