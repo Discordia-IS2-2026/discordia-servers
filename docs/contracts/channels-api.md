@@ -81,6 +81,9 @@ INHERIT continúa con roles inferiores y sin regla se conserva la base.
 Esto reemplaza ALLOW-siempre-gana. Owner y
 ADMINISTRATOR mediante rol asignado hacen bypass. Defaults nunca otorgan
 autoridad administrativa. No hay overrides por categoría o usuario.
+MANAGE_ROLES y CREATE_INVITES son exclusivamente capacidades de servidor: no
+admiten overrides. MANAGE_ROLES no autoriza administrar permisos de canales ni
+da bypass; el bypass sigue siendo exclusivo de owner y ADMINISTRATOR por roles.
 
 GET/PUT/DELETE `/servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}`
 permiten consultar, reemplazar y resetear esos overrides con autoridad owner o

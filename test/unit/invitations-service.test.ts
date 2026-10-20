@@ -18,6 +18,7 @@ const createdAt = new Date('2026-09-17T11:00:00.000Z');
 interface FixtureOptions {
   serverExists?: boolean;
   allowCreate?: boolean;
+  denyCreateInTransaction?: boolean;
   allowRevoke?: boolean;
   createErrors?: unknown[];
   revokeCount?: number;
@@ -129,8 +130,9 @@ const fixture = (options: FixtureOptions = {}) => {
     },
   } as unknown as InvitationsRepository;
   const permissionChecker: InvitePermissionChecker = {
-    canGenerateInvite: async () => {
+    canGenerateInvite: async (_userId, _serverId, reader) => {
       calls.push('canGenerate');
+      if (reader && options.denyCreateInTransaction) return false;
       return options.allowCreate ?? true;
     },
     canRevokeInvite: async () => {
@@ -218,6 +220,22 @@ test('InvitationsService hides every unavailable preview behind the same error',
   }
 });
 
+test('invitation creation revalidates authorization inside the transaction before business/outbox writes', async () => {
+  const { service, calls, events } = fixture({ denyCreateInTransaction: true });
+  await assert.rejects(
+    service.create(serverId, userId, { expiresAt: null, maxUses: null }),
+    ForbiddenError,
+  );
+  assert.deepEqual(calls, [
+    'serverExists',
+    'canGenerate',
+    'generate',
+    'transaction',
+    'canGenerate',
+  ]);
+  assert.deepEqual(events, []);
+});
+
 test('InvitationsService creates an invitation and an exact event without its bearer code', async () => {
   const { service, calls, events } = fixture();
   const response = await service.create(serverId, userId, { expiresAt: null, maxUses: null });
@@ -228,6 +246,7 @@ test('InvitationsService creates an invitation and an exact event without its be
     'canGenerate',
     'generate',
     'transaction',
+    'canGenerate',
     'create',
     'outbox',
   ]);

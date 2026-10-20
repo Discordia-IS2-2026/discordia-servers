@@ -16,7 +16,7 @@ src/
       index.ts            # Composition root de canales
                           # Overrides Role+Channel, lectura y configuración
     categories/          # Creación y listado de categorías con DTOs y autorización
-    roles/                # Creación owner-only; administración con jerarquía owner/ADMINISTRATOR
+    roles/                # Gestión jerárquica owner/ADMINISTRATOR/MANAGE_ROLES
                           # Cálculo puro de permisos efectivos para check-membership
     outbox/               # Eventos, repositorio transaccional, worker y publicador RabbitMQ
     invitations/          # Creación, revocación, validez y autorización temporal de invitaciones
@@ -70,7 +70,12 @@ los defaults nunca dan esa autoridad. Los helpers puros componen defaults y
 roles y después overrides: por permiso gana la primera regla explícita del rol
 de mayor position. INHERIT continúa hacia roles inferiores.
 RolesService aplica restricciones jerárquicas a edición, asignaciones y reordenamiento;
-la creación sigue siendo owner-only. La unicidad de posiciones se difiere al commit.
+la creación inserta debajo del actor no-owner sin cambiar el orden relativo existente.
+MANAGE_ROLES solo permite gestionar roles y permisos dentro de su capacidad;
+defaults y overrides siguen requiriendo owner/ADMINISTRATOR. La unicidad de posiciones
+se difiere al commit. Invitaciones usa CREATE_INVITES en creación, con Membership
+real para heredar defaults y revalidación transaccional; revocación conserva su
+política temporal anterior y no se deriva de CREATE_INVITES.
 La persistencia usa channelType interno, FK compuesta y CHECKs PostgreSQL.
 
 - Contrato de servidores: [servers-api.md](contracts/servers-api.md)

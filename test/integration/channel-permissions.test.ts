@@ -162,9 +162,15 @@ test('channel role permissions against PostgreSQL', async (t) => {
       await expect(ALL_PERMISSIONS, ownerId);
       await expect(ALL_PERMISSIONS, adminId);
       await put(roleA.id, [], ['SEND_MESSAGES', 'MENTION_ROLES']);
-      await expect(['CONNECT_VOICE', 'MENTION_EVERYONE', 'VIEW_CHANNEL']);
+      await expect(['CONNECT_VOICE', 'CREATE_INVITES', 'MENTION_EVERYONE', 'VIEW_CHANNEL']);
       await put(roleB.id, ['SEND_MESSAGES'], []);
-      await expect(['CONNECT_VOICE', 'MENTION_EVERYONE', 'SEND_MESSAGES', 'VIEW_CHANNEL']);
+      await expect([
+        'CONNECT_VOICE',
+        'CREATE_INVITES',
+        'MENTION_EVERYONE',
+        'SEND_MESSAGES',
+        'VIEW_CHANNEL',
+      ]);
       await expect(defaults, noRolesId);
       for (const actor of [userId, noRolesId, randomUUID()]) {
         await assertProblemDetails(await writeDefaults([], actor), { status: 403 });

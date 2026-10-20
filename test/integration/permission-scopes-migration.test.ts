@@ -3,7 +3,15 @@ import { randomUUID } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import test from 'node:test';
 import pg from 'pg';
-import { VALID_PERMISSIONS } from '../../src/modules/roles/permissions.js';
+// Freeze the catalog at this historical migration, independently of later additions.
+const VALID_PERMISSIONS = [
+  'ADMINISTRATOR',
+  'VIEW_CHANNEL',
+  'SEND_MESSAGES',
+  'CONNECT_VOICE',
+  'MENTION_ROLES',
+  'MENTION_EVERYONE',
+];
 
 test('permission scope migration preserves mentions and memberships and enforces SQL integrity', async () => {
   assert.ok(process.env.DATABASE_URL, 'Configure an isolated PostgreSQL test database explicitly');

@@ -118,6 +118,15 @@ test('Swagger documentation is available without database access', async (t) => 
     false,
   );
   const editPermissions = spec.paths['/servers/{serverId}/roles/{roleId}/permissions'].put;
+  for (const schema of ['UpdateDefaultPermissions', 'DefaultPermissions']) {
+    const permissions = spec.components.schemas[schema].properties.permissions.items.enum;
+    assert.equal(permissions.includes('MANAGE_ROLES'), false);
+    assert.equal(permissions.includes('CREATE_INVITES'), true);
+  }
+  const channelPermissionCatalog =
+    spec.components.schemas.ChannelRolePermissionsInput.properties.allow.items.enum;
+  assert.equal(channelPermissionCatalog.includes('MANAGE_ROLES'), false);
+  assert.equal(channelPermissionCatalog.includes('CREATE_INVITES'), false);
   assert.equal(editPermissions.operationId, 'updateRolePermissions');
   assert.equal(
     editPermissions.responses['200'].content['application/json'].schema.$ref,
@@ -129,6 +138,8 @@ test('Swagger documentation is available without database access', async (t) => 
     spec.components.schemas.UpdateRolePermissions.properties.permissions.items.enum,
     [
       'ADMINISTRATOR',
+      'MANAGE_ROLES',
+      'CREATE_INVITES',
       'VIEW_CHANNEL',
       'SEND_MESSAGES',
       'CONNECT_VOICE',

@@ -61,6 +61,29 @@ test('pg adapter serialization and deadlock errors at commit are retried', async
   }
 });
 
+test('raw SQL serialization/deadlock P2010 wrappers retry only transaction conflicts', async () => {
+  for (const meta of [
+    { code: '40001' },
+    { code: '40P01' },
+    {
+      driverAdapterError: {
+        name: 'DriverAdapterError',
+        cause: { kind: 'TransactionWriteConflict', originalCode: '40001' },
+      },
+    },
+  ]) {
+    let attempts = 0;
+    const db = {
+      $transaction: async () => {
+        if (++attempts === 1) throw { code: 'P2010', meta };
+        return 'committed';
+      },
+    } as unknown as PrismaClient;
+    assert.equal(await serializableTransaction(db, async () => 'committed'), 'committed');
+    assert.equal(attempts, 2);
+  }
+});
+
 test('validation, uniqueness and unexpected errors are never retried', async () => {
   for (const error of [
     Object.assign(new Error('duplicate'), { code: 'P2002' }),
@@ -69,6 +92,17 @@ test('validation, uniqueness and unexpected errors are never retried', async () 
     null,
     { name: 'DriverAdapterError', cause: { kind: 'UniqueConstraintViolation' } },
     { name: 'DriverAdapterError', cause: null },
+    { code: 'P2010', meta: { code: '23505' } },
+    {
+      code: 'P2010',
+      meta: {
+        driverAdapterError: {
+          name: 'DriverAdapterError',
+          cause: { kind: 'UniqueConstraintViolation' },
+        },
+      },
+    },
+    { code: 'P2010', meta: null },
   ]) {
     let attempts = 0;
     const db = {

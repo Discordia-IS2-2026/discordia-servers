@@ -254,10 +254,14 @@ test('real PostgreSQL hierarchy protects administration and resolves current cha
     },
   );
   await t.test(
-    'equal-level assignments to peers are idempotent, but self, owner and superior targets are protected',
+    'equal-level role assignments are forbidden; lower roles remain idempotent and protected targets are rejected',
     async () => {
-      for (const method of ['PUT', 'DELETE', 'DELETE', 'PUT'])
-        assert.equal((await assignment(peer.id, adminRole.id, method)).status, 204);
+      for (const method of ['PUT', 'DELETE'])
+        await assertProblemDetails(await assignment(peer.id, adminRole.id, method), {
+          status: 403,
+        });
+      for (const method of ['PUT', 'PUT', 'DELETE', 'DELETE'])
+        assert.equal((await assignment(peer.id, low.id, method)).status, 204);
       assert.equal(
         await prisma.membershipRole.count({
           where: { membershipId: peer.id, roleId: adminRole.id },
@@ -280,9 +284,10 @@ test('real PostgreSQL hierarchy protects administration and resolves current cha
       }
       assert.equal((await assignment(peer.id, middle.id)).status, 204);
       assert.equal((await assignment(peer.id, middle.id, 'DELETE')).status, 204);
-      await assertProblemDetails(
-        await request(`/servers/${server.id}/roles`, 'POST', { name: 'Admin creation' }, adminId),
-        { status: 403 },
+      assert.equal(
+        (await request(`/servers/${server.id}/roles`, 'POST', { name: 'Admin creation' }, adminId))
+          .status,
+        201,
       );
       await assertPositions();
     },
@@ -290,12 +295,21 @@ test('real PostgreSQL hierarchy protects administration and resolves current cha
   await t.test(
     'concurrent reorders and creations preserve a consecutive unique order',
     async () => {
-      const responses = await Promise.all([reorder([...initial].reverse()), reorder(initial)]);
+      const currentOrder = (
+        await prisma.role.findMany({
+          where: { serverId: server.id },
+          orderBy: { position: 'desc' },
+        })
+      ).map((role) => role.id);
+      const responses = await Promise.all([
+        reorder([...currentOrder].reverse()),
+        reorder(currentOrder),
+      ]);
       for (const response of responses) assert.equal(response.status, 200, await response.text());
       await assertPositions();
       const [creation, reordering] = await Promise.all([
         request(`/servers/${server.id}/roles`, 'POST', { name: 'Concurrent create' }),
-        reorder(initial),
+        reorder(currentOrder),
       ]);
       assert.equal(creation.status, 201, await creation.text());
       assert.ok([200, 400].includes(reordering.status), await reordering.text());

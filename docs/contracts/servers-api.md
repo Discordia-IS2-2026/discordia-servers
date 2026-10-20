@@ -174,9 +174,16 @@ Asigna `revokedAt` y responde **200** con el mismo DTO. La operación es
 idempotente: una segunda revocación conserva el timestamp y no genera otro
 evento. Una invitación de otro servidor se responde como inexistente.
 
-La autorización de ambas operaciones depende de `InvitePermissionChecker`.
-La implementación actual `AllowAllInvitePermissionChecker` permite todo de
-forma explícitamente temporal y debe reemplazarse en la US de roles/permisos.
+La autorización depende de `InvitePermissionChecker`. Su implementación
+`PrismaInvitePermissionChecker` permite **crear** al owner, a miembros con
+ADMINISTRATOR mediante roles o a miembros con CREATE_INVITES en roles/defaults.
+Se exige Membership real para heredar defaults. MANAGE_ROLES no basta.
+Se comprueba antes de generar el código y se revalida dentro de la transacción
+serializable que persiste invitación y outbox, leyendo roles del mismo servidor.
+La revocación conserva su política dummy permisiva anterior: es deuda pendiente,
+no un privilegio concedido por CREATE_INVITES. Preview, join y demás operaciones
+no cambian. Todo el dominio de invitaciones está en Servers; no se agregan
+endpoints internos ni se requiere otro microservicio para esta autorización.
 
 ## Modelo `Invitation`
 
@@ -541,7 +548,8 @@ X-User-Id: <UUID del actor>
 { "name": "Moderadores" }
 ```
 
-Solo `Server.ownerId` puede crear roles por ahora. Otros miembros o usuarios
+El owner y miembros con ADMINISTRATOR o MANAGE_ROLES por roles asignados pueden
+crear roles. Otros miembros o usuarios
 ajenos reciben `403`; servidor inexistente, `404`. Identidad ausente/inválida
 devuelve `401`. UUID, body, nombres vacíos o mayores a 100 caracteres tras trim
 y campos desconocidos devuelven `400`. La colección admite GET y POST
@@ -558,16 +566,19 @@ El conjunto inicial `DEFAULT_ROLE_PERMISSIONS` está explícitamente vacío (`[]
 Esto no define un rol por defecto del servidor. Un rol vacío no aporta permisos
 a check-membership.
 
-La validación de owner, lectura del máximo y creación se ejecutan dentro de
+La autorización, lectura del máximo y creación se ejecutan dentro de
 `serializableTransaction`, con retries ante conflictos. El primer rol tiene
-posición 0 y los siguientes `maxPosition + 1`, calculado solo para ese servidor.
-La posición mayor representa mayor autoridad. La creación sigue siendo owner-only
-y agrega el nuevo rol con la mayor jerarquía; no se habilita creación por administradores.
+posición 0. El owner agrega en `maxPosition + 1`, con la mayor jerarquía.
+Un actor no-owner inserta en la posición anterior de su rol más alto y se incrementan
+en uno las posiciones de ese rol y todos los superiores. El nuevo queda inmediatamente
+debajo del actor, sin modificar el orden relativo de roles existentes. Esta renumeración
+atómica es la única excepción a la protección de posiciones numéricas; el reordenamiento
+normal no puede desplazar roles protegidos. El rol siempre comienza sin permisos.
 Los roles se eliminan por cascade cuando se elimina su servidor.
 
 SCRUM-26 agrega edición y ADMINISTRATOR para editar permisos; asignaciones y
 reordenamiento aplican las restricciones jerárquicas siguientes. No hay eliminación
-individual ni MANAGE_ROLES todavía. No se genera `role.created`
+individual todavía. No se genera `role.created`
 porque no hay un consumidor identificado. Roles permanece preparado en su propio
 módulo para futuras US.
 
@@ -592,9 +603,12 @@ sin identidad `401`, sin autoridad o posiciones protegidas `403`, servidor ausen
 `404`, método incorrecto `405` con `Allow: PUT`. Usa Problem Details y los límites
 JSON habituales (`413`/`415`). `[]` solo es válido si el servidor no tiene roles.
 
-El owner puede reordenar todo. Un miembro real con ADMINISTRATOR por roles solo
+El owner puede reordenar todo. Un miembro real con ADMINISTRATOR o MANAGE_ROLES por roles solo
 puede cambiar posiciones estrictamente inferiores a su máximo actual: ninguna
 posición igual/superior puede cambiar, ni puede elevar roles inferiores a ese nivel.
+Un gestor sin ADMINISTRATOR tampoco puede mover un rol con permisos que él no posee,
+incluso si es inferior. Un movimiento indirecto también cuenta: se verifica cada rol
+cuya posición cambia, no solo el que el frontend arrastró.
 Validación, lectura de autoridad y actualización se hacen en una transacción
 serializable con los reintentos existentes. Una única actualización SQL permuta
 las posiciones; la unicidad diferida evita conflictos intermedios al intercambiarlas.
@@ -624,9 +638,11 @@ una relación ya ausente es éxito, siempre que servidor, Membership y Role exis
 `membershipId` identifica la fila Membership, no el userId externo.
 
 El owner puede administrar cualquier asignación. Otros actores necesitan Membership
-real y ADMINISTRATOR por rol asignado: el rol y el destinatario deben tener nivel
-igual o inferior al máximo del actor. Pueden asignar su mismo rol a otros miembros
-del mismo nivel, pero no gestionar sus propias asignaciones ni las del owner.
+real y ADMINISTRATOR o MANAGE_ROLES por rol asignado: el rol debe ser estrictamente
+inferior al máximo del actor y el destinatario de nivel igual o inferior.
+No pueden asignar roles de su mismo nivel ni gestionar sus propias asignaciones
+o las del owner. Un gestor sin ADMINISTRATOR no puede asignar ni quitar roles
+que contengan algún permiso que él no posee, aunque ya estuvieran asignados.
 Las restricciones son simétricas al asignar y quitar; incumplirlas devuelve `403`.
 Las comprobaciones viven en RolesService dentro de la transacción. La identidad sigue siendo
 `getUserId`/X-User-Id; falta identidad devuelve `401`, UUID inválido `400` y método
@@ -653,9 +669,9 @@ conserva un permiso si otro rol todavía lo concede. Sin roles, la unión es `[]
 La asignación persiste la fuente de permisos; check-membership ya consulta estos
 roles actuales. Aún no hay integración completa con consumidores Voice/Messaging
 ni con Bans. No hay
-MANAGE_ROLES ni rol por defecto. ADMINISTRATOR
+rol por defecto. ADMINISTRATOR
 habilita la edición de permisos descrita en SCRUM-26 y concede todo el catálogo
-en check-membership. Solo la creación de roles sigue siendo owner-only.
+en check-membership. MANAGE_ROLES habilita gestión acotada de roles, no ese bypass.
 No se emiten eventos Outbox: invalidación de permisos/sesiones deberá definirse
 cuando se integren los consumidores reales.
 
@@ -675,7 +691,7 @@ ISO y updatedAt actualizado por Prisma. `[]` es válido. Duplicados se eliminan
 y el resultado se ordena, como hace el helper de unión de permisos.
 
 El catálogo `VALID_PERMISSIONS` vive en `src/modules/roles/permissions.ts`:
-ADMINISTRATOR, VIEW_CHANNEL, SEND_MESSAGES, CONNECT_VOICE, MENTION_ROLES
+ADMINISTRATOR, MANAGE_ROLES, CREATE_INVITES, VIEW_CHANNEL, SEND_MESSAGES, CONNECT_VOICE, MENTION_ROLES
 (CA2: mencionar roles con `<@&roleId>`) y MENTION_EVERYONE (CA3: mencionar a todo
 el servidor con `@everyone`). Los nombres son exactos y
 case-sensitive; no se aceptan strings arbitrarios ni campos extra.
@@ -688,11 +704,19 @@ una nueva migración. Si hubiera permisos desconocidos históricos, la migració
 fallará para que se revise su correspondencia; no se borran ni reescriben datos.
 
 La operación autoriza al owner por Server.ownerId, incluso sin Membership;
-en otro caso exige Membership vigente en el servidor y ADMINISTRATOR en la unión
+en otro caso exige Membership vigente en el servidor y ADMINISTRATOR o MANAGE_ROLES en la unión
 de sus roles actuales. Roles de otro servidor no se incluyen. No confía en
 permisos del cliente ni crea un rol especial para el owner. El administrador
 no-owner únicamente puede editar roles estrictamente inferiores a su rol más alto;
 roles iguales o superiores devuelven `403`.
+
+ADMINISTRATOR puede conceder todo el catálogo. MANAGE_ROLES sin ADMINISTRATOR
+solo puede gestionar permisos que posee en sus roles asignados y defaults válidos
+del servidor; nunca se usan overrides para determinar permisos concedibles.
+La política conservadora exige que **todos los permisos actuales y nuevos** del
+rol estén dentro de ese conjunto: no puede ni limpiar un rol con privilegios
+fuera de su capacidad. Esto protege también asignación, remoción y movimiento.
+No-owner tampoco puede quitar MANAGE_ROLES de un rol propio asignado.
 
 Antes de escribir se verifica que el rol pertenezca al servidor. Si el actor
 tiene ese mismo rol asignado, el rol contiene ADMINISTRATOR y el nuevo conjunto
@@ -714,8 +738,8 @@ método incorrecto `405` (`Allow: PUT`), body demasiado grande `413`, content-ty
 incorrecto `415`, error inesperado `500` genérico. Un cambio de FK se maneja
 con el `409` existente del handler HTTP.
 
-La edición no modifica autorización de creación/asignación, Voice ni Bans;
-no implementa MANAGE_ROLES, BAN_MEMBERS ni invalidación de sesiones/cache
+La edición no modifica autorización de Voice ni Bans;
+no implementa BAN_MEMBERS ni invalidación de sesiones/cache
 ni eventos Outbox. La aplicación inmediata en esta US se refiere a permisos
 derivados desde roles actuales, a la autorización de este endpoint y a las
 siguientes consultas de check-membership. No invalida conexiones existentes.
@@ -758,12 +782,38 @@ normalizados, salida ordenada, permiso desconocido `400`) y exige owner o
 editar es owner o `ADMINISTRATOR`, así que `actorPermissions` trae todo el
 catálogo.
 
-Los defaults admiten todos los permisos conocidos **excepto ADMINISTRATOR**.
-El PUT rechaza ese permiso con `400 Problem Details`, sin transformar el request.
+Los defaults admiten todos los permisos conocidos **excepto ADMINISTRATOR y MANAGE_ROLES**.
+CREATE_INVITES es válido como default, pero no se agrega automáticamente a servidores.
+El PUT rechaza los dos permisos administrativos con `400 Problem Details`, sin transformar el request.
 Ni los defaults ni los overrides conceden autoridad administrativa: solo el
 owner inherente o ADMINISTRATOR de un rol asignado al miembro real. PostgreSQL
-impide guardar ADMINISTRATOR en defaults incluso mediante SQL directo.
+impide guardar ADMINISTRATOR o MANAGE_ROLES en defaults incluso mediante SQL directo.
 La migración histórica elimina solo ese permiso de defaults y conserva los demás.
+
+### Capacidades de servidor: MANAGE_ROLES y CREATE_INVITES
+
+| Permiso        | Roles | Defaults | Overrides TEXT/VOICE |
+| -------------- | ----- | -------- | -------------------- |
+| ADMINISTRATOR  | Sí    | No       | No                   |
+| MANAGE_ROLES   | Sí    | No       | No                   |
+| CREATE_INVITES | Sí    | Sí       | No                   |
+
+MANAGE_ROLES solo autoriza gestión de roles con límites de jerarquía y concesión.
+No administra defaults ni overrides, no satisface VIEW_CHANNEL, no equivale a
+ADMINISTRATOR ni otorga todos los permisos. CREATE_INVITES solo autoriza creación.
+Ambos aparecen como permisos base en check-membership si el miembro los posee,
+pero no pueden configurarse en un canal. Se mantiene la resolución jerárquica
+por primera regla explícita y el bypass exclusivo de owner/ADMINISTRATOR.
+
+La migración `20261022000000_manage_roles_create_invites` amplía Role_permissions_valid,
+agrega Server_defaultPermissions_valid (conservando no_administrator) y limita los
+CHECKs de catálogo de overrides a capacidades de canal. Mantiene channelType,
+CHECK por tipo, disjunción ALLOW/DENY, FKs compuestas, cascades y unicidad diferida
+de posiciones. No reescribe permisos ni asignaciones históricos. Si había defaults
+desconocidos persistidos por SQL, falla la validación para revisión, sin borrarlos.
+El helper serializable también reintenta los conflictos de SQL raw envueltos como
+Prisma P2010 (SQLSTATE 40001/40P01 o TransactionWriteConflict del adaptador), además
+de P2034. No reintenta errores de validación, unicidad ni SQL arbitrario.
 
 Los permisos base de un miembro son `defaultPermissions ∪ permisos de sus
 roles` (y todo el catálogo para el owner o un `ADMINISTRATOR`). Por eso:

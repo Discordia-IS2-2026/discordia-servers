@@ -14,10 +14,12 @@ import { parseReorderRoles } from '../../src/modules/roles/dtos/reorder-roles.dt
 import { effectiveChannelPermissions } from '../../src/modules/roles/effective-channel-permissions.js';
 import { ALL_PERMISSIONS } from '../../src/modules/roles/permissions.js';
 
-test('hierarchy authorization distinguishes edits, equal-level assignments, recipients and self-management', () => {
+test('hierarchy authorization distinguishes strict-lower roles, equal-level recipients and self-management', () => {
   const admin: RoleAuthority = {
     isOwner: false,
     isAdministrator: true,
+    canManageRoles: false,
+    grantablePermissions: [],
     userId: 'actor',
     membershipId: 'membership',
     highestPosition: 2,
@@ -33,7 +35,7 @@ test('hierarchy authorization distinguishes edits, equal-level assignments, reci
   assert.equal(highestRolePosition([{ position: 0 }, { position: 5 }, { position: 1 }]), 5);
   for (const level of [0, 1, 2, 3]) {
     assert.equal(canEditRole(admin, { position: level }), level < 2);
-    assert.equal(canAssignRole(admin, { position: level }), level <= 2);
+    assert.equal(canAssignRole(admin, { position: level }), level < 2);
     assert.equal(canEditRole(owner, { position: level }), true);
     assert.equal(canAssignRole(owner, { position: level }), true);
     const target = { id: 'target', userId: 'target-user', roles: [{ role: { position: level } }] };
@@ -55,7 +57,11 @@ test('hierarchy authorization distinguishes edits, equal-level assignments, reci
     assert.equal(canManageMemberAssignments(invalid, target, 'owner'), false);
     assert.equal(canReorderRoles(invalid, [], []), false);
   }
-  const roles = [0, 1, 2, 3].map((position) => ({ id: String(position), position }));
+  const roles = [0, 1, 2, 3].map((position) => ({
+    id: String(position),
+    position,
+    permissions: [],
+  }));
   assert.equal(canReorderRoles(admin, roles, ['3', '2', '0', '1']), true);
   for (const order of [
     ['3', '1', '2', '0'],

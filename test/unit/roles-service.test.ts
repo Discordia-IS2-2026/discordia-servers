@@ -10,6 +10,7 @@ test('RolesService authorizes before reading positions or writing', async () => 
       transaction: async <T>(work: (tx: object) => Promise<T>) =>
         work({
           findServer: async () => server,
+          findMemberRoles: async () => null,
           maxPosition: async () => assert.fail('must authorize first'),
           create: async () => assert.fail('must authorize first'),
         }),
@@ -28,6 +29,7 @@ test('RolesService appends after max position and prevents integer overflow', as
       transaction: async <T>(work: (tx: object) => Promise<T>) =>
         work({
           findServer: async () => ({ ownerId: 'owner' }),
+          findMemberRoles: async () => null,
           maxPosition: async (serverId: string) => {
             assert.equal(serverId, 'server');
             return max;
