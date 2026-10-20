@@ -251,7 +251,8 @@ Comportamiento:
   hasta un máximo de ocho intentos, con espera incremental;
 - para un usuario nuevo, valida revocación, expiración y límite de usos después
   de leer la invitación en cada intento;
-- verifica bans mediante `ServerBanChecker`;
+- verifica bans mediante `ServerBanChecker`, leyendo `ServerBan` dentro de la
+  misma transacción;
 - crea `Membership` apoyándose también en el unique `(serverId, userId)`;
 - incrementa `uses` y persiste `membership.added` en la misma transacción.
 
@@ -274,11 +275,16 @@ Por decisión del equipo, si la Membership ya existe se devuelve
 revocada o agotado sus usos: no se concede acceso nuevo, no se incrementa
 `uses` y no se genera otro evento. Un ban prevalece y responde **403**.
 
-La implementación temporal `NeverBannedServerBanChecker` siempre devuelve
-`false`. Debe reemplazarse al implementar bans/moderación. Si el checker futuro
-requiere I/O remoto, esta integración deberá rediseñarse para no mantener una
-transacción abierta mientras espera una llamada de red. El callback puede
-ejecutarse varias veces: los efectos externos deben pasar por la outbox.
+`PrismaServerBanChecker` consulta `ServerBan` con el cliente transaccional del
+join (`InvitationsTransactionRepository.findBan`), nunca con una conexión
+aparte. Un usuario baneado recibe **403** con cualquier invitación válida, no
+obtiene Membership y no consume `uses`. Como el ban y el join son transacciones
+`Serializable`, un ban concurrente con un join nunca deja al usuario adentro:
+PostgreSQL aborta una de las dos y el retry vuelve a evaluar el estado. Si un
+checker futuro requiere I/O remoto, esta integración deberá rediseñarse para no
+mantener una transacción abierta mientras espera una llamada de red. El
+callback puede ejecutarse varias veces: los efectos externos deben pasar por la
+outbox.
 
 La creación de Membership deja preparado el vínculo para integrar posteriormente
 roles/permisos y el rol por defecto; esta US no asigna roles.
@@ -363,6 +369,120 @@ desconecta todas las sesiones del usuario y no limita la revocación al
 `serverId` afectado. No se documenta esa desconexión como implementada.
 
 ---
+
+### Baneos de un servidor
+
+```http
+POST   /servers/{serverId}/bans
+GET    /servers/{serverId}/bans?limit=50&cursor=<opaque>
+DELETE /servers/{serverId}/bans/{userId}
+```
+
+Los tres requieren el header temporal `X-User-Id`. La autorización se delega en
+`BanPermissionChecker` (`canBan`, `canListBans`, `canRevoke`). Mientras no
+existan roles, la implementación temporal `OwnerOnlyBanPermissionChecker` solo
+autoriza al owner; sin permiso se responde **403**. Al integrar roles se
+reemplaza por un checker basado en el permiso `BAN_MEMBERS` y la jerarquía:
+`canBan` debe rechazar objetivos con rol igual o superior al del actor.
+
+#### Banear
+
+```json
+{ "userId": "uuid", "reason": "spam" }
+```
+
+`reason` es opcional (string o `null`, hasta 512 caracteres); se recortan los
+espacios y un texto vacío equivale a `null`. Campos desconocidos, `userId`
+inválido o `reason` de otro tipo responden **400**.
+
+Reglas, en este orden: servidor inexistente → **404**; sin permiso → **403**;
+banearse a sí mismo → **400**; banear al owner → **409**. Estas dos últimas
+invariantes se mantienen aunque existan roles.
+
+En una única transacción `Serializable` con retries:
+
+- crea el `ServerBan` (`@@unique([serverId, userId])`);
+- cancela con `resolvedAt` la transferencia de ownership `PENDING` hacia el
+  usuario, si existe;
+- elimina su Membership, si existe;
+- persiste `membership.revoked` con `reason: "BANNED"` solo si se eliminó una
+  Membership. Banear a un no miembro impide que se una, sin generar eventos.
+
+Responde **201** con el ban creado. Es idempotente: si el usuario ya estaba
+baneado responde **200** con el ban existente, sin modificar nada ni generar
+eventos. Dos POST concurrentes producen un único ban.
+
+```json
+{
+  "id": "uuid",
+  "serverId": "uuid",
+  "userId": "uuid",
+  "bannedBy": "uuid",
+  "reason": "spam",
+  "createdAt": "2026-09-30T00:00:00.000Z"
+}
+```
+
+#### Listar baneos
+
+Devuelve `{ "data": [Ban], "nextCursor": "string|null" }` ordenado por
+`createdAt` e `id`, con `Cache-Control: private, no-store`. `limit` y `cursor`
+siguen las mismas reglas que el listado de miembros (por defecto `50`, máximo
+`100`, cursor opaco).
+
+#### Revocar baneo
+
+Elimina el `ServerBan` y responde **204**. Si el servidor no existe o el
+usuario no está baneado responde **404**. El usuario puede volver a unirse con
+una invitación válida, pero no se lo re-agrega automáticamente. No genera
+eventos.
+
+UUID inválidos usan **400**, identidad ausente **401** y otros métodos **405**
+(`Allow: GET, POST` en la colección y `Allow: DELETE` en el ban).
+
+---
+
+### Listar servidores de la plataforma (staff)
+
+```http
+GET /staff/servers?q=<texto>&limit=50&cursor=<opaque>
+```
+
+Solo para el staff de la plataforma. El Gateway exige el rol en `/staff/*` e
+inyecta `X-User-Role` desde el JWT; el servicio lo vuelve a validar como
+segunda barrera con `requireStaff()`. Un `X-User-Role` ausente o distinto de
+`staff` recibe **403**, antes de validar la query. No requiere `X-User-Id`.
+
+```json
+{
+  "data": [
+    {
+      "id": "uuid",
+      "name": "Mi servidor",
+      "iconUrl": null,
+      "ownerId": "uuid",
+      "memberCount": 12,
+      "createdAt": "2026-10-01T00:00:00.000Z",
+      "status": "active"
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+- `memberCount` es la cantidad de Memberships (incluye al owner) y se calcula
+  en la misma consulta del listado, sin una query por servidor.
+- `status` vale siempre `"active"` hasta que SCRUM-84 agregue la columna.
+- `q` es opcional: filtra por nombre que contenga el texto, sin distinguir
+  mayúsculas. Se recortan espacios y un valor vacío equivale a no filtrar.
+  `%`, `_` y `\` se buscan literalmente. Máximo 100 caracteres.
+- Orden estable descendente por `createdAt` e `id` (más nuevos primero).
+  `limit` vale `50` por defecto y admite de `1` a `100`. El cursor es opaco y
+  debe reenviarse junto con el mismo `q`.
+
+`q`, `limit`, cursor o query inválidos devuelven **400**; otros métodos **405**
+con `Allow: GET`. La respuesta lleva `Cache-Control: private, no-store`. Es una
+lectura pura: no modifica datos ni genera eventos.
 
 ### Transferir ownership
 
@@ -686,6 +806,52 @@ invalidación de sesiones abiertas. Categorías, usuarios específicos, @everyon
 rol por defecto y frontend no se implementan aquí. Messaging y Voice conservan
 su integración actual y deben comprobar cada permiso relevante.
 
+## Endpoint interno de validación de menciones
+
+Endpoint previsto para la integración con Messaging (US de menciones — CA1):
+
+```http
+GET /internal/servers/{serverId}/mentions?userIds={csv}
+```
+
+Respuesta permitida:
+
+```json
+{
+  "userIds": ["11111111-1111-4111-8111-111111111111"]
+}
+```
+
+Devuelve la **intersección** entre los `userIds` pedidos y los miembros reales del
+servidor: los ids que no son miembros (o no existen) se filtran. El owner también
+califica porque tiene su propia `Membership`. Consulta la membresía actual sin
+caché, con `Cache-Control: private, no-store`.
+
+`serverId` debe ser UUID y `userIds` es una lista separada por comas de UUID; se
+deduplica y no se admiten parámetros adicionales. No requiere cuerpo ni
+`X-User-Id`: es una consulta interna, no una operación del usuario autenticado.
+
+Errores mediante las abstracciones HTTP compartidas y Problem Details:
+
+- `400`: `serverId`, `userIds` o query inválidos.
+- `404`: servidor inexistente.
+- `405`: método distinto de GET, con `Allow: GET`.
+- `500`: error interno, sin exponer detalles de persistencia.
+
+Messaging lo llama al enviar un mensaje para validar los tokens `<@userId>` del
+`content` antes de publicarlos como `mentions` (ver
+`discordia-messaging/docs/contracts/mensajeria.contract.md`). La validación es
+**fail-soft**: ante timeout o error, Messaging persiste el mensaje con `mentions`
+vacío en lugar de fallar el envío.
+
+Es el **punto de extensión para roles y `@everyone`**: cuando exista el épico de
+roles, este mismo endpoint expandirá `<@&roleId>` y `@everyone` al conjunto de
+usuarios notificados, sin cambiar el contrato de Messaging.
+
+**Autenticación pendiente:** igual que el endpoint de membresía, todavía no se
+autentica al servicio llamante; debe restringirse a la red interna y excluirse del
+Gateway público.
+
 ## Eventos de dominio iniciales
 
 Las operaciones de negocio persisten estos eventos en `OutboxEvent`. El relay
@@ -731,8 +897,11 @@ servidor se crea sin ícono.
 
 ### `membership.revoked`
 
-Se persiste una sola vez por abandono efectivo. No se genera cuando
-`leftNow=false` ni al cancelar la transferencia por sí sola.
+Se persiste una sola vez por abandono efectivo (`reason: "LEFT"`) o por un ban
+que elimina una Membership (`reason: "BANNED"`). No se genera cuando
+`leftNow=false`, al repetir un ban existente, al banear a un no miembro ni al
+cancelar la transferencia por sí sola. Los consumidores deben tolerar valores
+nuevos de `reason`.
 
 ```json
 {
@@ -744,7 +913,7 @@ Se persiste una sola vez por abandono efectivo. No se genera cuando
     "serverId": "uuid",
     "userId": "uuid",
     "revokedAt": "2026-09-25T00:00:00.000Z",
-    "reason": "LEFT"
+    "reason": "LEFT | BANNED"
   }
 }
 ```

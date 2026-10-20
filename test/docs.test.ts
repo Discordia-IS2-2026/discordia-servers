@@ -31,6 +31,7 @@ test('Swagger documentation is available without database access', async (t) => 
   assert.equal(spec.openapi, '3.0.3');
   assert.deepEqual(Object.keys(spec.paths).sort(), [
     '/internal/channels/{channelId}/membership',
+    '/internal/servers/{serverId}/mentions',
     '/invites/{code}',
     '/invites/{code}/join',
     '/livez',
@@ -39,6 +40,8 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers',
     '/servers/me',
     '/servers/{serverId}',
+    '/servers/{serverId}/bans',
+    '/servers/{serverId}/bans/{userId}',
     '/servers/{serverId}/categories',
     '/servers/{serverId}/categories/{categoryId}',
     '/servers/{serverId}/channels',
@@ -55,6 +58,7 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/ownership-transfers/{transferId}/reject',
     '/servers/{serverId}/roles',
     '/servers/{serverId}/roles/{roleId}/permissions',
+    '/staff/servers',
   ]);
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
   const channelPermissions =
@@ -213,7 +217,40 @@ test('Swagger documentation is available without database access', async (t) => 
   ]);
   assert.deepEqual(spec.components.schemas.MembershipRevokedPayload.properties.reason.enum, [
     'LEFT',
+    'BANNED',
   ]);
+  const bans = spec.paths['/servers/{serverId}/bans'];
+  assert.equal(bans.get.operationId, 'listServerBans');
+  assert.equal(bans.post.operationId, 'banServerMember');
+  assert.equal(
+    bans.get.parameters.find(({ name }: { name: string }) => name === 'limit').schema.maximum,
+    100,
+  );
+  for (const status of ['201', '200']) {
+    assert.equal(
+      bans.post.responses[status].content['application/json'].schema.$ref,
+      '#/components/schemas/Ban',
+    );
+  }
+  for (const status of ['400', '403', '404', '409']) {
+    assert.ok(bans.post.responses[status].content['application/problem+json']);
+  }
+  const revokeBan = spec.paths['/servers/{serverId}/bans/{userId}'].delete;
+  assert.equal(revokeBan.operationId, 'revokeServerBan');
+  assert.ok(revokeBan.responses['204']);
+  assert.ok(revokeBan.responses['403'].content['application/problem+json']);
+  assert.ok(revokeBan.responses['404'].content['application/problem+json']);
+  assert.deepEqual(spec.components.schemas.CreateBan.required, ['userId']);
+  assert.equal(spec.components.schemas.CreateBan.properties.reason.maxLength, 512);
+  assert.deepEqual(spec.components.schemas.Ban.required, [
+    'id',
+    'serverId',
+    'userId',
+    'bannedBy',
+    'reason',
+    'createdAt',
+  ]);
+  assert.deepEqual(spec.components.schemas.BanList.required, ['data', 'nextCursor']);
   assert.deepEqual(spec.components.schemas.OwnershipTransferredPayload.required, [
     'transferId',
     'serverId',

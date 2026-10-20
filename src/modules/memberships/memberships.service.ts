@@ -8,6 +8,7 @@ import {
   type ListMembersInput,
   type ListMembersResponseDto,
 } from './dtos/list-members.dto.js';
+import type { ResolveMentionsResponseDto } from './dtos/resolve-mentions.dto.js';
 import type { MembershipsRepository } from './memberships.repository.js';
 
 export class MembershipsService {
@@ -38,6 +39,21 @@ export class MembershipsService {
       data: page.map(toMemberResponse),
       nextCursor: hasMore && last ? encodeMembershipCursor(last) : null,
     };
+  }
+
+  /**
+   * Intersección de `userIds` con los miembros reales del servidor. El owner
+   * también califica porque tiene su propia Membership. No notifica a nadie: es
+   * la validación que Messaging usa al enviar un mensaje con menciones.
+   */
+  async resolveMentions(serverId: string, userIds: string[]): Promise<ResolveMentionsResponseDto> {
+    const server = await this.repository.findServer(serverId);
+    if (!server) throw new NotFoundError('server not found');
+
+    const rows = await this.repository.listMemberIds(serverId, userIds);
+    const members = new Set(rows.map((row) => row.userId));
+    // Preserva el orden pedido (ya deduplicado por el parser) para que la respuesta sea determinista.
+    return { userIds: userIds.filter((userId) => members.has(userId)) };
   }
 
   leave(serverId: string, userId: string): Promise<LeaveServerResponseDto> {

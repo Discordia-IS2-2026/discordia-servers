@@ -21,6 +21,7 @@ model Server {
   categories  Category[]
   ownershipTransfers OwnershipTransfer[]
   roles       Role[]
+  bans        ServerBan[]
 }
 
 model Role {
@@ -85,6 +86,20 @@ model MembershipRole {
 
   @@id([membershipId, roleId])
   @@index([roleId])
+}
+
+model ServerBan {
+  id        String   @id @default(uuid())
+  serverId  String
+  userId    String
+  bannedBy  String
+  reason    String?  @db.VarChar(512)
+  createdAt DateTime @default(now())
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@unique([serverId, userId])
+  @@index([serverId, createdAt, id])
 }
 
 model Invitation {
