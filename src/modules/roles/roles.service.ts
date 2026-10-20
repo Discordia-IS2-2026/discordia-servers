@@ -10,7 +10,11 @@ import { validateDefaultPermissions } from './dtos/default-permissions.dto.js';
 import { toRoleResponse, type RoleResponseDto } from './dtos/role-response.dto.js';
 import type { RolesRepository, RolesTransactionRepository } from './roles.repository.js';
 import type { UpdateRolePermissionsInput } from './dtos/update-role-permissions.dto.js';
-import { ALL_PERMISSIONS, PERMISSION_ADMINISTRATOR } from './permissions.js';
+import {
+  ALL_PERMISSIONS,
+  PERMISSION_ADMINISTRATOR,
+  PERMISSION_MANAGE_ROLES,
+} from './permissions.js';
 import { effectivePermissions, hasAdministratorRole } from './effective-permissions.js';
 import {
   highestRolePosition,
@@ -18,6 +22,8 @@ import {
   canAssignRole,
   canManageMemberAssignments,
   canReorderRoles,
+  canManageRolePermissions,
+  hasRoleManagementPermission,
 } from './role-hierarchy.js';
 import type { ReorderRolesInput } from './dtos/reorder-roles.dto.js';
 
@@ -82,6 +88,7 @@ export class RolesService {
         serverId,
         userId,
         'edit the default permissions',
+        false,
       );
       const updated = await repository.updateDefaultPermissions(serverId, input.permissions);
       return {
@@ -95,15 +102,16 @@ export class RolesService {
   }
 
   /**
-   * Autoriza al owner o a un miembro real con ADMINISTRATOR por rol asignado y
-   * devuelve el contexto jerárquico y los roles del actor, incluido el owner. `action` completa el mensaje
-   * de error (p. ej. "edit role permissions").
+   * Role management accepts assigned MANAGE_ROLES or ADMINISTRATOR. Server
+   * administration (defaults) remains ADMINISTRATOR-only. Both require actual
+   * membership, except the owner. Returns one consistent transaction snapshot.
    */
   private async requireAdministration(
     repository: RolesTransactionRepository,
     serverId: string,
     userId: string,
     action: string,
+    roleManagement = true,
   ) {
     const server = await repository.findServer(serverId);
     if (!server) throw new NotFoundError('server not found');
@@ -112,8 +120,18 @@ export class RolesService {
     // "no quitarse ADMINISTRATOR del rol propio" de updatePermissions depende de ellos.
     const membership = await repository.findMemberRoles(serverId, userId);
     const actorRoles = membership?.roles.map(({ role }) => role) ?? [];
-    if (server.ownerId !== userId && (!membership || !hasAdministratorRole(actorRoles))) {
-      throw new ForbiddenError(`only the server owner or an administrator can ${action}`);
+    if (
+      server.ownerId !== userId &&
+      (!membership ||
+        !(roleManagement
+          ? hasRoleManagementPermission(actorRoles)
+          : hasAdministratorRole(actorRoles)))
+    ) {
+      throw new ForbiddenError(
+        roleManagement
+          ? `only the server owner, an administrator or a role manager can ${action}`
+          : `only the server owner or an administrator can ${action}`,
+      );
     }
     return {
       server,
@@ -121,6 +139,12 @@ export class RolesService {
       authority: {
         isOwner: server.ownerId === userId,
         isAdministrator: membership !== null && hasAdministratorRole(actorRoles),
+        canManageRoles: membership !== null && hasRoleManagementPermission(actorRoles),
+        grantablePermissions: effectivePermissions({
+          isOwner: server.ownerId === userId,
+          roles: actorRoles,
+          serverDefaults: membership ? server.defaultPermissions : [],
+        }),
         membershipId: membership?.id ?? null,
         userId,
         highestPosition: highestRolePosition(actorRoles),
@@ -179,24 +203,24 @@ export class RolesService {
       ) {
         throw new ForbiddenError('cannot remove ADMINISTRATOR from your own assigned role');
       }
-      if (!canEditRole(authority, role))
+      if (
+        !authority.isOwner &&
+        actorRoles.some((assignedRole) => assignedRole.id === roleId) &&
+        role.permissions.includes(PERMISSION_MANAGE_ROLES) &&
+        !input.permissions.includes(PERMISSION_MANAGE_ROLES)
+      ) {
+        throw new ForbiddenError('cannot remove MANAGE_ROLES from your own assigned role');
+      }
+      if (
+        !canEditRole(authority, role) ||
+        !canManageRolePermissions(authority, role.permissions) ||
+        !canManageRolePermissions(authority, input.permissions)
+      )
         throw new ForbiddenError(
-          'administrators may only edit roles strictly below their highest role',
+          'cannot edit a protected role or grant permissions outside your authority',
         );
       return toRoleResponse(await repository.updatePermissions(roleId, input.permissions));
     });
-  }
-
-  private async requireOwner(
-    repository: RolesTransactionRepository,
-    serverId: string,
-    userId: string,
-    action: string,
-  ): Promise<void> {
-    const server = await repository.findServer(serverId);
-    if (!server) throw new NotFoundError('server not found');
-    // Creation deliberately remains owner-only: a new role receives the highest position.
-    if (server.ownerId !== userId) throw new ForbiddenError(`only the server owner can ${action}`);
   }
 
   private async validateAssignment(
@@ -229,6 +253,7 @@ export class RolesService {
       );
       if (
         !canAssignRole(authority, role) ||
+        !canManageRolePermissions(authority, role.permissions) ||
         !canManageMemberAssignments(authority, membership, server.ownerId)
       )
         throw new ForbiddenError(
@@ -254,6 +279,7 @@ export class RolesService {
       );
       if (
         !canAssignRole(authority, role) ||
+        !canManageRolePermissions(authority, role.permissions) ||
         !canManageMemberAssignments(authority, membership, server.ownerId)
       )
         throw new ForbiddenError(
@@ -265,9 +291,17 @@ export class RolesService {
 
   create(serverId: string, userId: string, input: CreateRoleInput): Promise<RoleResponseDto> {
     return this.repository.transaction(async (repository) => {
-      await this.requireOwner(repository, serverId, userId, 'create roles');
-      const position = ((await repository.maxPosition(serverId)) ?? -1) + 1;
-      if (position > 2147483647) throw new ConflictError('role positions are exhausted');
+      const { authority } = await this.requireAdministration(
+        repository,
+        serverId,
+        userId,
+        'create roles',
+      );
+      const next = ((await repository.maxPosition(serverId)) ?? -1) + 1;
+      if (next > 2147483647) throw new ConflictError('role positions are exhausted');
+      // Insertion is the sole exception to protected absolute positions: relative order stays intact.
+      const position = authority.isOwner ? next : authority.highestPosition!;
+      if (!authority.isOwner) await repository.shiftForInsertion(serverId, position);
       return toRoleResponse(
         await repository.create(serverId, input.name, position, DEFAULT_ROLE_PERMISSIONS),
       );

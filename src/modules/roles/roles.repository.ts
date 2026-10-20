@@ -63,6 +63,13 @@ export class RolesTransactionRepository {
     `;
   }
 
+  shiftForInsertion(serverId: string, position: number) {
+    return this.tx.role.updateMany({
+      where: { serverId, position: { gte: position } },
+      data: { position: { increment: 1 } },
+    });
+  }
+
   assign(membershipId: string, roleId: string) {
     return this.tx.membershipRole.createMany({
       data: [{ membershipId, roleId }],

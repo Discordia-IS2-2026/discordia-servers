@@ -177,7 +177,7 @@ export const openapi = {
         operationId: 'reorderRoles',
         summary: 'Reordenar la jerarquía completa de roles',
         description:
-          'roleIds contiene todos los roles, de mayor a menor jerarquía. Mayor position significa mayor autoridad. Owner puede reordenar todos; un miembro con ADMINISTRATOR por rol asignado solo puede cambiar posiciones estrictamente inferiores a su máximo, sin desplazar roles protegidos. Operación atómica serializable; creación permanece owner-only.',
+          'roleIds contiene todos los roles, de mayor a menor jerarquía. Mayor position significa mayor autoridad. Owner puede reordenar todos; ADMINISTRATOR o MANAGE_ROLES por rol asignado solo puede cambiar posiciones estrictamente inferiores a su máximo, sin desplazar roles protegidos. MANAGE_ROLES sin ADMINISTRATOR no puede mover roles que tengan permisos que no posee. Operación atómica serializable.',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -219,7 +219,7 @@ export const openapi = {
         operationId: 'updateRolePermissions',
         summary: 'Reemplazar los permisos de un rol',
         description:
-          'Owner o miembro real con ADMINISTRATOR por rol asignado. El administrador no-owner solo puede editar roles estrictamente inferiores a su rol más alto. Reemplaza el conjunto completo; [] es válido y duplicados se normalizan y ordenan. No permite quitar ADMINISTRATOR de un rol asignado al propio actor, incluso si es owner o tiene otro rol administrador. Cambia los permisos derivados al leer los roles actuales; sin invalidación de sesiones.',
+          'Owner o miembro real con ADMINISTRATOR o MANAGE_ROLES por rol asignado. No-owner solo edita roles estrictamente inferiores a su máximo. ADMINISTRATOR puede conceder todo; MANAGE_ROLES sin ADMINISTRATOR exige que tanto los permisos existentes como los nuevos estén en sus roles/defaults válidos, nunca overrides. Reemplazo completo; [] válido y duplicados normalizados. No permite quitar ADMINISTRATOR del propio rol (incluso owner), ni MANAGE_ROLES del propio rol siendo no-owner. Sin invalidación de sesiones.',
         security: [{ MockUserId: [] }],
         parameters: ['serverId', 'roleId'].map((name) => ({
           name,
@@ -267,7 +267,7 @@ export const openapi = {
         operationId: 'assignMemberRole',
         summary: 'Asignar un rol a un miembro',
         description:
-          'Sin body. Idempotente: una relación existente devuelve 204 sin duplicarla. Owner sin restricciones jerárquicas. Administrador por rol asignado puede gestionar roles y miembros de nivel igual o inferior al propio, pero no sus propias asignaciones ni las del owner. Membership y Role deben pertenecer al servidor. No emite eventos.',
+          'Sin body. Idempotente: relación existente devuelve 204. Owner sin restricciones. ADMINISTRATOR o MANAGE_ROLES por rol asignado solo gestiona roles estrictamente inferiores y destinatarios de nivel igual o inferior; nunca sus propias asignaciones ni las del owner. MANAGE_ROLES sin ADMINISTRATOR no puede asignar roles con permisos que no posee en roles/defaults válidos. Recursos del mismo servidor. No emite eventos.',
         security: [{ MockUserId: [] }],
         responses: {
           '204': { description: 'Rol asignado o relación ya existente; sin body' },
@@ -290,7 +290,7 @@ export const openapi = {
         operationId: 'removeMemberRole',
         summary: 'Quitar un rol a un miembro',
         description:
-          'Sin body. Idempotente: si no existe la relación devuelve 204. Misma autorización jerárquica que PUT: administrador no-owner no puede autogestionar asignaciones ni gestionar al owner o roles/miembros superiores. Valida que Membership y Role aún existan en el servidor. Elimina exclusivamente esa asignación. No emite eventos.',
+          'Sin body. Idempotente: relación ausente devuelve 204 tras validar recursos y autorización. Misma política que PUT: ADMINISTRATOR o MANAGE_ROLES, rol estrictamente inferior, destinatario igual o inferior, sin autogestión ni gestión del owner. MANAGE_ROLES sin ADMINISTRATOR no puede quitar roles con permisos fuera de su capacidad. Solo elimina esa asignación. No emite eventos.',
         security: [{ MockUserId: [] }],
         responses: {
           '204': { description: 'Asignación eliminada o ya ausente; sin body' },
@@ -355,9 +355,9 @@ export const openapi = {
       post: {
         tags: ['Roles'],
         operationId: 'createRole',
-        summary: 'Crear un rol (solo owner)',
+        summary: 'Crear un rol',
         description:
-          'SCRUM-25: crea un rol al final del orden del servidor con permissions vacío. La autorización y la creación se ejecutan en una transacción serializable. No asigna roles, no calcula permisos efectivos y no genera eventos.',
+          'Owner crea en la posición más alta. Miembros con ADMINISTRATOR o MANAGE_ROLES mediante roles asignados crean inmediatamente debajo de su rol más alto. Renumera atómicamente sin cambiar el orden relativo existente; es la única excepción a posiciones numéricas protegidas. Permisos iniciales vacíos. Transacción serializable con retries; no asigna roles ni emite eventos.',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -378,7 +378,7 @@ export const openapi = {
           },
           '400': errorResponse('UUID, nombre o body inválido'),
           '401': errorResponse('Identidad ausente o inválida'),
-          '403': errorResponse('Solo el owner puede crear roles'),
+          '403': errorResponse('Requiere owner o ADMINISTRATOR/MANAGE_ROLES por rol asignado'),
           '404': errorResponse('Servidor inexistente'),
           '405': {
             ...errorResponse('Método no permitido'),
@@ -490,7 +490,7 @@ export const openapi = {
         operationId: 'updateDefaultPermissions',
         summary: 'Reemplazar los permisos por defecto de los miembros (CA2)',
         description:
-          'Owner o miembro real con ADMINISTRATOR por rol asignado. Reemplaza el conjunto completo; [] es válido y deja sin permisos a los miembros sin rol. Permite todo el catálogo excepto ADMINISTRATOR (400). Los defaults no conceden autoridad administrativa. Conserva MENTION_ROLES y MENTION_EVERYONE como capacidades configurables del servidor.',
+          'Owner o miembro real con ADMINISTRATOR por rol asignado; MANAGE_ROLES no autoriza esta operación. Reemplazo completo, [] válido. Admite permisos ordinarios y CREATE_INVITES, pero rechaza ADMINISTRATOR y MANAGE_ROLES con 400. Defaults solo se aplican a miembros reales. Conserva las capacidades de menciones.',
         security: [{ MockUserId: [] }],
         requestBody: {
           required: true,
@@ -1443,7 +1443,7 @@ export const openapi = {
         operationId: 'createInvitation',
         summary: 'Crear una invitación',
         description:
-          'Genera un código bearer criptográficamente seguro. La expiración y el límite de usos son opcionales. La autorización usa temporalmente un checker dummy que permite todas las operaciones. No consume la invitación ni crea membresías.',
+          'Genera un código bearer criptográficamente seguro. Owner, miembro con ADMINISTRATOR por rol asignado o miembro con CREATE_INVITES desde roles/defaults válidos. Sin Membership no se heredan defaults; MANAGE_ROLES solo no autoriza. Se revalida dentro de la transacción de creación/outbox. Expiración y límite de usos opcionales. No consume la invitación ni crea membresías. No cambia la autorización de revocación.',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -1905,7 +1905,7 @@ export const openapi = {
             type: 'array',
             items: { type: 'string', enum: [...VALID_DEFAULT_PERMISSIONS] },
             description:
-              'Reemplazo completo; vacío válido, duplicados normalizados. ADMINISTRATOR no es un default.',
+              'Reemplazo completo; vacío válido, duplicados normalizados. ADMINISTRATOR y MANAGE_ROLES no son defaults; CREATE_INVITES sí.',
           },
         },
       },

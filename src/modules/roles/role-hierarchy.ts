@@ -1,7 +1,20 @@
+import { PERMISSION_ADMINISTRATOR, PERMISSION_MANAGE_ROLES } from './permissions.js';
+
+export const hasRoleManagementPermission = (
+  roles: readonly { permissions: readonly string[] }[],
+): boolean =>
+  roles.some(
+    (role) =>
+      role.permissions.includes(PERMISSION_ADMINISTRATOR) ||
+      role.permissions.includes(PERMISSION_MANAGE_ROLES),
+  );
+
 /** Authority is built from the current server and actual Membership inside a transaction. */
 export interface RoleAuthority {
   isOwner: boolean;
   isAdministrator: boolean;
+  canManageRoles: boolean;
+  grantablePermissions: readonly string[];
   userId: string;
   membershipId: string | null;
   highestPosition: number | null;
@@ -14,13 +27,24 @@ export const highestRolePosition = (roles: readonly { position: number }[]): num
   );
 
 const hasAdministrativeLevel = (actor: RoleAuthority): boolean =>
-  actor.isAdministrator && actor.membershipId !== null && actor.highestPosition !== null;
+  (actor.isAdministrator || actor.canManageRoles === true) &&
+  actor.membershipId !== null &&
+  actor.highestPosition !== null;
+
+/** Managers cannot manipulate existing privileged roles, even to remove their privileges. */
+export const canManageRolePermissions = (
+  actor: RoleAuthority,
+  permissions: readonly string[],
+): boolean =>
+  actor.isOwner ||
+  actor.isAdministrator ||
+  (hasAdministrativeLevel(actor) &&
+    permissions.every((permission) => actor.grantablePermissions.includes(permission)));
 
 export const canEditRole = (actor: RoleAuthority, role: { position: number }): boolean =>
   actor.isOwner || (hasAdministrativeLevel(actor) && role.position < actor.highestPosition!);
 
-export const canAssignRole = (actor: RoleAuthority, role: { position: number }): boolean =>
-  actor.isOwner || (hasAdministrativeLevel(actor) && role.position <= actor.highestPosition!);
+export const canAssignRole = canEditRole;
 
 export const canManageMemberAssignments = (
   actor: RoleAuthority,
@@ -37,7 +61,7 @@ export const canManageMemberAssignments = (
 /** The complete-set validation is done by the service before evaluating protected positions. */
 export const canReorderRoles = (
   actor: RoleAuthority,
-  roles: readonly { id: string; position: number }[],
+  roles: readonly { id: string; position: number; permissions: readonly string[] }[],
   roleIds: readonly string[],
 ): boolean => {
   if (actor.isOwner) return true;
@@ -47,7 +71,10 @@ export const canReorderRoles = (
     const next = positions.get(role.id);
     return (
       next === role.position ||
-      (next !== undefined && next < actor.highestPosition! && canEditRole(actor, role))
+      (next !== undefined &&
+        next < actor.highestPosition! &&
+        canEditRole(actor, role) &&
+        canManageRolePermissions(actor, role.permissions))
     );
   });
 };

@@ -7,6 +7,25 @@ import type { CreateInvitationDto } from './dtos/create-invitation.dto.js';
 export class InvitationsTransactionRepository {
   constructor(private readonly tx: Prisma.TransactionClient) {}
 
+  findInviteAuthority(serverId: string, userId: string) {
+    return this.tx.server.findUnique({
+      where: { id: serverId },
+      select: {
+        ownerId: true,
+        defaultPermissions: true,
+        memberships: {
+          where: { userId },
+          select: {
+            roles: {
+              where: { role: { serverId } },
+              select: { role: { select: { permissions: true } } },
+            },
+          },
+        },
+      },
+    });
+  }
+
   create(serverId: string, createdBy: string, code: string, input: CreateInvitationDto) {
     return this.tx.invitation.create({
       data: {

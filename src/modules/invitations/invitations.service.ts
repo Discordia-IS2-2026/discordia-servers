@@ -80,6 +80,10 @@ export class InvitationsService {
       const code = this.codeGenerator.generate();
       try {
         return await this.repository.transaction(async (repository, outbox) => {
+          // Revalidate against the same serializable snapshot as the business write.
+          if (!(await this.permissionChecker.canGenerateInvite(userId, serverId, repository))) {
+            throw new ForbiddenError('user cannot generate invitations for this server');
+          }
           const invitation = await repository.create(serverId, userId, code, input);
           const event: InvitationCreatedEvent = {
             eventId: randomUUID(),

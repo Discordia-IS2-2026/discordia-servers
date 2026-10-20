@@ -1,4 +1,4 @@
-import { ALL_PERMISSIONS, PERMISSION_ADMINISTRATOR } from './permissions.js';
+import { ALL_PERMISSIONS, PERMISSION_ADMINISTRATOR, isDefaultPermission } from './permissions.js';
 import { unionRolePermissions } from './role-permissions.js';
 
 /** Callers must obtain these roles from the actor's real, server-scoped Membership. */
@@ -27,10 +27,5 @@ export const effectivePermissions = ({
   const permissions = unionRolePermissions(roles);
   if (hasAdministratorRole(roles)) return [...ALL_PERMISSIONS];
   // Defense in depth for historical/malformed defaults: they never grant admin.
-  return [
-    ...new Set([
-      ...serverDefaults.filter((permission) => permission !== PERMISSION_ADMINISTRATOR),
-      ...permissions,
-    ]),
-  ].sort();
+  return [...new Set([...serverDefaults.filter(isDefaultPermission), ...permissions])].sort();
 };
