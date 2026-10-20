@@ -87,6 +87,21 @@ export class RolesController {
     sendJson(res, 200, await this.service.updatePermissions(serverId, roleId, userId, input));
   }
 
+  async memberRoles(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+    membershipId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'GET') throw new MethodNotAllowedError(['GET']);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    if (!isUuid(membershipId)) throw new BadRequestError('membershipId must be a UUID');
+    const userId = getUserId(req.headers);
+    const context = await this.service.memberRoles(serverId, membershipId, userId);
+    res.setHeader('Cache-Control', 'private, no-store');
+    sendJson(res, 200, context);
+  }
+
   async membershipRole(
     req: IncomingMessage,
     res: ServerResponse,

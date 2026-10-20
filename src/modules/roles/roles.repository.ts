@@ -12,7 +12,10 @@ export class RolesTransactionRepository {
     return this.tx.membership.findUnique({
       where: { id: membershipId },
       include: {
-        roles: { where: { role: { serverId } }, include: { role: { select: { position: true } } } },
+        roles: {
+          where: { role: { serverId } },
+          include: { role: { select: { id: true, position: true } } },
+        },
       },
     });
   }

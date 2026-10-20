@@ -94,6 +94,27 @@ export const canManageMemberAssignments = (
     target.userId !== ownerId &&
     (highestRolePosition(target.roles.map(({ role }) => role)) ?? -1) <= actor.highestPosition!);
 
+export type AssignmentUnavailableReason =
+  | 'MISSING_MANAGE_ROLES_PERMISSION'
+  | 'TARGET_PROTECTED'
+  | 'INSUFFICIENT_ROLE_HIERARCHY'
+  | 'ROLE_PERMISSIONS_OUT_OF_SCOPE';
+
+/** Shared by mutation authorization and recipient-specific read capabilities. */
+export const assignmentUnavailableReason = (
+  actor: RoleAuthority,
+  target: Parameters<typeof canManageMemberAssignments>[1],
+  role: { position: number; permissions: readonly string[] },
+  ownerId: string,
+): AssignmentUnavailableReason | null => {
+  if (actor.isOwner) return null;
+  if (!hasAdministrativeLevel(actor)) return 'MISSING_MANAGE_ROLES_PERMISSION';
+  if (!canManageMemberAssignments(actor, target, ownerId)) return 'TARGET_PROTECTED';
+  if (!canAssignRole(actor, role)) return 'INSUFFICIENT_ROLE_HIERARCHY';
+  if (!canManageRolePermissions(actor, role.permissions)) return 'ROLE_PERMISSIONS_OUT_OF_SCOPE';
+  return null;
+};
+
 /** The complete-set validation is done by the service before evaluating protected positions. */
 export const canReorderRoles = (
   actor: RoleAuthority,

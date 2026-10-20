@@ -19,7 +19,7 @@ import { effectivePermissions, hasAdministratorRole } from './effective-permissi
 import {
   highestRolePosition,
   canAssignRole,
-  canManageMemberAssignments,
+  assignmentUnavailableReason,
   canReorderRoles,
   canManageRolePermissions,
   hasRoleManagementPermission,
@@ -30,6 +30,7 @@ import {
 } from './role-hierarchy.js';
 import type { ReorderRolesInput } from './dtos/reorder-roles.dto.js';
 import type { RoleManagementContextResponseDto } from './dtos/role-management-context-response.dto.js';
+import type { MemberRolesResponseDto } from './dtos/member-roles-response.dto.js';
 
 // Initial permissions on newly created roles; this does not define a server default role.
 export const DEFAULT_ROLE_PERMISSIONS: readonly string[] = Object.freeze([]);
@@ -212,6 +213,43 @@ export class RolesService {
     });
   }
 
+  memberRoles(
+    serverId: string,
+    membershipId: string,
+    userId: string,
+  ): Promise<MemberRolesResponseDto> {
+    return this.repository.transaction(async (repository) => {
+      const { server, authority } = await this.readActorContext(repository, serverId, userId);
+      if (!authority.isOwner && authority.membershipId === null)
+        throw new ForbiddenError('only server members can view member roles');
+      const target = await repository.findMembership(membershipId, serverId);
+      if (!target || target.serverId !== serverId) throw new NotFoundError('membership not found');
+      const assignedIds = new Set(target.roles.map(({ role }) => role.id));
+      const roles = await repository.listRoles(serverId);
+      return {
+        serverId,
+        membershipId,
+        roles: roles.map((role) => {
+          const assigned = assignedIds.has(role.id);
+          const unavailable = assignmentUnavailableReason(authority, target, role, server.ownerId);
+          const assignUnavailableReason =
+            unavailable ?? (assigned ? 'ROLE_ALREADY_ASSIGNED' : null);
+          const removeUnavailableReason = unavailable ?? (assigned ? null : 'ROLE_NOT_ASSIGNED');
+          return {
+            roleId: role.id,
+            name: role.name,
+            position: role.position,
+            assigned,
+            canAssign: assignUnavailableReason === null,
+            canRemove: removeUnavailableReason === null,
+            assignUnavailableReason,
+            removeUnavailableReason,
+          };
+        }),
+      };
+    });
+  }
+
   reorder(
     serverId: string,
     userId: string,
@@ -312,11 +350,7 @@ export class RolesService {
         membershipId,
         roleId,
       );
-      if (
-        !canAssignRole(authority, role) ||
-        !canManageRolePermissions(authority, role.permissions) ||
-        !canManageMemberAssignments(authority, membership, server.ownerId)
-      )
+      if (assignmentUnavailableReason(authority, membership, role, server.ownerId) !== null)
         throw new ForbiddenError(
           'cannot assign roles above your hierarchy, manage superior members or the owner, or manage your own assignments',
         );
@@ -338,11 +372,7 @@ export class RolesService {
         membershipId,
         roleId,
       );
-      if (
-        !canAssignRole(authority, role) ||
-        !canManageRolePermissions(authority, role.permissions) ||
-        !canManageMemberAssignments(authority, membership, server.ownerId)
-      )
+      if (assignmentUnavailableReason(authority, membership, role, server.ownerId) !== null)
         throw new ForbiddenError(
           'cannot remove roles above your hierarchy, manage superior members or the owner, or manage your own assignments',
         );
