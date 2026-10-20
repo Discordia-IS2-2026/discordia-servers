@@ -582,6 +582,106 @@ individual todavía. No se genera `role.created`
 porque no hay un consumidor identificado. Roles permanece preparado en su propio
 módulo para futuras US.
 
+## Contexto administrativo de roles
+
+```http
+GET /servers/{serverId}/roles/management-context
+X-User-Id: <UUID del actor>
+```
+
+Devuelve `200` con `Cache-Control: private, no-store`. Requiere owner o Membership
+real en ese servidor; un miembro común puede consultar, pero recibe capacidades
+de gestión en false. Falta identidad: `401`; UUID inválido: `400`; servidor ausente:
+`404`; actor ajeno: `403`; otro método: `405`, `Allow: GET`; excepción inesperada:
+`500` genérico. Todos los errores usan Problem Details. La identidad es la misma
+que en los demás endpoints; el frontend usa su integración existente con Gateway,
+no inventa una identidad a partir del body/query.
+
+Respuesta:
+
+```ts
+{
+  serverId: string;
+  actor: {
+    isOwner: boolean;
+    hasAdministratorRole: boolean;
+    hasManageRolesPermission: boolean;
+    highestRolePosition: number | null;
+    canCreateRoles: boolean;
+    grantablePermissions: string[];
+    reorderablePositions: number[];
+  };
+  roles: (RoleResponseDto & {
+    assignedToActor: boolean;
+    capabilities: {
+      canEditPermissions: boolean;
+      selectablePermissions: string[];
+      requiredPermissions: string[];
+      canAssignToEligibleMembers: boolean;
+      canRemoveFromEligibleMembers: boolean;
+      canReorder: boolean;
+    };
+  })[];
+}
+```
+
+`roles` contiene todos los roles del servidor por position DESC e ID ASC, con los
+mismos campos básicos del listado de menciones. No cambia el contrato ni la
+autorización de `GET /servers/{serverId}/roles`: sigue devolviendo `{ data: Role[] }`
+a cualquier miembro/owner y no incluye capacidades administrativas.
+
+### Interpretación para el frontend
+
+- `isOwner` refleja Server.ownerId, incluso sin Membership. Su posición máxima
+  es null si no tiene roles, no una posición artificial infinita.
+- `hasAdministratorRole` y `hasManageRolesPermission` describen permisos explícitos
+  de roles realmente asignados. Un owner puede tener ambos false y administrar;
+  un ADMINISTRATOR puede tener MANAGE_ROLES false y gestionar roles igualmente.
+  Usar las capacidades calculadas, no inferirlas solamente de esos indicadores.
+- `highestRolePosition` es el máximo de todos los roles asignados, aunque el más
+  alto no conceda administración. Roles ajenos al servidor se excluyen.
+- `canCreateRoles` usa la autorización de creación y verifica espacio en el entero
+  de posiciones. Owner crea arriba; los demás debajo de su rol más alto, sin
+  cambiar las reglas actuales de inserción.
+- `grantablePermissions` es todo el catálogo para owner/ADMINISTRATOR; para gestor
+  sin ADMINISTRATOR, su base real de roles/defaults válidos. Para miembro común,
+  `[]`. No indica permisos efectivos de canal ni autoridad administrativa global.
+- `canEditPermissions` combina jerarquía y la política conservadora de permisos
+  **existentes**. No basta con que el rol sea inferior. `selectablePermissions`
+  delimita el nuevo conjunto; es `[]` si el rol no es editable.
+- `requiredPermissions` señala qué permisos propios no pueden quitarse en el PUT
+  de permisos: ADMINISTRATOR, incluso para el owner; MANAGE_ROLES para no-owner.
+  Esos toggles deben permanecer seleccionados. No es una prohibición general de
+  reordenar el rol ni de gestionar sus asignaciones a otros miembros.
+- `canAssignToEligibleMembers` y `canRemoveFromEligibleMembers` solo verifican el
+  **rol**: nivel estrictamente inferior y permisos dentro del alcance del actor,
+  salvo owner. El destinatario todavía debe existir en el servidor y cumplir
+  la política de autogestión, ownership y jerarquía. Que el actor tenga el rol
+  (`assignedToActor`) no impide asignárselo a otro miembro elegible.
+- `reorderablePositions` enumera slots elegibles por posición descendente. Pueden
+  ser discontinuos: por ejemplo `[2, 0]` si el rol de posición 1 está protegido.
+  Esos slots pueden permutarse manteniendo los protegidos inmóviles. `canReorder`
+  es false para todos si hay menos de dos roles movibles. No es un rango ni
+  autoriza cualquier arrastre que desplace roles intermedios.
+
+Ejemplo de capacidades de un gestor en posición 2, con MANAGE_ROLES y VIEW_CHANNEL:
+un rol inferior con VIEW_CHANNEL es editable, selecciona únicamente esos dos
+permisos, y es asignable a **destinatarios elegibles**. Un rol inferior con
+CONNECT_VOICE no es editable, asignable, removible ni movible por ese gestor.
+Un rol igual/superior tampoco lo es. El owner conserva sus facultades actuales.
+
+La consulta comparte lectura de autoridad y helpers con las mutaciones, dentro
+de una transacción serializable: servidor, Membership con roles y listado completo.
+No consulta por cada rol, no accede a otros servicios y no persiste datos ni outbox.
+No devuelve asignaciones de otros miembros ni sustituye una consulta futura de esas
+asignaciones. No hay cambios de modelo o migraciones.
+
+Es un snapshot orientativo, no una autorización reutilizable: toda mutación
+revalida. Cambios concurrentes pueden producir `403`, `404` o invalidar el conjunto
+completo de un reordenamiento (`400`). Refrescar el contexto después de mutaciones
+y ante rechazos; no almacenar estas capacidades en JWT ni usar check-membership
+de un canal para inferir gestión de roles de servidor.
+
 ## Jerarquía y reordenamiento de roles
 
 Mayor `Role.position` significa mayor jerarquía. El nivel de un miembro es el

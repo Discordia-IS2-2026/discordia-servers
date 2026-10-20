@@ -171,6 +171,46 @@ export const openapi = {
         },
       },
     },
+    '/servers/{serverId}/roles/management-context': {
+      get: {
+        tags: ['Roles'],
+        operationId: 'getRoleManagementContext',
+        summary: 'Consultar capacidades de gestión de roles del actor en un servidor',
+        description:
+          'Owner o miembro real, incluso sin gestión (capacidades false); usuarios ajenos reciben 403. Snapshot serializable sin escrituras, orden position DESC/id ASC. No modifica GET /roles usado por menciones. canEditPermissions contempla jerarquía y privilegios existentes; selectablePermissions delimita el nuevo conjunto y requiredPermissions no puede omitirse al editar. canAssignToEligibleMembers/canRemoveFromEligibleMembers evalúan solo el rol: falta validar destinatario (self, owner, Membership y jerarquía). reorderablePositions son slots posiblemente discontinuos; canReorder exige al menos dos roles movibles. El PUT valida el conjunto completo y cada desplazamiento, no solo el rol arrastrado. Sin caché; mutaciones revalidan todo y pueden devolver 403 por cambios concurrentes.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Contexto administrativo del actor y capacidades por rol',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/RoleManagementContext' },
+              },
+            },
+          },
+          '400': errorResponse('serverId debe ser UUID'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Actor ajeno al servidor, salvo owner'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/servers/{serverId}/roles/order': {
       put: {
         tags: ['Roles'],
@@ -1944,6 +1984,140 @@ export const openapi = {
             items: { type: 'string', enum: [...VALID_PERMISSIONS] },
             description:
               'Permisos efectivos del actor: defaults más los de sus roles (todo el catálogo para owner/ADMINISTRATOR). La UI ofrece @everyone en el autocompletado si incluye MENTION_EVERYONE.',
+          },
+        },
+      },
+      RoleManagementContext: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['serverId', 'actor', 'roles'],
+        properties: {
+          serverId: { type: 'string', format: 'uuid' },
+          actor: {
+            type: 'object',
+            additionalProperties: false,
+            required: [
+              'isOwner',
+              'hasAdministratorRole',
+              'hasManageRolesPermission',
+              'highestRolePosition',
+              'canCreateRoles',
+              'grantablePermissions',
+              'reorderablePositions',
+            ],
+            properties: {
+              isOwner: { type: 'boolean' },
+              hasAdministratorRole: {
+                type: 'boolean',
+                description:
+                  'ADMINISTRATOR explícito en un rol realmente asignado, nunca defaults/overrides.',
+              },
+              hasManageRolesPermission: {
+                type: 'boolean',
+                description:
+                  'MANAGE_ROLES explícito en un rol asignado. Owner/ADMINISTRATOR pueden gestionar sin tener este flag.',
+              },
+              highestRolePosition: {
+                type: 'integer',
+                nullable: true,
+                minimum: 0,
+                description:
+                  'Máximo de todos los roles asignados. Null si no tiene roles, incluso owner.',
+              },
+              canCreateRoles: {
+                type: 'boolean',
+                description:
+                  'Autoridad de creación y espacio disponible en posiciones. Owner crea arriba, otros debajo de su máximo.',
+              },
+              grantablePermissions: {
+                type: 'array',
+                uniqueItems: true,
+                items: { type: 'string', enum: [...VALID_PERMISSIONS] },
+                description:
+                  'Permisos concedibles al editar un rol elegible; no autoridad global. Owner/ADMINISTRATOR: catálogo completo; gestor: base válida de roles/defaults; miembro común: [].',
+              },
+              reorderablePositions: {
+                type: 'array',
+                uniqueItems: true,
+                items: { type: 'integer', minimum: 0 },
+                description:
+                  'Slots elegibles DESC, no necesariamente consecutivos. [] si hay menos de dos roles movibles. No es autorización de cualquier arrastre.',
+              },
+            },
+          },
+          roles: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/RoleWithManagementCapabilities' },
+          },
+        },
+      },
+      RoleWithManagementCapabilities: {
+        type: 'object',
+        additionalProperties: false,
+        required: [
+          'id',
+          'serverId',
+          'name',
+          'position',
+          'permissions',
+          'createdAt',
+          'updatedAt',
+          'assignedToActor',
+          'capabilities',
+        ],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          position: { type: 'integer', minimum: 0 },
+          permissions: { type: 'array', items: { type: 'string', enum: [...VALID_PERMISSIONS] } },
+          createdAt: { type: 'string', format: 'date-time' },
+          updatedAt: { type: 'string', format: 'date-time' },
+          assignedToActor: { type: 'boolean' },
+          capabilities: {
+            type: 'object',
+            additionalProperties: false,
+            required: [
+              'canEditPermissions',
+              'selectablePermissions',
+              'requiredPermissions',
+              'canAssignToEligibleMembers',
+              'canRemoveFromEligibleMembers',
+              'canReorder',
+            ],
+            properties: {
+              canEditPermissions: {
+                type: 'boolean',
+                description:
+                  'Permite abrir edición de este rol. El nuevo conjunto también debe ser seleccionable y conservar requiredPermissions.',
+              },
+              selectablePermissions: {
+                type: 'array',
+                uniqueItems: true,
+                items: { type: 'string', enum: [...VALID_PERMISSIONS] },
+              },
+              requiredPermissions: {
+                type: 'array',
+                uniqueItems: true,
+                items: { type: 'string', enum: ['ADMINISTRATOR', 'MANAGE_ROLES'] },
+                description:
+                  'Permisos propios que deben permanecer al editar. No es una restricción global sobre asignaciones o reordenamiento.',
+              },
+              canAssignToEligibleMembers: {
+                type: 'boolean',
+                description: 'Elegibilidad del rol, NO autorización sobre cualquier destinatario.',
+              },
+              canRemoveFromEligibleMembers: {
+                type: 'boolean',
+                description:
+                  'Elegibilidad del rol para quitar asignaciones a destinatarios autorizados.',
+              },
+              canReorder: {
+                type: 'boolean',
+                description:
+                  'Puede permutarse con otros roles elegibles en reorderablePositions; roles protegidos no cambian posición.',
+              },
+            },
           },
         },
       },

@@ -59,11 +59,45 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/ownership-transfers/{transferId}/reject',
     '/servers/{serverId}/permissions',
     '/servers/{serverId}/roles',
+    '/servers/{serverId}/roles/management-context',
     '/servers/{serverId}/roles/order',
     '/servers/{serverId}/roles/{roleId}/permissions',
     '/staff/servers',
   ]);
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
+  const management = spec.paths['/servers/{serverId}/roles/management-context'].get;
+  assert.equal(management.operationId, 'getRoleManagementContext');
+  assert.deepEqual(management.security, [{ MockUserId: [] }]);
+  assert.deepEqual(management.responses['405'].headers.Allow.schema.enum, ['GET']);
+  assert.equal(
+    management.responses['200'].headers['Cache-Control'].schema.enum[0],
+    'private, no-store',
+  );
+  assert.equal(
+    management.responses['200'].content['application/json'].schema.$ref,
+    '#/components/schemas/RoleManagementContext',
+  );
+  assert.deepEqual(spec.components.schemas.RoleManagementContext.required, [
+    'serverId',
+    'actor',
+    'roles',
+  ]);
+  assert.equal(
+    spec.components.schemas.RoleManagementContext.properties.actor.properties.highestRolePosition
+      .nullable,
+    true,
+  );
+  const managementCapabilities =
+    spec.components.schemas.RoleWithManagementCapabilities.properties.capabilities;
+  for (const field of [
+    'canEditPermissions',
+    'selectablePermissions',
+    'requiredPermissions',
+    'canAssignToEligibleMembers',
+    'canRemoveFromEligibleMembers',
+    'canReorder',
+  ])
+    assert.ok(managementCapabilities.required.includes(field));
   const reorder = spec.paths['/servers/{serverId}/roles/order'].put;
   assert.equal(reorder.operationId, 'reorderRoles');
   assert.deepEqual(reorder.security, [{ MockUserId: [] }]);

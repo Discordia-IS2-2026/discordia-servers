@@ -177,6 +177,22 @@ test('built application serves critical flows through a real process and Postgre
     roleIds,
   );
 
+  const roleContextResponse = await request(
+    `${baseUrl}/servers/${createdServer.id}/roles/management-context`,
+    {
+      headers: { 'x-user-id': ownerId },
+    },
+  );
+  assert.equal(roleContextResponse.status, 200);
+  assert.equal(roleContextResponse.headers.get('cache-control'), 'private, no-store');
+  const roleContext = await roleContextResponse.json();
+  assert.equal(roleContext.actor.isOwner, true);
+  assert.equal(roleContext.actor.canCreateRoles, true);
+  assert.deepEqual(
+    roleContext.roles.map((role: { id: string }) => role.id),
+    roleIds,
+  );
+
   const ownerServersResponse = await request(`${baseUrl}/servers/me`, {
     headers: { 'x-user-id': ownerId },
   });

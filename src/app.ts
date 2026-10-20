@@ -90,6 +90,14 @@ export const createApp = (
         return;
       }
 
+      const roleManagementContextRoute = /^\/servers\/([^/]+)\/roles\/management-context\/?$/.exec(
+        pathname,
+      );
+      if (roleManagementContextRoute) {
+        await rolesController.managementContext(req, res, roleManagementContextRoute[1]);
+        return;
+      }
+
       const roleOrderRoute = /^\/servers\/([^/]+)\/roles\/order\/?$/.exec(pathname);
       if (roleOrderRoute) {
         await rolesController.reorder(req, res, roleOrderRoute[1]);

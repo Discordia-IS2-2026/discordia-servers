@@ -78,6 +78,14 @@ real para heredar defaults y revalidación transaccional; revocación conserva s
 política temporal anterior y no se deriva de CREATE_INVITES.
 La persistencia usa channelType interno, FK compuesta y CHECKs PostgreSQL.
 
+La UI administrativa de roles consulta GET
+`/servers/{serverId}/roles/management-context`, separado del listado de menciones
+`GET /servers/{serverId}/roles`. RolesService reutiliza el mismo contexto de actor
+y helpers de autorización de las mutaciones. Devuelve capacidades por rol,
+permisos seleccionables/obligatorios y slots de reordenamiento; asignación sigue
+necesitando validación del destinatario. Es lectura privada sin caché, con consultas
+acotadas dentro de una transacción, sin escrituras, eventos ni nuevo schema.
+
 - Contrato de servidores: [servers-api.md](contracts/servers-api.md)
 - Contrato de canales: [channels-api.md](contracts/channels-api.md)
 - Swagger UI: [swagger.md](swagger.md)
