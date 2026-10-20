@@ -61,6 +61,7 @@ export class ServersRepository {
             name: true,
             iconUrl: true,
             ownerId: true,
+            suspendedAt: true,
           },
         },
       },

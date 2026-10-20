@@ -19,6 +19,7 @@ const bootstrapServer = createApp(
   {},
   {},
   { secret: config.jwtSecret, isRevoked: revocation.isRevoked },
+  { secret: config.jwtSecret, isSessionRevoked: revocation.isSessionRevoked },
 );
 const authorizationServer = createRabbitAuthorizationServer(
   prisma,

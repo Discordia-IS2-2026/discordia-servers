@@ -8,6 +8,7 @@ import {
   type ListMembersInput,
   type ListMembersResponseDto,
 } from './dtos/list-members.dto.js';
+import { assertServerNotSuspended } from '../servers/server-suspension.js';
 import type { MembershipsRepository } from './memberships.repository.js';
 
 export class MembershipsService {
@@ -28,6 +29,7 @@ export class MembershipsService {
     if (!isMember) {
       throw new ForbiddenError('only server members can view members');
     }
+    assertServerNotSuspended(server);
 
     const rows = await this.repository.listMemberships(serverId, input);
     const hasMore = rows.length > input.limit;
@@ -52,6 +54,8 @@ export class MembershipsService {
 
       const membership = await repository.findMembership(serverId, userId);
       if (!membership) return { serverId, leftNow: false };
+      // La membresía tiene que seguir intacta para cuando se levante la suspensión.
+      assertServerNotSuspended(server);
 
       const revokedAt = new Date();
       const deletion = await repository.deleteMembership(membership.id);

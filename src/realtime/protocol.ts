@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import jwt from 'jsonwebtoken';
 import type { PrismaClient } from '../generated/prisma/client.js';
+import { accessIdentity } from '../http/access-token.js';
 import { BadRequestError, ForbiddenError, UnauthorizedError } from '../http/errors.js';
 import { isUuid } from '../http/identity.js';
+import { isServerSuspended } from '../modules/servers/server-suspension.js';
+
+export { accessIdentity };
 
 export const REALTIME_EXCHANGE = 'discordia.realtime';
 export const orderRoutingKey = (serverId: string) => `server.${serverId}.order.updated`;
@@ -36,31 +39,16 @@ export function parseSubscriptionLogin(login: string): SubscriptionIdentity | un
   return { serverId, userId, expiresAt, issuedAt, nonce };
 }
 
-export function accessIdentity(token: string, secret: string) {
-  try {
-    const identity = jwt.verify(token, secret, { algorithms: ['HS256'] });
-    if (
-      typeof identity === 'string' ||
-      identity.type !== 'access' ||
-      !isUuid(identity.sub) ||
-      !Number.isSafeInteger(identity.exp) ||
-      !Number.isSafeInteger(identity.iat)
-    )
-      throw new Error('invalid identity');
-    return { userId: identity.sub, expiresAt: identity.exp!, issuedAt: identity.iat! };
-  } catch {
-    throw new UnauthorizedError('a valid access token is required');
-  }
-}
-
 export async function hasServerAccess(
   db: PrismaClient,
   serverId: string,
   userId: string,
 ): Promise<boolean> {
   const server = await db.server.findUnique({ where: { id: serverId } });
+  // Suspendido: ni credenciales nuevas ni autorización del broker, aunque sea miembro.
   return Boolean(
     server &&
+    !isServerSuspended(server) &&
     (server.ownerId === userId ||
       (await db.membership.findUnique({
         where: { serverId_userId: { serverId, userId } },

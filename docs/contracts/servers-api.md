@@ -102,11 +102,16 @@ que existe una Membership del usuario:
       "id": "uuid",
       "name": "Mi servidor",
       "iconUrl": null,
-      "ownerId": "uuid"
+      "ownerId": "uuid",
+      "status": "active"
     }
   ]
 }
 ```
+
+`status` vale `active` o `suspended`. Un servidor suspendido por el staff se
+sigue listando para que el cliente lo muestre como tal, pero todos sus
+endpoints responden **403** (ver [Suspensión de servidor](#suspensión-de-servidor)).
 
 Sin memberships responde **200** con `{ "data": [] }`. El orden estable es
 `Membership.joinedAt ASC`, seguido por `serverId ASC`. No hay paginación por
@@ -445,13 +450,18 @@ UUID inválidos usan **400**, identidad ausente **401** y otros métodos **405**
 ### Listar servidores de la plataforma (staff)
 
 ```http
-GET /staff/servers?q=<texto>&limit=50&cursor=<opaque>
+GET /staff/servers?q=<texto>&status=<active|suspended>&limit=50&cursor=<opaque>
+Authorization: Bearer <access token con rol staff>
 ```
 
-Solo para el staff de la plataforma. El Gateway exige el rol en `/staff/*` e
-inyecta `X-User-Role` desde el JWT; el servicio lo vuelve a validar como
-segunda barrera con `requireStaff()`. Un `X-User-Role` ausente o distinto de
-`staff` recibe **403**, antes de validar la query. No requiere `X-User-Id`.
+Solo para el staff de la plataforma. El Gateway exige el rol en `/staff/*`; el
+servicio **no confía en headers inyectados** (`X-User-Role` se ignora): como
+`discordia-users` (`get_current_staff_id`), verifica el access token de
+`Authorization` (firma HS256 con `JWT_SECRET`, `type: "access"`, vencimiento),
+la marca de revocación `password_revoked:{userId}` en Redis (`iat <= marca` es
+revocado) y el claim `rol === "staff"`. Token ausente, inválido, vencido o
+revocado: **401**. Rol distinto de staff: **403**. Ambos antes de validar la
+query o el body. Lo mismo aplica a todos los endpoints `/staff/servers/*`.
 
 ```json
 {
@@ -463,26 +473,37 @@ segunda barrera con `requireStaff()`. Un `X-User-Role` ausente o distinto de
       "ownerId": "uuid",
       "memberCount": 12,
       "createdAt": "2026-10-01T00:00:00.000Z",
-      "status": "active"
+      "status": "suspended",
+      "suspension": {
+        "id": "uuid",
+        "reason": "Denuncia por spam",
+        "suspendedBy": "uuid-staff",
+        "suspendedAt": "2026-10-16T12:00:00.000Z",
+        "reactivatedBy": null,
+        "reactivatedAt": null
+      }
     }
   ],
   "nextCursor": null
 }
 ```
 
-- `memberCount` es la cantidad de Memberships (incluye al owner) y se calcula
-  en la misma consulta del listado, sin una query por servidor.
-- `status` vale siempre `"active"` hasta que SCRUM-84 agregue la columna.
+- `memberCount` es la cantidad de Memberships (incluye al owner). Se calcula
+  en la misma consulta del listado, sin una query por servidor, igual que la
+  suspensión vigente.
+- `status` es `active` o `suspended`. `suspension` es la suspensión abierta,
+  o `null` si el servidor está activo.
+- `status` (query, opcional) filtra por estado vigente.
 - `q` es opcional: filtra por nombre que contenga el texto, sin distinguir
   mayúsculas. Se recortan espacios y un valor vacío equivale a no filtrar.
   `%`, `_` y `\` se buscan literalmente. Máximo 100 caracteres.
 - Orden estable descendente por `createdAt` e `id` (más nuevos primero).
   `limit` vale `50` por defecto y admite de `1` a `100`. El cursor es opaco y
-  debe reenviarse junto con el mismo `q`.
+  debe reenviarse con los mismos filtros.
 
-`q`, `limit`, cursor o query inválidos devuelven **400**; otros métodos **405**
-con `Allow: GET`. La respuesta lleva `Cache-Control: private, no-store`. Es una
-lectura pura: no modifica datos ni genera eventos.
+### Suspender, reactivar e historial (staff)
+
+Ver [Suspensión de servidor](#suspensión-de-servidor).
 
 ### Transferir ownership
 
@@ -537,7 +558,10 @@ Respuesta permitida:
 
 Devuelve `200` con `allowed: true` si el usuario es propietario o miembro del
 servidor al que pertenece el canal. Para usuarios ajenos devuelve `200` con
-`allowed: false`. En ambos casos incluye `serverId`, el servidor al que pertenece
+`allowed: false`. Si el servidor está **suspendido** también devuelve `200` con
+`allowed: false`, aun para miembros y owner: se mantiene `200` (y no `403` u otro
+código) porque Messaging y Voice solo interpretan `200`/`403` como decisión de
+acceso y cualquier otro código lo tratan como falla del servicio. En ambos casos incluye `serverId`, el servidor al que pertenece
 el canal: Messaging lo agrega a sus eventos de mensajes y lo trata como opcional,
 así que el campo es aditivo. Consulta la membresía actual sin caché, con
 `Cache-Control: private, no-store`. Comparte la regla de acceso de las consultas
@@ -742,3 +766,105 @@ remota: el consumidor actual de Messaging solo marca el canal como eliminado.
 La eliminación física de mensajes, índices y reacciones requiere cambios allí.
 Por eso CA 1 completo queda pendiente de verificar esa limpieza remota.
 El endpoint puede ser usado por Web y Mobile; este workspace solo contiene Web.
+
+# Suspensión de servidor
+
+El staff de la plataforma puede suspender un servidor para bloquear su actividad
+mientras se investiga una denuncia, **sin borrar nada**: membresías, canales,
+categorías, invitaciones, baneos, transferencias pendientes y mensajes quedan
+intactos. Al reactivarlo, los miembros recuperan el acceso con las mismas filas.
+
+## Modelo
+
+- `Server.suspendedAt` (nullable): estado vigente. No nulo = suspendido. Es lo
+  único que leen los chequeos de acceso.
+- `ServerSuspension`: historial (`reason`, `suspendedBy`, `suspendedAt`,
+  `reactivatedBy`, `reactivatedAt`). Un índice único parcial
+  (`WHERE "reactivatedAt" IS NULL`) garantiza a lo sumo una suspensión abierta
+  por servidor. Ambos se escriben en la misma transacción `Serializable`.
+
+## Endpoints (solo staff, `Authorization: Bearer`)
+
+```http
+POST /staff/servers/{serverId}/suspend
+Content-Type: application/json
+
+{ "reason": "Denuncia por spam" }
+```
+
+`reason` es obligatorio (se recortan espacios; vacío o más de 512 caracteres
+es **400**; campos extra son **400**). Responde **200** con el `StaffServer`
+(`status: "suspended"`, `suspension` con el motivo). **404** si no existe,
+**409** `server is already suspended` si ya estaba suspendido.
+
+```http
+POST /staff/servers/{serverId}/reactivate
+```
+
+Sin body. Responde **200** con `status: "active"` y `suspension: null`. **404**
+si no existe, **409** `server is not suspended` si no estaba suspendido.
+
+```http
+GET /staff/servers/{serverId}/suspensions
+```
+
+Historial completo, la más reciente primero: `{ "data": [StaffServerSuspension] }`.
+
+## Efecto sobre los miembros
+
+Mientras `suspendedAt` no es nulo, toda operación de un miembro **o del owner**
+sobre el servidor responde **403** `server is suspended`: lecturas (canales,
+categorías, miembros, baneos, preview de invitación), escrituras (canales,
+categorías, invitaciones, baneos, borrar el servidor), abandonarlo, unirse por
+invitación y crear/aceptar/rechazar/cancelar transferencias de ownership. Las
+transferencias `PENDING` **siguen pendientes** y se pueden retomar al reactivar.
+
+El chequeo se hace **después** de los de existencia y permisos: alguien ajeno al
+servidor sigue recibiendo su error habitual (`404`/`403`) y no se entera de la
+suspensión. La regla vive en `src/modules/servers/server-suspension.ts`.
+
+- `GET /servers/me` lo sigue listando con `status: "suspended"`.
+- `GET /internal/channels/{channelId}/membership` → `200 { allowed: false }`.
+- `GET /servers/{serverId}/realtime` → **403** y los callbacks de RabbitMQ niegan.
+- Otros servidores del mismo usuario no se ven afectados.
+
+## Eventos
+
+Se publican por la outbox en `discordia.servers` (routing key = tipo), con los
+campos también en la raíz como el resto de los eventos.
+
+`server.suspended`:
+
+```json
+{
+  "serverId": "uuid",
+  "suspensionId": "uuid",
+  "suspendedBy": "uuid-staff",
+  "suspendedAt": "2026-10-16T12:00:00.000Z",
+  "reason": "Denuncia por spam",
+  "channelIds": ["uuid-canal-1", "uuid-canal-2"]
+}
+```
+
+`channelIds` viaja porque Messaging no tiene la relación canal → servidor (igual
+que con `channel.deleted`). Voice usa `serverId` y cierra las salas del servidor.
+
+`server.reactivated`:
+
+```json
+{
+  "serverId": "uuid",
+  "suspensionId": "uuid",
+  "reactivatedBy": "uuid-staff",
+  "reactivatedAt": "2026-10-16T13:00:00.000Z"
+}
+```
+
+Ambos están en el set de avisos de tiempo real: antes de publicarlos se cierran
+las suscripciones STOMP del servidor que ya no están autorizadas (todas, si está
+suspendido) y los clientes reciben `server.order.updated` para volver a pedir el
+estado por REST.
+
+Como los eventos se publican con `mandatory: true`, necesitan al menos una cola
+suscripta (Messaging, Voice o Notifications); si no hay ninguna quedan
+pendientes y se reintentan.

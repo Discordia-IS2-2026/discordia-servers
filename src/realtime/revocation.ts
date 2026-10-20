@@ -6,6 +6,8 @@ interface RevocationChecker {
   connect(): Promise<void>;
   close(): Promise<void>;
   isRevoked: RevocationCheck;
+  /** Mismo criterio que discordia-users (is_session_revoked): iat <= marca. */
+  isSessionRevoked: RevocationCheck;
 }
 
 export function createRevocationChecker(url: string): RevocationChecker {
@@ -23,6 +25,11 @@ export function createRevocationChecker(url: string): RevocationChecker {
     isRevoked: async (userId: string, issuedAt: number) => {
       const revokedAt = await redis.get(`password_revoked:${userId}`);
       return revokedAt !== null && issuedAt < Number(revokedAt);
+    },
+    isSessionRevoked: async (userId: string, issuedAt: number) => {
+      const revokedAt = await redis.get(`password_revoked:${userId}`);
+      // <= a propósito, como users: un token del mismo segundo que la suspensión no sobrevive.
+      return revokedAt !== null && issuedAt <= Number(revokedAt);
     },
   };
 }

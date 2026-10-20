@@ -20,6 +20,7 @@ test('POST invitation join HTTP contract', async (t) => {
   let uses = 0;
   let membership: { id: string; serverId: string; userId: string; joinedAt: Date } | null = null;
   let bannedUser: string | null = null;
+  let suspendedAt: Date | null = null;
   let transactionCalls = 0;
   const outboxEvents: Array<{ type: string; payload: Record<string, unknown> }> = [];
   const invitation = {
@@ -34,6 +35,7 @@ test('POST invitation join HTTP contract', async (t) => {
     createdAt: joinedAt,
   };
   const tx = {
+    server: { findUnique: async () => ({ id: serverId, suspendedAt }) },
     membership: {
       findUnique: async ({ where }: { where: { serverId_userId: { userId: string } } }) =>
         membership?.userId === where.serverId_userId.userId ? membership : null,
@@ -122,6 +124,21 @@ test('POST invitation join HTTP contract', async (t) => {
   });
   assert.equal(membership?.userId, userId);
 
+  // Suspendido: nadie entra ni se confirma como miembro, y no se consume la invitación.
+  bannedUser = null;
+  suspendedAt = joinedAt;
+  for (const candidate of [userId, otherUserId]) {
+    await assertProblemDetails(await join(candidate), {
+      status: 403,
+      detail: 'server is suspended',
+      instance: path,
+    });
+  }
+  assert.equal(membership?.userId, userId);
+  assert.equal(uses, 0);
+  assert.equal(outboxEvents.length, 1);
+  suspendedAt = null;
+
   const beforeMalformed = transactionCalls;
   await assertProblemDetails(await join(userId, '/invites/invalid/join'), {
     status: 404,
@@ -149,6 +166,7 @@ test('default ban checker reads ServerBan through the join transaction', async (
   const createdMemberships: unknown[] = [];
   const banQueries: unknown[] = [];
   const tx = {
+    server: { findUnique: async () => ({ id: serverId, suspendedAt: null }) },
     invitation: {
       findUnique: async () => ({
         id: invitationId,

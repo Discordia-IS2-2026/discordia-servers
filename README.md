@@ -27,6 +27,20 @@ son transitorios: no tener espectadores es válido (`mandatory: false`); abrir
 el servidor siempre recupera el estado actual por REST. Se toleran duplicados.
 Messaging conserva mensajes, reacciones y los eventos de eliminación de canales.
 
+## Suspensión de servidores (staff)
+
+`POST /staff/servers/:id/suspend` (con `reason` obligatorio), `POST
+/staff/servers/:id/reactivate` y `GET /staff/servers/:id/suspensions`. Suspender
+no borra nada: mientras dura, toda operación de miembros y owner sobre el
+servidor responde 403 `server is suspended`, el check interno de membresía
+responde `200 { allowed: false }` y se publican `server.suspended` /
+`server.reactivated` para cortar WebSockets, voz y suscripciones abiertas.
+
+Los endpoints `/staff/*` verifican el access token (`Authorization: Bearer`,
+`JWT_SECRET`, revocación en Redis y `rol: staff`) como `discordia-users`; no
+confían en `X-User-Role`. Contrato completo en
+[`docs/contracts/servers-api.md`](docs/contracts/servers-api.md#suspensión-de-servidor).
+
 ## Eliminación de canales y servidores: integración con Messaging
 
 Al borrar un canal se guarda `channel.deleted` en la misma transacción que elimina

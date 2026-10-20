@@ -8,19 +8,39 @@ datasource db {
 }
 
 model Server {
-  id        String   @id @default(uuid())
-  name      String   @db.VarChar(100)
-  iconUrl   String?
-  ownerId   String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id          String    @id @default(uuid())
+  name        String    @db.VarChar(100)
+  iconUrl     String?
+  ownerId     String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  // Estado vigente: no nulo = suspendido. El detalle y el historial viven en ServerSuspension.
+  suspendedAt DateTime?
 
-  memberships Membership[]
-  invitations Invitation[]
-  channels    Channel[]
-  categories  Category[]
+  memberships        Membership[]
+  invitations        Invitation[]
+  channels           Channel[]
+  categories         Category[]
   ownershipTransfers OwnershipTransfer[]
   bans               ServerBan[]
+  suspensions        ServerSuspension[]
+}
+
+// Historial de suspensiones hechas por el staff. Una fila por suspensión; se
+// cierra (reactivatedAt) al levantarla. A lo sumo una abierta por servidor
+// (índice parcial en la migración).
+model ServerSuspension {
+  id            String    @id @default(uuid())
+  serverId      String
+  reason        String    @db.VarChar(512)
+  suspendedBy   String
+  suspendedAt   DateTime  @default(now())
+  reactivatedBy String?
+  reactivatedAt DateTime?
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@index([serverId, suspendedAt, id])
 }
 
 enum OwnershipTransferStatus {

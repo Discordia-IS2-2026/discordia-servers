@@ -5,6 +5,7 @@ import { channelDeletedEvent } from '../outbox/deletion-events.js';
 import type { CreateServerDto } from './dtos/create-server.dto.js';
 import type { ServerListResponseDto } from './dtos/server-list-response.dto.js';
 import type { ServerResponseDto } from './dtos/server-response.dto.js';
+import { assertServerNotSuspended, serverStatus } from './server-suspension.js';
 import type { DefaultChannelData, ServersRepository } from './servers.repository.js';
 
 const DEFAULT_CHANNELS: readonly DefaultChannelData[] = [
@@ -21,6 +22,8 @@ export class ServersService {
       if (!server) throw new NotFoundError('server not found');
       if (server.ownerId !== userId)
         throw new ForbiddenError('only the server owner can delete the server');
+      // Borrarlo durante la suspensión destruiría el contenido que se está investigando.
+      assertServerNotSuspended(server);
       if (confirmationName !== server.name)
         throw new BadRequestError('confirmationName must match the server name exactly');
       const channels = await repository.listChannels(serverId);
@@ -40,7 +43,13 @@ export class ServersService {
 
   async listForUser(userId: string): Promise<ServerListResponseDto> {
     const memberships = await this.repository.listForUser(userId);
-    return { data: memberships.map(({ server }) => server) };
+    // Los suspendidos se siguen listando (con su estado) para que el cliente los muestre.
+    return {
+      data: memberships.map(({ server: { suspendedAt, ...server } }) => ({
+        ...server,
+        status: serverStatus({ suspendedAt }),
+      })),
+    };
   }
 
   create(userId: string, input: CreateServerDto): Promise<ServerResponseDto> {

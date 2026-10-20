@@ -4,23 +4,36 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import type { PrismaClient } from '../src/generated/prisma/client.js';
 import { assertProblemDetails } from './helpers/problem-details.js';
+import { bearer, signAccessToken, TEST_JWT_SECRET } from './helpers/tokens.js';
 
 process.env.DATABASE_URL ??= 'postgresql://test:test@localhost:5432/test';
 process.env.RABBITMQ_URL ??= 'amqp://localhost';
 const { createApp } = await import('../src/app.js');
 
 const ownerId = '22222222-2222-4222-8222-222222222222';
-const row = (n: number, memberships: number) => ({
+const staffId = '33333333-3333-4333-8333-333333333333';
+const suspendedAt = new Date('2026-10-15T12:00:00.000Z');
+const suspension = {
+  id: '44444444-4444-4444-8444-444444444444',
+  reason: 'denuncia en investigación',
+  suspendedBy: staffId,
+  suspendedAt,
+  reactivatedBy: null,
+  reactivatedAt: null,
+};
+const row = (n: number, memberships: number, suspended = false) => ({
   id: `11111111-1111-4111-8111-${String(n).padStart(12, '0')}`,
   name: `Server ${n}`,
   iconUrl: n === 1 ? 'https://media.discordia.test/1.png' : null,
   ownerId,
   createdAt: new Date(Date.UTC(2026, 9, 10 - n)),
+  suspendedAt: suspended ? suspendedAt : null,
   _count: { memberships },
+  suspensions: suspended ? [suspension] : [],
 });
 
 test('GET /staff/servers HTTP contract', async (t) => {
-  let rows = [row(1, 3), row(2, 1), row(3, 7)];
+  let rows = [row(1, 3), row(2, 1, true), row(3, 7)];
   const queries: Record<string, unknown>[] = [];
   const db = {
     server: {
@@ -30,7 +43,14 @@ test('GET /staff/servers HTTP contract', async (t) => {
       },
     },
   } as unknown as PrismaClient;
-  const app = createApp(db);
+  const revoked = new Set<string>();
+  const app = createApp(
+    db,
+    {},
+    {},
+    {},
+    { secret: TEST_JWT_SECRET, isSessionRevoked: async (userId) => revoked.has(userId) },
+  );
   app.listen(0, '127.0.0.1');
   await once(app, 'listening');
   t.after(
@@ -40,10 +60,11 @@ test('GET /staff/servers HTTP contract', async (t) => {
       ),
   );
   const base = `http://127.0.0.1:${(app.address() as AddressInfo).port}/staff/servers`;
-  const list = (query = '', role: string | null = 'staff') =>
-    fetch(base + query, { headers: role === null ? {} : { 'x-user-role': role } });
+  const staffToken = signAccessToken(staffId);
+  const list = (query = '', token: string | null = staffToken) =>
+    fetch(base + query, { headers: token === null ? {} : bearer(token) });
 
-  await t.test('staff sees every server with memberCount and fixed status', async () => {
+  await t.test('staff sees every server with memberCount, status and open suspension', async () => {
     queries.length = 0;
     const response = await list();
     assert.equal(response.status, 200);
@@ -57,7 +78,17 @@ test('GET /staff/servers HTTP contract', async (t) => {
         ownerId: r.ownerId,
         memberCount: r._count.memberships,
         createdAt: r.createdAt.toISOString(),
-        status: 'active',
+        status: r.suspendedAt ? 'suspended' : 'active',
+        suspension: r.suspendedAt
+          ? {
+              id: suspension.id,
+              reason: suspension.reason,
+              suspendedBy: staffId,
+              suspendedAt: suspendedAt.toISOString(),
+              reactivatedBy: null,
+              reactivatedAt: null,
+            }
+          : null,
       })),
       nextCursor: null,
     });
@@ -71,9 +102,32 @@ test('GET /staff/servers HTTP contract', async (t) => {
         iconUrl: true,
         ownerId: true,
         createdAt: true,
+        suspendedAt: true,
         _count: { select: { memberships: true } },
+        suspensions: {
+          where: { reactivatedAt: null },
+          take: 1,
+          select: {
+            id: true,
+            reason: true,
+            suspendedBy: true,
+            suspendedAt: true,
+            reactivatedBy: true,
+            reactivatedAt: true,
+          },
+        },
       },
     });
+  });
+
+  await t.test('status filters by the current suspension state', async () => {
+    queries.length = 0;
+    assert.equal((await list('?status=suspended')).status, 200);
+    assert.equal((await list('?status=active')).status, 200);
+    assert.deepEqual(
+      queries.map((query) => query.where),
+      [{ suspendedAt: { not: null } }, { suspendedAt: null }],
+    );
   });
 
   await t.test('q is trimmed and becomes an insensitive contains filter', async () => {
@@ -110,12 +164,36 @@ test('GET /staff/servers HTTP contract', async (t) => {
   await t.test('rejects non-staff with 403 before validating the query', async () => {
     queries.length = 0;
     for (const role of [null, 'user', 'STAFF', '']) {
-      await assertProblemDetails(await list('?limit=999', role), {
+      await assertProblemDetails(await list('?limit=999', signAccessToken(staffId, role)), {
         status: 403,
         detail: 'staff role required',
         instance: '/staff/servers',
       });
     }
+    assert.equal(queries.length, 0);
+  });
+
+  await t.test('C7: the role comes from a verified JWT, never from X-User-Role', async () => {
+    queries.length = 0;
+    const forged = await fetch(base, { headers: { 'x-user-role': 'staff' } });
+    await assertProblemDetails(forged, { status: 401, instance: '/staff/servers' });
+    for (const token of [
+      'not-a-jwt',
+      signAccessToken(staffId, 'staff', { secret: 'another-secret' }),
+      signAccessToken(staffId, 'staff', { type: 'refresh' }),
+    ]) {
+      await assertProblemDetails(await list('', token), {
+        status: 401,
+        instance: '/staff/servers',
+      });
+    }
+    revoked.add(staffId);
+    await assertProblemDetails(await list(), {
+      status: 401,
+      detail: 'access token revoked',
+      instance: '/staff/servers',
+    });
+    revoked.delete(staffId);
     assert.equal(queries.length, 0);
   });
 
@@ -129,6 +207,8 @@ test('GET /staff/servers HTTP contract', async (t) => {
       '?q=a&q=b',
       `?q=${'x'.repeat(101)}`,
       '?name=foo',
+      '?status=deleted',
+      '?status=active&status=suspended',
     ]) {
       await assertProblemDetails(await list(query), { status: 400, instance: '/staff/servers' });
     }
@@ -137,7 +217,7 @@ test('GET /staff/servers HTTP contract', async (t) => {
   });
 
   await t.test('only GET is allowed', async () => {
-    const response = await fetch(base, { method: 'POST', headers: { 'x-user-role': 'staff' } });
+    const response = await fetch(base, { method: 'POST', headers: bearer(staffToken) });
     await assertProblemDetails(response, { status: 405, instance: '/staff/servers' });
     assert.equal(response.headers.get('allow'), 'GET');
   });

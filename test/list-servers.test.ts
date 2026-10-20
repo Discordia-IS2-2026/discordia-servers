@@ -19,6 +19,7 @@ test('GET current user servers HTTP contract', async (t) => {
         name: 'First',
         iconUrl: null,
         ownerId: userId,
+        suspendedAt: null as Date | null,
       },
     },
     {
@@ -27,6 +28,7 @@ test('GET current user servers HTTP contract', async (t) => {
         name: 'Second',
         iconUrl: 'https://media.discordia.test/second.png',
         ownerId: '33333333-3333-4333-8333-333333333333',
+        suspendedAt: new Date('2026-10-16T12:00:00.000Z') as Date | null,
       },
     },
   ];
@@ -52,12 +54,26 @@ test('GET current user servers HTTP contract', async (t) => {
 
   const response = await fetch(url, { headers: { 'x-user-id': userId } });
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { data: rows.map(({ server }) => server) });
+  // Un servidor suspendido se sigue listando, con su estado, sin exponer la fecha.
+  assert.deepEqual(await response.json(), {
+    data: rows.map(({ server: { suspendedAt, ...server } }) => ({
+      ...server,
+      status: suspendedAt ? 'suspended' : 'active',
+    })),
+  });
+  assert.deepEqual(
+    (await (await fetch(url, { headers: { 'x-user-id': userId } })).json()).data.map(
+      (server: { status: string }) => server.status,
+    ),
+    ['active', 'suspended'],
+  );
   assert.deepEqual(receivedQuery, {
     where: { userId },
     orderBy: [{ joinedAt: 'asc' }, { serverId: 'asc' }],
     select: {
-      server: { select: { id: true, name: true, iconUrl: true, ownerId: true } },
+      server: {
+        select: { id: true, name: true, iconUrl: true, ownerId: true, suspendedAt: true },
+      },
     },
   });
 

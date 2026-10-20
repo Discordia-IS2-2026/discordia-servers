@@ -6,6 +6,7 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../../http/errors.js';
+import { assertServerNotSuspended, isServerSuspended } from '../servers/server-suspension.js';
 import type { ChannelsRepository, ChannelsTransactionRepository } from './channels.repository.js';
 import type {
   CheckMembershipInput,
@@ -18,34 +19,39 @@ import type { UpdateChannelInput } from './dtos/update-channel.dto.js';
 export class ChannelsService {
   constructor(private readonly repository: ChannelsRepository) {}
 
-  private async canViewChannels(
+  private async findServerForMember(
     repository: ChannelsTransactionRepository,
     serverId: string,
     userId: string,
-  ): Promise<boolean> {
+  ) {
     const server = await repository.findServer(serverId);
     if (!server) throw new NotFoundError('server not found');
-    return (
-      server.ownerId === userId || (await repository.findMembership(serverId, userId)) !== null
-    );
+    const isMember =
+      server.ownerId === userId || (await repository.findMembership(serverId, userId)) !== null;
+    return { server, isMember };
   }
 
+  // Lo consultan messaging (REST y handshake WS) y voice. Un servidor suspendido
+  // responde 200 { allowed: false }: esos clientes solo entienden 200/403, y un
+  // código nuevo los haría fallar con 5xx en vez de negar el acceso.
   checkMembership(input: CheckMembershipInput): Promise<CheckMembershipResponseDto> {
     return this.repository.transaction(async (repository) => {
       const channel = await repository.findChannel(input.channelId);
       if (!channel) throw new NotFoundError('channel not found');
-      return {
-        allowed: await this.canViewChannels(repository, channel.serverId, input.userId),
-        serverId: channel.serverId,
-      };
+      const { server, isMember } = await this.findServerForMember(
+        repository,
+        channel.serverId,
+        input.userId,
+      );
+      return { allowed: isMember && !isServerSuspended(server), serverId: channel.serverId };
     });
   }
 
   list(serverId: string, userId: string): Promise<ChannelResponseDto[]> {
     return this.repository.transaction(async (repository) => {
-      if (!(await this.canViewChannels(repository, serverId, userId))) {
-        throw new ForbiddenError('only server members can view channels');
-      }
+      const { server, isMember } = await this.findServerForMember(repository, serverId, userId);
+      if (!isMember) throw new ForbiddenError('only server members can view channels');
+      assertServerNotSuspended(server);
       const channels = await repository.list(serverId);
       return channels.map(toChannelResponse);
     });
@@ -57,6 +63,7 @@ export class ChannelsService {
       if (!server) throw new NotFoundError('server not found');
       if (server.ownerId !== userId)
         throw new ForbiddenError('only the server owner can delete channels');
+      assertServerNotSuspended(server);
       const channel = await repository.findChannel(channelId);
       if (!channel || channel.serverId !== serverId) throw new NotFoundError('channel not found');
       await repository.delete(channelId);
@@ -80,6 +87,7 @@ export class ChannelsService {
       if (server.ownerId !== userId) {
         throw new ForbiddenError('only the server owner can edit channels');
       }
+      assertServerNotSuspended(server);
       const channel = await repository.findChannel(channelId);
       if (!channel || channel.serverId !== serverId) throw new NotFoundError('channel not found');
       const categoryId = input.categoryId === undefined ? channel.categoryId : input.categoryId;
@@ -135,6 +143,7 @@ export class ChannelsService {
       if (!server) throw new NotFoundError('server not found');
       if (server.ownerId !== userId)
         throw new ForbiddenError('only the server owner can create channels');
+      assertServerNotSuspended(server);
       if (input.categoryId !== null) {
         const category = await repository.findCategory(input.categoryId);
         if (!category || category.serverId !== serverId) {

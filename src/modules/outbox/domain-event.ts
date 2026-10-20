@@ -85,3 +85,28 @@ export type OwnershipTransferredPayload = {
 export type OwnershipTransferredEvent = DomainEvent<OwnershipTransferredPayload> & {
   type: 'ownership.transferred';
 };
+
+export type ServerSuspendedPayload = {
+  serverId: string;
+  suspensionId: string;
+  suspendedBy: string;
+  suspendedAt: string;
+  reason: string;
+  /** Canales del servidor: messaging no conoce la relación canal → servidor. */
+  channelIds: string[];
+};
+
+export type ServerSuspendedEvent = DomainEvent<ServerSuspendedPayload> & {
+  type: 'server.suspended';
+};
+
+export type ServerReactivatedPayload = {
+  serverId: string;
+  suspensionId: string;
+  reactivatedBy: string;
+  reactivatedAt: string;
+};
+
+export type ServerReactivatedEvent = DomainEvent<ServerReactivatedPayload> & {
+  type: 'server.reactivated';
+};
