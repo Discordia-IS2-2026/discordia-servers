@@ -76,7 +76,9 @@ El endpoint interno check-membership sí calcula permisos reales desde roles:
 allowed exige VIEW_CHANNEL. Miembros sin roles heredan Server.defaultPermissions;
 sin Membership y sin ser owner se recibe permissions=[] y allowed=false.
 Check-membership aplica después overrides por Role+Channel:
-todos los DENY primero y todos los ALLOW después (ALLOW gana). Owner y
+para cada permiso gana la primera regla explícita del rol de mayor position;
+INHERIT continúa con roles inferiores y sin regla se conserva la base.
+Esto reemplaza ALLOW-siempre-gana. Owner y
 ADMINISTRATOR mediante rol asignado hacen bypass. Defaults nunca otorgan
 autoridad administrativa. No hay overrides por categoría o usuario.
 

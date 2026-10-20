@@ -561,15 +561,54 @@ a check-membership.
 La validación de owner, lectura del máximo y creación se ejecutan dentro de
 `serializableTransaction`, con retries ante conflictos. El primer rol tiene
 posición 0 y los siguientes `maxPosition + 1`, calculado solo para ese servidor.
-La posición mayor representa el final del orden; la autoridad entre roles será
-definida en futuras US. El índice `(serverId, position)` facilita consultar el orden.
+La posición mayor representa mayor autoridad. La creación sigue siendo owner-only
+y agrega el nuevo rol con la mayor jerarquía; no se habilita creación por administradores.
 Los roles se eliminan por cascade cuando se elimina su servidor.
 
-SCRUM-26 agrega edición y ADMINISTRATOR para editar permisos; crear y asignar
-roles siguen siendo owner-only. No hay reordenamiento, eliminación
+SCRUM-26 agrega edición y ADMINISTRATOR para editar permisos; asignaciones y
+reordenamiento aplican las restricciones jerárquicas siguientes. No hay eliminación
 individual ni MANAGE_ROLES todavía. No se genera `role.created`
 porque no hay un consumidor identificado. Roles permanece preparado en su propio
 módulo para futuras US.
+
+## Jerarquía y reordenamiento de roles
+
+Mayor `Role.position` significa mayor jerarquía. El nivel de un miembro es el
+máximo de todos sus roles asignados (no solo el que concede ADMINISTRATOR).
+Sin roles no tiene nivel administrativo; el owner tiene autoridad inherente.
+
+```http
+PUT /servers/{serverId}/roles/order
+Content-Type: application/json
+X-User-Id: <UUID del actor>
+
+{ "roleIds": ["<rol más alto>", "<rol intermedio>", "<rol más bajo>"] }
+```
+
+El array debe contener todos los roles del servidor exactamente una vez, de mayor
+a menor jerarquía. Devuelve `200` con `{ "data": [RoleResponseDto, ...] }` en ese orden.
+UUIDs/body inválidos, duplicados, roles faltantes o ajenos devuelven `400`;
+sin identidad `401`, sin autoridad o posiciones protegidas `403`, servidor ausente
+`404`, método incorrecto `405` con `Allow: PUT`. Usa Problem Details y los límites
+JSON habituales (`413`/`415`). `[]` solo es válido si el servidor no tiene roles.
+
+El owner puede reordenar todo. Un miembro real con ADMINISTRATOR por roles solo
+puede cambiar posiciones estrictamente inferiores a su máximo actual: ninguna
+posición igual/superior puede cambiar, ni puede elevar roles inferiores a ese nivel.
+Validación, lectura de autoridad y actualización se hacen en una transacción
+serializable con los reintentos existentes. Una única actualización SQL permuta
+las posiciones; la unicidad diferida evita conflictos intermedios al intercambiarlas.
+Si una creación concurrente invalida el conjunto completo enviado, debe recargarse
+el listado y reenviar el orden (puede responder `400` por conjunto incompleto).
+
+La migración `20261021000000_role_hierarchy` normaliza por servidor ordenando
+las posiciones anteriores ASC y desempata por ID ASC, asignando `0..N-1`.
+No cambia permisos ni asignaciones. PostgreSQL exige posición no negativa y
+unicidad `(serverId, position)` mediante una constraint `DEFERRABLE INITIALLY DEFERRED`.
+La deferrabilidad es específica de SQL y no se expresa en Prisma. Las APIs mantienen
+posiciones consecutivas; SQL directo podría introducir huecos, no duplicados.
+Listados de roles y permisos del canal usan position DESC e ID ASC.
+No se emiten eventos ni se invalidan sesiones.
 
 ## Asignar y quitar roles a miembros
 
@@ -584,9 +623,12 @@ idempotente: asignar otra vez el mismo rol no duplica la relación. DELETE tambi
 una relación ya ausente es éxito, siempre que servidor, Membership y Role existan.
 `membershipId` identifica la fila Membership, no el userId externo.
 
-Solo el owner actual puede administrar estas relaciones (`403` para otros
-usuarios). Las comprobaciones viven en RolesService y reutilizan una validación
-owner-only local para creación, asignación y remoción. La identidad sigue siendo
+El owner puede administrar cualquier asignación. Otros actores necesitan Membership
+real y ADMINISTRATOR por rol asignado: el rol y el destinatario deben tener nivel
+igual o inferior al máximo del actor. Pueden asignar su mismo rol a otros miembros
+del mismo nivel, pero no gestionar sus propias asignaciones ni las del owner.
+Las restricciones son simétricas al asignar y quitar; incumplirlas devuelve `403`.
+Las comprobaciones viven en RolesService dentro de la transacción. La identidad sigue siendo
 `getUserId`/X-User-Id; falta identidad devuelve `401`, UUID inválido `400` y método
 incorrecto `405` con `Allow: PUT, DELETE`. Errores usan Problem Details.
 
@@ -611,9 +653,9 @@ conserva un permiso si otro rol todavía lo concede. Sin roles, la unión es `[]
 La asignación persiste la fuente de permisos; check-membership ya consulta estos
 roles actuales. Aún no hay integración completa con consumidores Voice/Messaging
 ni con Bans. No hay
-MANAGE_ROLES, jerarquía avanzada ni rol por defecto. ADMINISTRATOR
+MANAGE_ROLES ni rol por defecto. ADMINISTRATOR
 habilita la edición de permisos descrita en SCRUM-26 y concede todo el catálogo
-en check-membership. Creación y asignación de roles siguen siendo owner-only.
+en check-membership. Solo la creación de roles sigue siendo owner-only.
 No se emiten eventos Outbox: invalidación de permisos/sesiones deberá definirse
 cuando se integren los consumidores reales.
 
@@ -648,7 +690,9 @@ fallará para que se revise su correspondencia; no se borran ni reescriben datos
 La operación autoriza al owner por Server.ownerId, incluso sin Membership;
 en otro caso exige Membership vigente en el servidor y ADMINISTRATOR en la unión
 de sus roles actuales. Roles de otro servidor no se incluyen. No confía en
-permisos del cliente ni crea un rol especial para el owner.
+permisos del cliente ni crea un rol especial para el owner. El administrador
+no-owner únicamente puede editar roles estrictamente inferiores a su rol más alto;
+roles iguales o superiores devuelven `403`.
 
 Antes de escribir se verifica que el rol pertenezca al servidor. Si el actor
 tiene ese mismo rol asignado, el rol contiene ADMINISTRATOR y el nuevo conjunto
@@ -760,7 +804,7 @@ canal concreto, dentro de la misma transacción serializable. Incluye siempre
 
 - Owner: todos los permisos del catálogo, aun sin Membership.
 - Miembro con ADMINISTRATOR en cualquiera de sus roles: todo el catálogo.
-- Miembro común: unión de permisos base, menos los DENY y más los ALLOW del canal.
+- Miembro común: unión de defaults y roles, con la primera regla explícita por permiso según jerarquía del canal.
 - Miembro sin roles: hereda `Server.defaultPermissions`.
 - Usuario sin Membership y que no sea owner: `permissions: []`.
 
@@ -852,17 +896,17 @@ Problem Details. Validaciones y mutación se hacen en una transacción serializa
 El algoritmo para cada consulta check-membership es:
 
 1. Owner obtiene ALL_PERMISSIONS directamente.
-2. Leer Membership y roles del mismo servidor. Sin Membership/roles: [].
-3. Unir Role.permissions. Si esa base contiene ADMINISTRATOR, obtener todo el
+2. Leer Membership y roles del mismo servidor. Sin Membership: []; sin roles hereda defaults.
+3. Unir defaults y Role.permissions. Si los roles asignados contienen ADMINISTRATOR, obtener todo el
    catálogo sin aplicar overrides (un DENY nunca bloquea ese bypass).
 4. Para los demás, leer únicamente overrides del canal y roles asignados.
-5. Restar la unión de todos los DENY; después agregar la unión de todos los ALLOW.
+5. Ordenar overrides por Role.position DESC. Para cada permiso, usar la primera regla explícita ALLOW o DENY; INHERIT continúa hacia roles inferiores. Sin regla se conserva la base.
 6. Devolver strings únicos ordenados y allowed = permissions.includes(VIEW_CHANNEL).
 
-ALLOW gana sobre DENY entre roles, independientemente del orden de las filas.
-Permisos no mencionados conservan la base. Por ejemplo, A tiene VIEW_CHANNEL y
-SEND_MESSAGES con DENY SEND_MESSAGES, y B hace ALLOW SEND_MESSAGES: el usuario
-con A+B conserva SEND_MESSAGES. Sin ese ALLOW, solo conserva VIEW_CHANNEL.
+Esto reemplaza deliberadamente la semántica anterior de ALLOW-siempre-gana.
+Por ejemplo, Moderador (position 5) DENY SEND_MESSAGES vence a Miembro (position 2)
+ALLOW SEND_MESSAGES. Si Moderador hereda ese permiso, se aplica el ALLOW inferior.
+Permisos no mencionados conservan la base y el orden incidental de SQL no influye.
 Los overrides de un canal no afectan otro. No se filtra por TEXT/VOICE ni se quitan
 SEND_MESSAGES/CONNECT_VOICE cuando falta VIEW_CHANNEL: el consumidor debe comprobar
 allowed además del permiso específico y channelType cuando corresponda.
@@ -918,7 +962,7 @@ autoridad owner/administrador por rol y devuelve `200`:
 ```
 
 Incluye todos los roles del servidor, con orden actual position **DESC** e id
-**ASC**, sin prioridad jerárquica en el cálculo. Sin roles, data=[].
+**ASC**, coherente con la jerarquía usada en el cálculo. Sin roles, data=[].
 configured=false significa ausencia de fila; true identifica una configuración
 explícita, incluso si ambos arrays están vacíos. No crea ni modifica datos y no
 expone el channelType redundante por rol. Permite la vista simple y la avanzada

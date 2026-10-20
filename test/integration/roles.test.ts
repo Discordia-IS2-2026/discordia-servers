@@ -31,7 +31,7 @@ test('role creation against PostgreSQL', async (t) => {
     ],
   });
   await prisma.membership.create({ data: { serverId, userId: memberId } });
-  await prisma.role.create({ data: { serverId: otherServerId, name: 'Foreign', position: 99 } });
+  await prisma.role.create({ data: { serverId: otherServerId, name: 'Foreign', position: 0 } });
   app.listen(0, '127.0.0.1');
   await once(app, 'listening');
   const base = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
@@ -58,8 +58,8 @@ test('role creation against PostgreSQL', async (t) => {
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     });
-    await prisma.role.create({ data: { serverId, name: 'Existing', position: 7 } });
-    assert.equal((await create('Next')).position, 8);
+    await prisma.role.create({ data: { serverId, name: 'Existing', position: 1 } });
+    assert.equal((await create('Next')).position, 2);
     assert.equal(
       await prisma.outboxEvent.count({
         where: { payload: { path: ['serverId'], equals: serverId } },
@@ -80,7 +80,7 @@ test('role creation against PostgreSQL', async (t) => {
     const roles = await Promise.all(['Concurrent A', 'Concurrent B'].map(create));
     assert.deepEqual(
       roles.map((role: { position: number }) => role.position).sort((a, b) => a - b),
-      [9, 10],
+      [3, 4],
     );
     const rows = await prisma.role.findMany({
       where: { id: { in: roles.map((role: { id: string }) => role.id) } },
@@ -88,7 +88,7 @@ test('role creation against PostgreSQL', async (t) => {
     });
     assert.deepEqual(
       rows.map((row) => row.position),
-      [9, 10],
+      [3, 4],
     );
   });
   await t.test('server deletion cascades its roles', async () => {

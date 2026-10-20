@@ -238,7 +238,7 @@ test('channel role permissions against PostgreSQL', async (t) => {
   await t.test(
     'aggregate GET includes all and only server roles in position DESC/id ASC order',
     async () => {
-      const tied = await prisma.role.create({ data: { serverId, name: 'Tie', position: 1 } });
+      const tied = await prisma.role.create({ data: { serverId, name: 'Extra', position: 3 } });
       const url = `${base}/servers/${serverId}/channels/${text.id}/permissions`;
       const list = (actor = ownerId, target = url) =>
         fetch(target, { headers: { 'x-user-id': actor } });

@@ -59,10 +59,20 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/ownership-transfers/{transferId}/reject',
     '/servers/{serverId}/permissions',
     '/servers/{serverId}/roles',
+    '/servers/{serverId}/roles/order',
     '/servers/{serverId}/roles/{roleId}/permissions',
     '/staff/servers',
   ]);
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
+  const reorder = spec.paths['/servers/{serverId}/roles/order'].put;
+  assert.equal(reorder.operationId, 'reorderRoles');
+  assert.deepEqual(reorder.security, [{ MockUserId: [] }]);
+  assert.deepEqual(reorder.responses['405'].headers.Allow.schema.enum, ['PUT']);
+  assert.equal(spec.components.schemas.ReorderRoles.properties.roleIds.uniqueItems, true);
+  assert.equal(
+    reorder.responses['200'].content['application/json'].schema.$ref,
+    '#/components/schemas/RoleOrder',
+  );
   const channelPermissions =
     spec.paths['/servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}'];
   assert.deepEqual(

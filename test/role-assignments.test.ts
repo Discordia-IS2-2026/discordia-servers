@@ -27,7 +27,7 @@ test('membership role assignment HTTP contract', async (t) => {
     membership: {
       findUnique: async () =>
         membershipServer
-          ? { id: membershipId, serverId: membershipServer, userId: memberId }
+          ? { id: membershipId, serverId: membershipServer, userId: memberId, roles: [] }
           : null,
     },
     role: { findUnique: async () => (roleServer ? { id: roleId, serverId: roleServer } : null) },

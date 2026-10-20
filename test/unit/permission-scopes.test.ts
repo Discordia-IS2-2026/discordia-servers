@@ -83,10 +83,12 @@ test('Roles and Channels administration require a real membership and an assigne
       scenario === 'outsider'
         ? null
         : {
+            id: 'actor-membership',
             roles: [
               {
                 role: {
                   id: 'admin',
+                  position: 2,
                   permissions: scenario === 'administrator' ? ['ADMINISTRATOR'] : ['VIEW_CHANNEL'],
                 },
               },

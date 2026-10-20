@@ -156,7 +156,15 @@ test('role permission updates against PostgreSQL', async (t) => {
   await t.test(
     'administrator permission gained through a role is usable immediately and revocation affects subsequent requests',
     async () => {
-      // userB now holds ADMINISTRATOR through target, without any special member flag.
+      // ADMINISTRATOR alone does not permit editing a superior role.
+      await assertProblemDetails(
+        await request(['ADMINISTRATOR', 'CONNECT_VOICE'], userB, adminRole.id),
+        { status: 403 },
+      );
+      await prisma.membershipRole.create({
+        data: { membershipId: memberB.id, roleId: sharedRole.id },
+      });
+      // Highest hierarchy counts every assigned role, not only administrator roles.
       assert.equal(
         (await request(['ADMINISTRATOR', 'CONNECT_VOICE'], userB, adminRole.id)).status,
         200,
@@ -165,7 +173,7 @@ test('role permission updates against PostgreSQL', async (t) => {
         where: { roleId: target.id, membershipId: { in: [owner.id, admin.id] } },
       });
       assert.equal((await request([], ownerId)).status, 200);
-      assert.deepEqual(await effectivePermissions(memberB.id), []);
+      assert.deepEqual(await effectivePermissions(memberB.id), ['SEND_MESSAGES']);
       await assertProblemDetails(await request(['VIEW_CHANNEL'], userB, adminRole.id), {
         status: 403,
       });
