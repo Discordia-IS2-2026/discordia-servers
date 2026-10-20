@@ -66,64 +66,6 @@ export const openapi = {
     { name: 'Staff' },
   ],
   paths: {
-    '/staff/servers': {
-      get: {
-        tags: ['Staff'],
-        operationId: 'listPlatformServers',
-        summary: 'Listar todos los servidores de la plataforma (solo staff)',
-        description:
-          'Requiere X-User-Role: staff. El Gateway ya exige el rol en /staff/*; el servicio lo vuelve a validar como segunda barrera. Ordenado de forma estable por createdAt descendente e id descendente. memberCount se calcula en la misma consulta. status vale siempre active hasta que SCRUM-84 agregue la columna.',
-        security: [{ MockUserRole: [] }],
-        parameters: [
-          {
-            name: 'q',
-            in: 'query',
-            required: false,
-            description:
-              'Filtra por nombre que contenga el texto, sin distinguir mayúsculas. Se recortan espacios; vacío equivale a no filtrar. Los caracteres % y _ se buscan literalmente.',
-            schema: { type: 'string', maxLength: MAX_STAFF_SERVERS_QUERY_LENGTH },
-          },
-          {
-            name: 'limit',
-            in: 'query',
-            required: false,
-            description: `Cantidad de servidores por página. Por defecto ${DEFAULT_STAFF_SERVERS_LIMIT}; máximo ${MAX_STAFF_SERVERS_LIMIT}.`,
-            schema: {
-              type: 'integer',
-              minimum: 1,
-              maximum: MAX_STAFF_SERVERS_LIMIT,
-              default: DEFAULT_STAFF_SERVERS_LIMIT,
-            },
-          },
-          {
-            name: 'cursor',
-            in: 'query',
-            required: false,
-            description:
-              'Cursor opaco nextCursor devuelto por la página anterior. Debe reenviarse con el mismo q.',
-            schema: { type: 'string', minLength: 1 },
-          },
-        ],
-        responses: {
-          '200': {
-            description: 'Página de servidores de la plataforma',
-            headers: {
-              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
-            },
-            content: {
-              'application/json': { schema: { $ref: '#/components/schemas/StaffServerList' } },
-            },
-          },
-          '400': errorResponse('q, limit, cursor o query inválidos'),
-          '403': errorResponse('X-User-Role ausente o distinto de staff'),
-          '405': {
-            ...errorResponse('Método no permitido'),
-            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
-          },
-          '500': errorResponse('Error interno'),
-        },
-      },
-    },
     '/servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}': {
       parameters: ['serverId', 'channelId', 'roleId'].map((name) => ({
         name,
@@ -366,6 +308,64 @@ export const openapi = {
           '409': errorResponse('Posiciones agotadas o recurso referenciado modificado'),
           '413': errorResponse('Cuerpo mayor a 16 KiB'),
           '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/staff/servers': {
+      get: {
+        tags: ['Staff'],
+        operationId: 'listPlatformServers',
+        summary: 'Listar todos los servidores de la plataforma (solo staff)',
+        description:
+          'Requiere X-User-Role: staff. El Gateway ya exige el rol en /staff/*; el servicio lo vuelve a validar como segunda barrera. Ordenado de forma estable por createdAt descendente e id descendente. memberCount se calcula en la misma consulta. status vale siempre active hasta que SCRUM-84 agregue la columna.',
+        security: [{ MockUserRole: [] }],
+        parameters: [
+          {
+            name: 'q',
+            in: 'query',
+            required: false,
+            description:
+              'Filtra por nombre que contenga el texto, sin distinguir mayúsculas. Se recortan espacios; vacío equivale a no filtrar. Los caracteres % y _ se buscan literalmente.',
+            schema: { type: 'string', maxLength: MAX_STAFF_SERVERS_QUERY_LENGTH },
+          },
+          {
+            name: 'limit',
+            in: 'query',
+            required: false,
+            description: `Cantidad de servidores por página. Por defecto ${DEFAULT_STAFF_SERVERS_LIMIT}; máximo ${MAX_STAFF_SERVERS_LIMIT}.`,
+            schema: {
+              type: 'integer',
+              minimum: 1,
+              maximum: MAX_STAFF_SERVERS_LIMIT,
+              default: DEFAULT_STAFF_SERVERS_LIMIT,
+            },
+          },
+          {
+            name: 'cursor',
+            in: 'query',
+            required: false,
+            description:
+              'Cursor opaco nextCursor devuelto por la página anterior. Debe reenviarse con el mismo q.',
+            schema: { type: 'string', minLength: 1 },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Página de servidores de la plataforma',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/StaffServerList' } },
+            },
+          },
+          '400': errorResponse('q, limit, cursor o query inválidos'),
+          '403': errorResponse('X-User-Role ausente o distinto de staff'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
           '500': errorResponse('Error interno'),
         },
       },

@@ -84,6 +84,17 @@ model Membership {
   @@index([userId])
 }
 
+model MembershipRole {
+  membershipId String
+  roleId       String
+
+  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([membershipId, roleId])
+  @@index([roleId])
+}
+
 model ServerBan {
   id        String   @id @default(uuid())
   serverId  String
@@ -96,17 +107,6 @@ model ServerBan {
 
   @@unique([serverId, userId])
   @@index([serverId, createdAt, id])
-}
-
-model MembershipRole {
-  membershipId String
-  roleId       String
-
-  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
-  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
-
-  @@id([membershipId, roleId])
-  @@index([roleId])
 }
 
 model Invitation {

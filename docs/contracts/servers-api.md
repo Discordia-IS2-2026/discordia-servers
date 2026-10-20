@@ -802,6 +802,76 @@ en `discordia-docs` con los consumidores.
 
 La llamada es síncrona porque se necesita una respuesta inmediata antes de habilitar la conexión realtime.
 
+## Channel permissions por rol
+
+```http
+GET /servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}
+PUT /servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}
+DELETE /servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}
+```
+
+Solo el owner o un miembro con ADMINISTRATOR en sus permisos **base** puede
+consultar/configurar/resetear overrides. Esta autoridad no depende de permisos
+concedidos por overrides. La identidad es X-User-Id/getUserId.
+GET y PUT devuelven `200` con `{ channelId, roleId, allow, deny }`.
+DELETE devuelve `204` sin body y es idempotente; si faltan servidor/canal/rol
+continúa respondiendo `404`. La configuración es sparse: crear un canal no crea
+filas. GET sin override devuelve allow=[] y deny=[] sin persistir. Ausencia de fila
+significa INHERIT. Un PUT vacío puede persistir una fila equivalente a INHERIT.
+
+PUT reemplaza completamente ambos arrays, que son obligatorios:
+
+```json
+{ "allow": ["VIEW_CHANNEL"], "deny": ["SEND_MESSAGES"] }
+```
+
+Acepta [] y solo strings exactos del catálogo VALID_PERMISSIONS. Normaliza
+duplicados y ordena; rechaza intersección allow/deny y campos extra con `400`.
+UUID inválido también devuelve `400`, identidad ausente `401`, actor sin autoridad
+`403`, recursos inexistentes o de otro servidor `404`. Otros métodos: `405` y
+`Allow: GET, PUT, DELETE`. PUT usa los `413`/`415` de JSON existentes; fallos
+inesperados usan `500` genérico y cambios de FK el `409` existente. Todos usan
+Problem Details. Validaciones y mutación se hacen en una transacción serializable.
+
+El algoritmo para cada consulta check-membership es:
+
+1. Owner obtiene ALL_PERMISSIONS directamente.
+2. Leer Membership y roles del mismo servidor. Sin Membership/roles: [].
+3. Unir Role.permissions. Si esa base contiene ADMINISTRATOR, obtener todo el
+   catálogo sin aplicar overrides (un DENY nunca bloquea ese bypass).
+4. Para los demás, leer únicamente overrides del canal y roles asignados.
+5. Restar la unión de todos los DENY; después agregar la unión de todos los ALLOW.
+6. Devolver strings únicos ordenados y allowed = permissions.includes(VIEW_CHANNEL).
+
+ALLOW gana sobre DENY entre roles, independientemente del orden de las filas.
+Permisos no mencionados conservan la base. Por ejemplo, A tiene VIEW_CHANNEL y
+SEND_MESSAGES con DENY SEND_MESSAGES, y B hace ALLOW SEND_MESSAGES: el usuario
+con A+B conserva SEND_MESSAGES. Sin ese ALLOW, solo conserva VIEW_CHANNEL.
+Los overrides de un canal no afectan otro. No se filtra por TEXT/VOICE ni se quitan
+SEND_MESSAGES/CONNECT_VOICE cuando falta VIEW_CHANNEL: el consumidor debe comprobar
+allowed además del permiso específico y channelType cuando corresponda.
+
+ADMINISTRATOR está en el catálogo y puede aparecer en allow/deny, pero el bypass
+y la autoridad administrativa se evalúan **solo con la base**, antes de overrides.
+Un ALLOW ADMINISTRATOR de canal no expande a todos los permisos ni habilita editar
+roles u overrides. Los consumidores no deben interpretarlo como administrador global.
+
+`ChannelRolePermission` tiene PK (channelId, roleId), serverId, allow TEXT[] y
+deny TEXT[]. serverId permite FKs compuestas hacia Channel(id, serverId) y
+Role(id, serverId), ambas con cascade. Índices únicos compuestos en Channel y Role
+permiten esas FKs sin cambiar sus IDs públicos. Esto impide cruces de servidor
+incluso mediante SQL directo. CHECKs PostgreSQL validan catálogo e intersección;
+no se expresan en Prisma y se mantienen en migraciones como Role_permissions_valid.
+Al ampliar el catálogo habrá que actualizar estos CHECKs además del de Role.
+Eliminar Role o Channel limpia sus overrides automáticamente; resetear uno no
+elimina roles, canales ni configuraciones de otras parejas.
+
+Cambiar la base o asignar/quitar roles se refleja en el siguiente check sin cache,
+sin copiar permisos y sin reescribir overrides. No hay eventos Outbox ni
+invalidación de sesiones abiertas. Categorías, usuarios específicos, @everyone,
+rol por defecto y frontend no se implementan aquí. Messaging y Voice conservan
+su integración actual y deben comprobar cada permiso relevante.
+
 ## Endpoint interno de validación de menciones
 
 Endpoint para la integración con Messaging (US de menciones — CA1 usuarios y CA2
@@ -872,76 +942,6 @@ y `mentionedRoles` vacíos en lugar de fallar el envío.
 autentica al servicio llamante; debe restringirse a la red interna y excluirse del
 Gateway público. `x-user-id` es el autor del mensaje, no una identidad verificada
 por este servicio.
-
-## Channel permissions por rol
-
-```http
-GET /servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}
-PUT /servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}
-DELETE /servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}
-```
-
-Solo el owner o un miembro con ADMINISTRATOR en sus permisos **base** puede
-consultar/configurar/resetear overrides. Esta autoridad no depende de permisos
-concedidos por overrides. La identidad es X-User-Id/getUserId.
-GET y PUT devuelven `200` con `{ channelId, roleId, allow, deny }`.
-DELETE devuelve `204` sin body y es idempotente; si faltan servidor/canal/rol
-continúa respondiendo `404`. La configuración es sparse: crear un canal no crea
-filas. GET sin override devuelve allow=[] y deny=[] sin persistir. Ausencia de fila
-significa INHERIT. Un PUT vacío puede persistir una fila equivalente a INHERIT.
-
-PUT reemplaza completamente ambos arrays, que son obligatorios:
-
-```json
-{ "allow": ["VIEW_CHANNEL"], "deny": ["SEND_MESSAGES"] }
-```
-
-Acepta [] y solo strings exactos del catálogo VALID_PERMISSIONS. Normaliza
-duplicados y ordena; rechaza intersección allow/deny y campos extra con `400`.
-UUID inválido también devuelve `400`, identidad ausente `401`, actor sin autoridad
-`403`, recursos inexistentes o de otro servidor `404`. Otros métodos: `405` y
-`Allow: GET, PUT, DELETE`. PUT usa los `413`/`415` de JSON existentes; fallos
-inesperados usan `500` genérico y cambios de FK el `409` existente. Todos usan
-Problem Details. Validaciones y mutación se hacen en una transacción serializable.
-
-El algoritmo para cada consulta check-membership es:
-
-1. Owner obtiene ALL_PERMISSIONS directamente.
-2. Leer Membership y roles del mismo servidor. Sin Membership/roles: [].
-3. Unir Role.permissions. Si esa base contiene ADMINISTRATOR, obtener todo el
-   catálogo sin aplicar overrides (un DENY nunca bloquea ese bypass).
-4. Para los demás, leer únicamente overrides del canal y roles asignados.
-5. Restar la unión de todos los DENY; después agregar la unión de todos los ALLOW.
-6. Devolver strings únicos ordenados y allowed = permissions.includes(VIEW_CHANNEL).
-
-ALLOW gana sobre DENY entre roles, independientemente del orden de las filas.
-Permisos no mencionados conservan la base. Por ejemplo, A tiene VIEW_CHANNEL y
-SEND_MESSAGES con DENY SEND_MESSAGES, y B hace ALLOW SEND_MESSAGES: el usuario
-con A+B conserva SEND_MESSAGES. Sin ese ALLOW, solo conserva VIEW_CHANNEL.
-Los overrides de un canal no afectan otro. No se filtra por TEXT/VOICE ni se quitan
-SEND_MESSAGES/CONNECT_VOICE cuando falta VIEW_CHANNEL: el consumidor debe comprobar
-allowed además del permiso específico y channelType cuando corresponda.
-
-ADMINISTRATOR está en el catálogo y puede aparecer en allow/deny, pero el bypass
-y la autoridad administrativa se evalúan **solo con la base**, antes de overrides.
-Un ALLOW ADMINISTRATOR de canal no expande a todos los permisos ni habilita editar
-roles u overrides. Los consumidores no deben interpretarlo como administrador global.
-
-`ChannelRolePermission` tiene PK (channelId, roleId), serverId, allow TEXT[] y
-deny TEXT[]. serverId permite FKs compuestas hacia Channel(id, serverId) y
-Role(id, serverId), ambas con cascade. Índices únicos compuestos en Channel y Role
-permiten esas FKs sin cambiar sus IDs públicos. Esto impide cruces de servidor
-incluso mediante SQL directo. CHECKs PostgreSQL validan catálogo e intersección;
-no se expresan en Prisma y se mantienen en migraciones como Role_permissions_valid.
-Al ampliar el catálogo habrá que actualizar estos CHECKs además del de Role.
-Eliminar Role o Channel limpia sus overrides automáticamente; resetear uno no
-elimina roles, canales ni configuraciones de otras parejas.
-
-Cambiar la base o asignar/quitar roles se refleja en el siguiente check sin cache,
-sin copiar permisos y sin reescribir overrides. No hay eventos Outbox ni
-invalidación de sesiones abiertas. Categorías, usuarios específicos, @everyone,
-rol por defecto y frontend no se implementan aquí. Messaging y Voice conservan
-su integración actual y deben comprobar cada permiso relevante.
 
 ## Eventos de dominio iniciales
 
