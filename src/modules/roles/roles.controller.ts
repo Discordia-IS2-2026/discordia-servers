@@ -11,6 +11,19 @@ import type { RolesService } from './roles.service.js';
 export class RolesController {
   constructor(private readonly service: RolesService) {}
 
+  async managementContext(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'GET') throw new MethodNotAllowedError(['GET']);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    const userId = getUserId(req.headers);
+    const context = await this.service.managementContext(serverId, userId);
+    res.setHeader('Cache-Control', 'private, no-store');
+    sendJson(res, 200, context);
+  }
+
   async reorder(
     req: IncomingMessage,
     res: ServerResponse,

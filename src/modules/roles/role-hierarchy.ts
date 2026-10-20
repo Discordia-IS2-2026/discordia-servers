@@ -46,6 +46,42 @@ export const canEditRole = (actor: RoleAuthority, role: { position: number }): b
 
 export const canAssignRole = canEditRole;
 
+export const canEditRolePermissions = (
+  actor: RoleAuthority,
+  role: { position: number; permissions: readonly string[] },
+): boolean => canEditRole(actor, role) && canManageRolePermissions(actor, role.permissions);
+
+export const canCreateRole = (actor: RoleAuthority, maxPosition: number | null): boolean =>
+  (actor.isOwner || hasAdministrativeLevel(actor)) && (maxPosition ?? -1) < 2147483647;
+
+/** Assigned-role safeguards also apply to the owner for ADMINISTRATOR. */
+export const requiredRolePermissions = (
+  actor: RoleAuthority,
+  role: { id: string; permissions: readonly string[] },
+  assignedRoleIds: ReadonlySet<string>,
+): string[] => {
+  if (!assignedRoleIds.has(role.id)) return [];
+  return [...new Set(role.permissions)]
+    .filter(
+      (permission) =>
+        permission === PERMISSION_ADMINISTRATOR ||
+        (!actor.isOwner && permission === PERMISSION_MANAGE_ROLES),
+    )
+    .sort();
+};
+
+/** These slots can be permuted; every other role must keep its absolute position. */
+export const reorderableRolePositions = (
+  actor: RoleAuthority,
+  roles: readonly { position: number; permissions: readonly string[] }[],
+): number[] => {
+  const positions = roles
+    .filter((role) => canEditRolePermissions(actor, role))
+    .map((role) => role.position)
+    .sort((a, b) => b - a);
+  return positions.length > 1 ? positions : [];
+};
+
 export const canManageMemberAssignments = (
   actor: RoleAuthority,
   target: { id: string; userId: string; roles: readonly { role: { position: number } }[] },
@@ -71,10 +107,7 @@ export const canReorderRoles = (
     const next = positions.get(role.id);
     return (
       next === role.position ||
-      (next !== undefined &&
-        next < actor.highestPosition! &&
-        canEditRole(actor, role) &&
-        canManageRolePermissions(actor, role.permissions))
+      (next !== undefined && next < actor.highestPosition! && canEditRolePermissions(actor, role))
     );
   });
 };
