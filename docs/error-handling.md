@@ -18,6 +18,11 @@ Content-Type: application/problem+json
 
 `instance` contiene únicamente el pathname y nunca incluye el query string.
 
+Los errores controlados pueden agregar `code`, opcional y estable. En batch de
+overrides, `CHANNEL_PERMISSIONS_VERSION_CONFLICT` identifica un 409 por versión
+vieja; no debe confundirse con el 409 de FK ni reintentarse ciegamente. El resto
+de errores conserva los cinco campos existentes cuando no tiene código.
+
 `HttpError` es la base de los errores controlados. Sus especializaciones
 representan los estados HTTP usados por validación, autenticación temporal,
 autorización, recursos inexistentes, métodos no permitidos y conflictos. El

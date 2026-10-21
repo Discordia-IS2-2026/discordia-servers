@@ -70,6 +70,7 @@ test('defaults never grant ADMINISTRATOR, but ordinary defaults and role permiss
 test('Roles and Channels administration require a real membership and an assigned administrator role, never defaults', async () => {
   for (const scenario of ['owner', 'administrator', 'member', 'outsider']) {
     let writes = 0;
+    let override: { allow: string[]; deny: string[] } | null = null;
     const role = {
       id: 'role',
       serverId: 'server',
@@ -101,9 +102,10 @@ test('Roles and Channels administration require a real membership and an assigne
       }),
       findMemberRoles: async () => membership,
       findMembershipWithRoles: async () => membership,
-      findChannel: async () => ({ serverId: 'server', type: 'TEXT' }),
+      findChannel: async () => ({ serverId: 'server', type: 'TEXT', permissionsVersion: 0 }),
       findRole: async () => role,
-      findRolePermissionOverride: async () => null,
+      findRolePermissionOverride: async () => override,
+      advancePermissionsVersion: async () => ({ count: 1 }),
       listRolesWithChannelPermissions: async () => [],
       updatePermissions: async () => {
         writes++;
@@ -115,10 +117,12 @@ test('Roles and Channels administration require a real membership and an assigne
       },
       putRolePermissionOverride: async () => {
         writes++;
-        return { allow: [], deny: [] };
+        override = { allow: [], deny: [] };
+        return override;
       },
       deleteRolePermissionOverride: async () => {
         writes++;
+        override = null;
       },
     };
     const repository = { transaction: async (work: (tx: typeof tx) => unknown) => work(tx) };

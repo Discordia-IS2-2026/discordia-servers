@@ -47,6 +47,7 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/channels',
     '/servers/{serverId}/channels/{channelId}',
     '/servers/{serverId}/channels/{channelId}/permissions',
+    '/servers/{serverId}/channels/{channelId}/permissions/batch',
     '/servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}',
     '/servers/{serverId}/invites',
     '/servers/{serverId}/invites/{invitationId}',
@@ -161,6 +162,25 @@ test('Swagger documentation is available without database access', async (t) => 
     ),
   );
   assert.equal(aggregate.responses['405'].headers.Allow.schema.enum[0], 'GET');
+  assert.ok(spec.components.schemas.ChannelPermissions.required.includes('version'));
+  assert.equal(spec.components.schemas.ChannelPermissions.properties.version.minimum, 0);
+  const batch = spec.paths['/servers/{serverId}/channels/{channelId}/permissions/batch'].put;
+  assert.deepEqual(batch.security, [{ MockUserId: [] }]);
+  assert.deepEqual(batch.responses['405'].headers.Allow.schema.enum, ['PUT']);
+  assert.equal(
+    batch.responses['200'].content['application/json'].schema.$ref,
+    '#/components/schemas/ChannelPermissions',
+  );
+  assert.deepEqual(spec.components.schemas.BatchChannelPermissionsInput.required, [
+    'expectedVersion',
+    'changes',
+  ]);
+  assert.equal(
+    spec.components.schemas.BatchChannelPermissionsInput.properties.changes.maxItems,
+    50,
+  );
+  assert.equal(spec.components.schemas.BatchChannelPermissionsInput.properties.changes.minItems, 1);
+  assert.ok(spec.components.schemas.ProblemDetails.properties.code);
   assert.equal(
     spec.paths['/servers/{serverId}/permissions'].put.requestBody.content['application/json'].schema
       .$ref,

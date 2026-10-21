@@ -47,8 +47,13 @@ test('channel permission administration uses base ADMINISTRATOR and validates be
               calls.push('channel');
               return scenario === 'missing channel'
                 ? null
-                : { serverId: scenario === 'foreign channel' ? 'other' : 'server', type: 'TEXT' };
+                : {
+                    serverId: scenario === 'foreign channel' ? 'other' : 'server',
+                    type: 'TEXT',
+                    permissionsVersion: 0,
+                  };
             },
+            advancePermissionsVersion: async () => ({ count: 1 }),
             findRole: async () => {
               calls.push('role');
               return scenario === 'missing role'

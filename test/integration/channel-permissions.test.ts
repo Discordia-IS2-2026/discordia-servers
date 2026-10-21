@@ -258,6 +258,8 @@ test('channel role permissions against PostgreSQL', async (t) => {
       assert.deepEqual(body, {
         channelId: text.id,
         channelType: 'TEXT',
+        version: (await prisma.channel.findUniqueOrThrow({ where: { id: text.id } }))
+          .permissionsVersion,
         availablePermissions: permissionsForChannelType('TEXT'),
         data: ordered.map((role) => ({
           channelId: text.id,

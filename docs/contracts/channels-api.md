@@ -277,6 +277,11 @@ un detalle genérico; la causa real queda únicamente en los logs del servicio.
 
 ## Consistencia y concurrencia
 
+Los overrides tienen versión por canal y guardado atómico mediante
+`PUT /servers/{serverId}/channels/{channelId}/permissions/batch`.
+Ver [contrato, no-op, reset y conflictos optimistas](channel-permissions-batch.md)
+y [ADR-0005](../adr/ADR-0005-channel-permissions-version.md).
+
 - un nombre duplicado no debe crear un canal ni modificar posiciones;
 - insertar un canal en una posición debe desplazar únicamente los canales del mismo servidor y categoría;
 - una operación fallida debe revertir todos sus cambios;

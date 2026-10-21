@@ -21,12 +21,24 @@ test('channel permissions HTTP contract', async (t) => {
   let channelServerId = serverId;
   let roleServerId = serverId;
   let channelType = 'TEXT';
+  let permissionsVersion = 0;
   const tx = {
     server: { findUnique: async () => ({ ownerId }) },
-    channel: { findUnique: async () => ({ serverId: channelServerId, type: channelType }) },
+    channel: {
+      findUnique: async () => ({
+        serverId: channelServerId,
+        type: channelType,
+        permissionsVersion,
+      }),
+      updateMany: async () => {
+        permissionsVersion++;
+        return { count: 1 };
+      },
+    },
     role: {
       findUnique: async () => ({ serverId: roleServerId }),
       findMany: async ({ where, orderBy }: { where: { serverId: string }; orderBy: unknown }) => {
+        if (!orderBy) return [{ id: roleId }];
         assert.deepEqual(where, { serverId });
         assert.deepEqual(orderBy, [{ position: 'desc' }, { id: 'asc' }]);
         return [{ id: roleId, name: 'Member', position: 0, channelPermissions: row ? [row] : [] }];
@@ -44,6 +56,7 @@ test('channel permissions HTTP contract', async (t) => {
       }),
     },
     channelRolePermission: {
+      findMany: async () => (row ? [{ roleId, ...row, role: { position: 0 } }] : []),
       findUnique: async () => row,
       upsert: async ({
         create,
@@ -129,6 +142,7 @@ test('channel permissions HTTP contract', async (t) => {
         assert.deepEqual(await response.json(), {
           channelId,
           channelType: 'TEXT',
+          version: permissionsVersion,
           availablePermissions: [
             'VIEW_CHANNEL',
             'SEND_MESSAGES',
@@ -231,4 +245,44 @@ test('channel permissions HTTP contract', async (t) => {
       assert.equal(row, null);
     },
   );
+  await t.test('batch HTTP validation, snapshot and stable conflict code', async () => {
+    const target = `/servers/${serverId}/channels/${channelId}/permissions/batch`;
+    const change = { roleId, allow: ['VIEW_CHANNEL'], deny: [] };
+    for (const body of [
+      { expectedVersion: permissionsVersion, changes: [] },
+      { expectedVersion: -1, changes: [change] },
+      { expectedVersion: permissionsVersion, changes: [change, change] },
+      { expectedVersion: permissionsVersion, changes: [{ ...change, reset: true }] },
+    ])
+      await assertProblemDetails(await request('PUT', body, ownerId, target), { status: 400 });
+    const before = permissionsVersion;
+    const response = await request(
+      'PUT',
+      { expectedVersion: before, changes: [change] },
+      adminId,
+      target,
+    );
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.version, before + 1);
+    assert.equal(result.data[0].configured, true);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    await assertProblemDetails(
+      await request('PUT', { expectedVersion: before, changes: [change] }, ownerId, target),
+      { status: 409, code: 'CHANNEL_PERMISSIONS_VERSION_CONFLICT' },
+    );
+    for (const actor of [null, randomUUID()])
+      await assertProblemDetails(
+        await request(
+          'PUT',
+          { expectedVersion: permissionsVersion, changes: [change] },
+          actor,
+          target,
+        ),
+        { status: actor ? 403 : 401 },
+      );
+    const method = await request('POST', {}, ownerId, target);
+    await assertProblemDetails(method, { status: 405 });
+    assert.equal(method.headers.get('allow'), 'PUT');
+  });
 });

@@ -1155,6 +1155,11 @@ su integración actual y deben comprobar cada permiso relevante.
 
 ### Listado agregado para administración
 
+El GET incluye ahora `version`, inicial 0. Para guardar varios roles con control
+optimista existe `PUT .../permissions/batch`; ver el [contrato batch](channel-permissions-batch.md).
+PUT/DELETE individuales conservan sus respuestas y actualizan internamente la
+misma versión cuando cambia la configuración persistida.
+
 `GET /servers/{serverId}/channels/{channelId}/permissions` requiere la misma
 autoridad owner/administrador por rol y devuelve `200`:
 
@@ -1162,6 +1167,7 @@ autoridad owner/administrador por rol y devuelve `200`:
 {
   "channelId": "uuid",
   "channelType": "TEXT",
+  "version": 0,
   "availablePermissions": ["VIEW_CHANNEL", "SEND_MESSAGES", "MENTION_ROLES", "MENTION_EVERYONE"],
   "data": [
     {

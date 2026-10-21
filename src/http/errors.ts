@@ -10,6 +10,7 @@ export class HttpError extends Error {
     public readonly detail: string,
     title: string = STATUS_CODES[status] ?? 'Error',
     public readonly headers: HttpErrorHeaders = {},
+    public readonly code?: string,
   ) {
     super(detail);
     this.name = 'HttpError';
@@ -53,8 +54,8 @@ export class MethodNotAllowedError extends HttpError {
 }
 
 export class ConflictError extends HttpError {
-  constructor(detail: string) {
-    super(409, detail);
+  constructor(detail: string, code?: string) {
+    super(409, detail, undefined, {}, code);
     this.name = 'ConflictError';
   }
 }

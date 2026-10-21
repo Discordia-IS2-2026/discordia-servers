@@ -1,4 +1,8 @@
 import { SERVER_NAME_MAX_LENGTH } from '../modules/servers/servers.constants.js';
+import {
+  MAX_CHANNEL_PERMISSION_CHANGES,
+  MAX_PERMISSIONS_VERSION,
+} from '../modules/channels/dtos/batch-channel-permissions.dto.js';
 import { MAX_BAN_REASON_LENGTH } from '../modules/bans/dtos/create-ban.dto.js';
 import { DEFAULT_BANS_LIMIT, MAX_BANS_LIMIT } from '../modules/bans/dtos/list-bans.dto.js';
 import {
@@ -74,6 +78,48 @@ export const openapi = {
     { name: 'Staff' },
   ],
   paths: {
+    '/servers/{serverId}/channels/{channelId}/permissions/batch': {
+      put: {
+        tags: ['Canales'],
+        operationId: 'batchChannelRolePermissions',
+        summary: 'Guardar overrides de varios roles atómicamente con control de versión',
+        description:
+          'Owner o ADMINISTRATOR por rol asignado. expectedVersion debe coincidir incluso para no-op. Un batch con cambios persistidos incrementa version una vez; no-op no incrementa. Reset equivale a DELETE. Los PUT/DELETE individuales también incrementan ante cambios. 409 CHANNEL_PERMISSIONS_VERSION_CONFLICT requiere recargar, no reintentar ciegamente. Una respuesta perdida puede producir 409 al repetir: no hay deduplicación de peticiones. Sin eventos nuevos ni restricciones jerárquicas administrativas.',
+        security: [{ MockUserId: [] }],
+        parameters: ['serverId', 'channelId'].map((name) => ({
+          name,
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        })),
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/BatchChannelPermissionsInput' },
+            },
+          },
+        },
+        responses: {
+          ...channelPermissionErrors,
+          '200': {
+            description: 'Snapshot confirmado completo, misma estructura que GET agregado',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/ChannelPermissions' } },
+            },
+          },
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PUT'] } } },
+          },
+          '409': errorResponse(
+            'Versión desactualizada: code=CHANNEL_PERMISSIONS_VERSION_CONFLICT; agotada: CHANNEL_PERMISSIONS_VERSION_EXHAUSTED; otros conflictos conservan su contrato',
+          ),
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Se requiere application/json'),
+        },
+      },
+    },
     '/servers/{serverId}/channels/{channelId}/permissions': {
       get: {
         tags: ['Canales'],
@@ -1916,6 +1962,50 @@ export const openapi = {
       },
     },
     schemas: {
+      BatchChannelPermissionsInput: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['expectedVersion', 'changes'],
+        properties: {
+          expectedVersion: { type: 'integer', minimum: 0, maximum: MAX_PERMISSIONS_VERSION },
+          changes: {
+            type: 'array',
+            minItems: 1,
+            maxItems: MAX_CHANNEL_PERMISSION_CHANGES,
+            description:
+              'roleIds únicos; todos deben pertenecer al servidor. Reemplazos completos o reset, nunca ambos.',
+            items: {
+              oneOf: [
+                {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['roleId', 'allow', 'deny'],
+                  properties: {
+                    roleId: { type: 'string', format: 'uuid' },
+                    allow: {
+                      type: 'array',
+                      items: { type: 'string', enum: configurableChannelPermissions },
+                    },
+                    deny: {
+                      type: 'array',
+                      items: { type: 'string', enum: configurableChannelPermissions },
+                    },
+                  },
+                },
+                {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['roleId', 'reset'],
+                  properties: {
+                    roleId: { type: 'string', format: 'uuid' },
+                    reset: { type: 'boolean', enum: [true] },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
       ChannelRolePermissionsInput: {
         type: 'object',
         additionalProperties: false,
@@ -1941,10 +2031,16 @@ export const openapi = {
       ChannelPermissions: {
         type: 'object',
         additionalProperties: false,
-        required: ['channelId', 'channelType', 'availablePermissions', 'data'],
+        required: ['channelId', 'channelType', 'version', 'availablePermissions', 'data'],
         properties: {
           channelId: { type: 'string', format: 'uuid' },
           channelType: { type: 'string', enum: ['TEXT', 'VOICE'] },
+          version: {
+            type: 'integer',
+            minimum: 0,
+            maximum: MAX_PERMISSIONS_VERSION,
+            description: 'Versión de overrides persistidos, no de roles, jerarquía ni defaults.',
+          },
           availablePermissions: {
             type: 'array',
             items: { type: 'string', enum: configurableChannelPermissions },
@@ -2752,6 +2848,11 @@ export const openapi = {
           instance: {
             type: 'string',
             description: 'Pathname de la solicitud, sin query string.',
+          },
+          code: {
+            type: 'string',
+            description:
+              'Código estable opcional; CHANNEL_PERMISSIONS_VERSION_CONFLICT distingue el conflicto optimista.',
           },
         },
       },

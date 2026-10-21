@@ -7,6 +7,7 @@ export interface ProblemDetails {
   status: number;
   detail: string;
   instance: string;
+  code?: string;
 }
 
 export const requestPathname = (req: IncomingMessage): string =>
@@ -24,6 +25,7 @@ export const sendProblemDetails = (
     status: error.status,
     detail: error.detail,
     instance: requestPathname(req),
+    ...(error.code === undefined ? {} : { code: error.code }),
   };
   res.writeHead(error.status, { 'content-type': 'application/problem+json' });
   res.end(JSON.stringify(problem));
