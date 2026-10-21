@@ -15,6 +15,8 @@ test('server deletion requires owner and exact explicit confirmation', async (t)
   const ownerId = randomUUID();
   const calls: string[] = [];
   const channelIds = [randomUUID(), randomUUID()];
+  const channelCreatedAt = new Date('2026-09-20T10:00:00.000Z');
+  const prunedOutbox: unknown[] = [];
   const events: Array<{ id: string; type: string; payload: Record<string, unknown> }> = [];
   let exists = true;
   const tx = {
@@ -26,7 +28,7 @@ test('server deletion requires owner and exact explicit confirmation', async (t)
       },
     },
     channel: {
-      findMany: async () => channelIds.map((id) => ({ id })),
+      findMany: async () => channelIds.map((id) => ({ id, createdAt: channelCreatedAt })),
       deleteMany: async () => {
         calls.push('channels');
       },
@@ -45,6 +47,13 @@ test('server deletion requires owner and exact explicit confirmation', async (t)
   };
   const db = {
     $transaction: async (work: (tx: typeof tx) => unknown) => work(tx),
+    // La poda corre después del commit, con el cliente normal y no con el de la transacción.
+    outboxEvent: {
+      deleteMany: async ({ where }: { where: unknown }) => {
+        prunedOutbox.push(where);
+        calls.push('published-outbox');
+      },
+    },
   } as unknown as PrismaClient;
   const app = createApp(db);
   app.listen(0, '127.0.0.1');
@@ -98,7 +107,17 @@ test('server deletion requires owner and exact explicit confirmation', async (t)
   const response = await request({ confirmationName: 'Study' });
   assert.equal(response.status, 204);
   assert.equal(await response.text(), '');
-  assert.deepEqual(calls, ['channels', 'categories', 'server', 'outbox']);
+  assert.deepEqual(calls, ['channels', 'categories', 'server', 'outbox', 'published-outbox']);
+  // Todo lo de este servidor salvo los eventos de borrado pendientes, que tienen que salir.
+  assert.deepEqual(prunedOutbox, [
+    {
+      payload: { path: ['serverId'], equals: serverId },
+      OR: [
+        { publishedAt: { not: null } },
+        { type: { notIn: ['server.deleted', 'channel.deleted'] } },
+      ],
+    },
+  ]);
   assert.deepEqual(
     events.map(({ type }) => type),
     ['channel.deleted', 'channel.deleted', 'server.deleted'],
@@ -110,5 +129,11 @@ test('server deletion requires owner and exact explicit confirmation', async (t)
   );
   assert.ok(events.every(({ payload }) => payload.serverId === serverId));
   assert.ok(events.every(({ payload }) => payload.deletedBy === ownerId));
+  // messaging acota con esto los buckets que purga.
+  assert.ok(
+    events
+      .slice(0, 2)
+      .every(({ payload }) => payload.channelCreatedAt === channelCreatedAt.toISOString()),
+  );
   await assertProblemDetails(await request({ confirmationName: 'Study' }), { status: 404 });
 });

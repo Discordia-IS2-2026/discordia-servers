@@ -51,6 +51,22 @@ model ServerSuspension {
   @@index([serverId, suspendedAt, id])
 }
 
+// Auditoría de los borrados hechos por el staff. Sin relación con Server a
+// propósito: el servidor se borra físicamente y este registro tiene que quedar.
+// Guarda solo lo necesario para identificarlo (nombre y owner), nada de su contenido.
+model StaffServerDeletion {
+  id         String   @id @default(uuid())
+  serverId   String
+  serverName String   @db.VarChar(100)
+  ownerId    String
+  reason     String   @db.VarChar(512)
+  deletedBy  String
+  deletedAt  DateTime @default(now())
+
+  @@index([deletedAt, id])
+  @@index([serverId])
+}
+
 model Role {
   id          String   @id @default(uuid())
   serverId    String
@@ -160,6 +176,9 @@ model Channel {
   rolePermissions ChannelRolePermission[]
 
   @@unique([id, serverId])
+  // Sin este índice, borrar un servidor (deleteMany y el chequeo de la FK) recorre
+  // toda la tabla y en Serializable bloquea toda la tabla para otros servidores.
+  @@index([serverId])
 }
 
 model ChannelRolePermission {
@@ -185,6 +204,8 @@ model Category {
 
   server   Server    @relation(fields: [serverId], references: [id])
   channels Channel[]
+
+  @@index([serverId])
 }
 
 model OutboxEvent {

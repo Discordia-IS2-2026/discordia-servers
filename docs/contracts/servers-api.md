@@ -1133,16 +1133,69 @@ Sin una cola suscripta, o ante error, reintenta con el mismo `eventId` y backoff
 de hasta cinco minutos; `publishedAt` solo se escribe después de la confirmación.
 La entrega es al menos una vez y puede ocurrir fuera de orden.
 
-`channel.deleted` contiene `{ serverId, channelId, deletedBy, deletedAt }`.
+`channel.deleted` contiene `{ serverId, channelId, deletedBy, deletedAt, channelCreatedAt }`.
+`channelCreatedAt` (ISO 8601) es aditivo: Messaging lo usa para acotar los buckets
+mensuales que purga; los consumidores que no lo conocen lo ignoran. Se incluye
+también al borrar un canal suelto (`DELETE /servers/{serverId}/channels/{channelId}`).
 En el JSON de RabbitMQ los campos se incluyen tanto en `payload` como en la raíz,
 compatibles con los consumidores existentes de Messaging. El envelope conserva
 `eventId`, `type` y `occurredAt` (ISO 8601).
 
-El borrado local y el registro/publicación del evento no demuestran limpieza
-remota: el consumidor actual de Messaging solo marca el canal como eliminado.
-La eliminación física de mensajes, índices y reacciones requiere cambios allí.
-Por eso CA 1 completo queda pendiente de verificar esa limpieza remota.
+Después del commit, y fuera de la transacción, se borran los eventos **ya
+publicados** del servidor (`server.created` guarda su nombre e ícono). Los
+pendientes se conservan porque todavía tienen que salir. Va fuera de la
+transacción `Serializable` porque el filtro por `payload` recorre la tabla y
+tomaría un predicate lock sobre toda la outbox, chocando con los eventos de
+cualquier otro servidor. Es best effort: si falla se loguea y el borrado ya
+quedó confirmado.
+
+Consumidores: Messaging purga físicamente los mensajes, el índice por id y las
+reacciones de cada canal al consumir `channel.deleted` (ver su contrato); voice
+cierra las salas, notifications cierra la proyección y emite `server.deleted`
+al socket, y el realtime de servers cierra las suscripciones STOMP del servidor.
+Es consistencia eventual: el 204 no espera esa limpieza remota.
 El endpoint puede ser usado por Web y Mobile; este workspace solo contiene Web.
+
+## Eliminación por el staff
+
+```http
+DELETE /staff/servers/{serverId}
+Authorization: Bearer <access token con rol staff>
+Content-Type: application/json
+
+{ "reason": "Incumple los términos", "confirmationName": "Nombre exacto" }
+```
+
+Para servidores que incumplen los términos de la plataforma, sin depender de sus
+administradores. La autenticación es la misma que la de suspensión: el servicio
+verifica el JWT (firma, `type: access`, vencimiento, revocación en Redis y
+`rol: staff`) antes de mirar el body. No confía en `X-User-Role`.
+
+- Funciona esté el servidor activo o **suspendido** (es el paso natural después
+  de investigarlo). El owner, en cambio, no puede borrar un servidor suspendido.
+- `reason` es obligatorio (1 a 512 caracteres tras recortar espacios) y
+  `confirmationName` debe ser el nombre exacto, como en el borrado del owner.
+- En una transacción `Serializable` con retries: inserta la auditoría en
+  `StaffServerDeletion`, borra canales y categorías y borra el servidor
+  (membresías, invitaciones, bans, transferencias de ownership y suspensiones
+  caen en cascada; los roles también lo harán cuando se integre `feat/rol`,
+  porque `Role` y `MembershipRole` usan `ON DELETE CASCADE`). Agrega a la outbox
+  los mismos eventos que el borrado del owner, con `deletedBy` = id del staff.
+  El motivo **no** viaja en los eventos.
+- Si cualquier paso falla se revierte todo, auditoría incluida.
+
+Respuestas: `204` sin cuerpo; `400` UUID, motivo o nombre inválidos; `401` token
+ausente, inválido, vencido o revocado; `403` sin rol staff; `404` servidor
+inexistente (también al repetir el borrado); `405` con `Allow: DELETE`; `415`
+sin `application/json`.
+
+### Auditoría `StaffServerDeletion`
+
+`{ id, serverId, serverName, ownerId, reason, deletedBy, deletedAt }`. **No tiene
+FK a `Server`** a propósito: el servidor se borra físicamente y el registro tiene
+que sobrevivirlo. Guarda solo lo necesario para identificar qué se borró (nombre y
+owner), nada de su contenido. El historial de suspensiones se borra en cascada
+con el servidor. Todavía no hay endpoint para consultarla.
 
 # Suspensión de servidor
 

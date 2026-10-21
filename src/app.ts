@@ -164,6 +164,12 @@ export const createApp = (
         return;
       }
 
+      const staffServerRoute = /^\/staff\/servers\/([^/]+)\/?$/.exec(pathname);
+      if (staffServerRoute) {
+        await staffController.deleteServer(req, res, staffServerRoute[1]);
+        return;
+      }
+
       if (/^\/ownership-transfers\/me\/?$/.test(pathname)) {
         await ownershipController.listCurrentUserPending(req, res);
         return;
