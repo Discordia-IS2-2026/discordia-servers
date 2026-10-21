@@ -21,14 +21,50 @@ model Server {
   defaultPermissions String[] @default(["VIEW_CHANNEL", "SEND_MESSAGES", "CONNECT_VOICE", "MENTION_ROLES"])
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  // Estado vigente: no nulo = suspendido. El detalle y el historial viven en ServerSuspension.
+  suspendedAt DateTime?
 
-  memberships Membership[]
-  invitations Invitation[]
-  channels    Channel[]
-  categories  Category[]
+  memberships        Membership[]
+  invitations        Invitation[]
+  channels           Channel[]
+  categories         Category[]
   ownershipTransfers OwnershipTransfer[]
-  roles       Role[]
-  bans        ServerBan[]
+  roles              Role[]
+  bans               ServerBan[]
+  suspensions        ServerSuspension[]
+}
+
+// Historial de suspensiones hechas por el staff. Una fila por suspensión; se
+// cierra (reactivatedAt) al levantarla. A lo sumo una abierta por servidor
+// (índice parcial en la migración).
+model ServerSuspension {
+  id            String    @id @default(uuid())
+  serverId      String
+  reason        String    @db.VarChar(512)
+  suspendedBy   String
+  suspendedAt   DateTime  @default(now())
+  reactivatedBy String?
+  reactivatedAt DateTime?
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@index([serverId, suspendedAt, id])
+}
+
+// Auditoría de los borrados hechos por el staff. Sin relación con Server a
+// propósito: el servidor se borra físicamente y este registro tiene que quedar.
+// Guarda solo lo necesario para identificarlo (nombre y owner), nada de su contenido.
+model StaffServerDeletion {
+  id         String   @id @default(uuid())
+  serverId   String
+  serverName String   @db.VarChar(100)
+  ownerId    String
+  reason     String   @db.VarChar(512)
+  deletedBy  String
+  deletedAt  DateTime @default(now())
+
+  @@index([deletedAt, id])
+  @@index([serverId])
 }
 
 model Role {
@@ -143,6 +179,9 @@ model Channel {
 
   @@unique([id, serverId]) // Legacy, retained because of compatibility with the old schema
   @@unique([id, serverId, type])
+  // Sin este índice, borrar un servidor (deleteMany y el chequeo de la FK) recorre
+  // toda la tabla y en Serializable bloquea toda la tabla para otros servidores.
+  @@index([serverId])
 }
 
 model ChannelRolePermission {
@@ -170,6 +209,8 @@ model Category {
 
   server   Server    @relation(fields: [serverId], references: [id])
   channels Channel[]
+
+  @@index([serverId])
 }
 
 model OutboxEvent {

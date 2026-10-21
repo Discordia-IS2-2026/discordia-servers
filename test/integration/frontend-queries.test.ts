@@ -95,12 +95,13 @@ test('frontend read endpoints against PostgreSQL', async (t) => {
   assert.equal(list.status, 200);
   assert.deepEqual(await list.json(), {
     data: [
-      { id: first.id, name: first.name, iconUrl: null, ownerId: first.ownerId },
+      { id: first.id, name: first.name, iconUrl: null, ownerId: first.ownerId, status: 'active' },
       {
         id: second.id,
         name: second.name,
         iconUrl: second.iconUrl,
         ownerId: second.ownerId,
+        status: 'active',
       },
     ],
   });

@@ -65,6 +65,10 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/roles/order',
     '/servers/{serverId}/roles/{roleId}/permissions',
     '/staff/servers',
+    '/staff/servers/{serverId}',
+    '/staff/servers/{serverId}/reactivate',
+    '/staff/servers/{serverId}/suspend',
+    '/staff/servers/{serverId}/suspensions',
   ]);
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
   const memberRoles = spec.paths['/servers/{serverId}/members/{membershipId}/roles'].get;

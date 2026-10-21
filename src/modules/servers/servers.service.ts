@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { BadRequestError, ForbiddenError, NotFoundError } from '../../http/errors.js';
 import type { InitialServerDomainEvent } from '../outbox/domain-event.js';
-import { channelDeletedEvent } from '../outbox/deletion-events.js';
+import { serverDeletionEvents } from '../outbox/deletion-events.js';
 import type { CreateServerDto } from './dtos/create-server.dto.js';
 import type { ServerListResponseDto } from './dtos/server-list-response.dto.js';
 import type { ServerResponseDto } from './dtos/server-response.dto.js';
+import { assertServerNotSuspended, serverStatus } from './server-suspension.js';
 import type { DefaultChannelData, ServersRepository } from './servers.repository.js';
 
 const DEFAULT_CHANNELS: readonly DefaultChannelData[] = [
@@ -15,32 +16,32 @@ const DEFAULT_CHANNELS: readonly DefaultChannelData[] = [
 export class ServersService {
   constructor(private readonly repository: ServersRepository) {}
 
-  delete(serverId: string, userId: string, confirmationName: string): Promise<void> {
-    return this.repository.transaction(async (repository, outbox) => {
+  async delete(serverId: string, userId: string, confirmationName: string): Promise<void> {
+    await this.repository.transaction(async (repository, outbox) => {
       const server = await repository.findServer(serverId);
       if (!server) throw new NotFoundError('server not found');
       if (server.ownerId !== userId)
         throw new ForbiddenError('only the server owner can delete the server');
+      // Borrarlo durante la suspensión destruiría el contenido que se está investigando.
+      assertServerNotSuspended(server);
       if (confirmationName !== server.name)
         throw new BadRequestError('confirmationName must match the server name exactly');
       const channels = await repository.listChannels(serverId);
       await repository.deleteServer(serverId);
-      const occurredAt = new Date();
-      await outbox.append([
-        ...channels.map(({ id }) => channelDeletedEvent(serverId, id, userId, occurredAt)),
-        {
-          eventId: randomUUID(),
-          type: 'server.deleted',
-          occurredAt,
-          payload: { serverId, deletedBy: userId, deletedAt: occurredAt.toISOString() },
-        },
-      ]);
+      await outbox.append(serverDeletionEvents(serverId, channels, userId, new Date()));
     });
+    await this.repository.pruneDeletedServerEvents(serverId);
   }
 
   async listForUser(userId: string): Promise<ServerListResponseDto> {
     const memberships = await this.repository.listForUser(userId);
-    return { data: memberships.map(({ server }) => server) };
+    // Los suspendidos se siguen listando (con su estado) para que el cliente los muestre.
+    return {
+      data: memberships.map(({ server: { suspendedAt, ...server } }) => ({
+        ...server,
+        status: serverStatus({ suspendedAt }),
+      })),
+    };
   }
 
   create(userId: string, input: CreateServerDto): Promise<ServerResponseDto> {

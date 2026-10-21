@@ -51,6 +51,13 @@ export class InvitationsTransactionRepository {
     return this.tx.invitation.findFirst({ where: { id, serverId } });
   }
 
+  findServer(serverId: string) {
+    return this.tx.server.findUnique({
+      where: { id: serverId },
+      select: { id: true, suspendedAt: true },
+    });
+  }
+
   findByCode(code: string) {
     return this.tx.invitation.findUnique({ where: { code } });
   }
@@ -102,16 +109,18 @@ export class InvitationsRepository {
             id: true,
             name: true,
             iconUrl: true,
+            suspendedAt: true,
           },
         },
       },
     });
   }
 
-  async serverExists(serverId: string): Promise<boolean> {
-    return (
-      (await this.db.server.findUnique({ where: { id: serverId }, select: { id: true } })) !== null
-    );
+  findServer(serverId: string) {
+    return this.db.server.findUnique({
+      where: { id: serverId },
+      select: { id: true, suspendedAt: true },
+    });
   }
 
   transaction<T>(

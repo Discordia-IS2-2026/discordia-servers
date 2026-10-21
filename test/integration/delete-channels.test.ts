@@ -53,5 +53,6 @@ test('channel deletion rolls back the channel and position changes if outbox fai
     channelId: first.id,
     deletedBy: ownerId,
     deletedAt: events[0]?.occurredAt.toISOString(),
+    channelCreatedAt: first.createdAt.toISOString(),
   });
 });

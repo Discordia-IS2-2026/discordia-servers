@@ -204,6 +204,7 @@ test('built application serves critical flows through a real process and Postgre
         name: createdServer.name,
         iconUrl: createdServer.iconUrl,
         ownerId,
+        status: 'active',
       },
     ],
   });
@@ -288,6 +289,7 @@ test('built application serves critical flows through a real process and Postgre
         name: createdServer.name,
         iconUrl: createdServer.iconUrl,
         ownerId,
+        status: 'active',
       },
     ],
   });
