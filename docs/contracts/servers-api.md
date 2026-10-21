@@ -559,6 +559,60 @@ jerarquía primero) y luego por `id`. Un no-miembro recibe `403`; un servidor
 inexistente, `404`. Lo consume el autocompletado de menciones a roles (CA2):
 necesita los ids y nombres de los roles del servidor.
 
+## Listar miembros por rol
+
+`GET /servers/{serverId}/roles/{roleId}/members?limit=50&cursor=...`
+
+Requiere identidad mediante el mecanismo actual de Servers. Pueden consultar el
+owner (incluso sin Membership) y miembros reales con `ADMINISTRATOR` o
+`MANAGE_ROLES` en un rol asignado. No exige poder editar el rol consultado:
+se pueden auditar roles superiores o con permisos fuera del alcance del gestor.
+Defaults y overrides de canal nunca conceden esta autoridad.
+
+Respuesta `200`, con `Cache-Control: private, no-store`:
+
+```json
+{
+  "data": [
+    {
+      "membershipId": "11111111-1111-4111-8111-111111111111",
+      "userId": "22222222-2222-4222-8222-222222222222",
+      "joinedAt": "2026-10-21T12:00:00.000Z"
+    }
+  ],
+  "nextCursor": null,
+  "total": 1
+}
+```
+
+- Solo asignaciones directas `MembershipRole` al rol de ese servidor. Compartir
+  permisos efectivos, defaults o bypass de owner/ADMINISTRATOR no implica tenerlo
+  asignado. Un miembro con varios roles aparece una sola vez.
+- No devuelve nombres, avatares ni datos personales de Users. El cliente resuelve
+  perfiles mediante los contratos existentes.
+- Paginación keyset en PostgreSQL: `joinedAt ASC`, ID de Membership `ASC` como
+  desempate. `limit`: entero entre 1 y 100, 50 por defecto. `cursor`: nextCursor
+  opaco recibido previamente. Se rechazan límites/cursores repetidos o inválidos
+  y parámetros desconocidos. No hay offset ni paginación en memoria.
+- `total` cuenta todas las asignaciones del rol dentro del servidor, no solo las
+  posteriores al cursor. Un rol existente sin asignaciones devuelve
+  `{ "data": [], "nextCursor": null, "total": 0 }`.
+- Página, conteo, existencia y autorización se leen dentro de una transacción
+  serializable con los retries existentes. Cada request refleja un snapshot
+  consistente de datos confirmados; **no hay un snapshot compartido entre páginas**.
+  Ante cambios concurrentes, el total puede variar; asignaciones nuevas anteriores
+  al cursor no aparecerán al continuar. Las eliminaciones dejan de aparecer y no
+  invalidan el cursor aunque se borre la asignación que lo originó. Para una nueva
+  auditoría completa, comenzar sin cursor. El total es informativo, no reemplaza
+  futuras validaciones transaccionales de eliminación de roles.
+- No modifica asignaciones, permisos, Membership ni Outbox. No requiere migración.
+
+Errores Problem Details: `400` IDs/query inválidos; `401` identidad ausente o
+inválida; `403` sin autoridad (incluye miembros comunes y usuarios ajenos);
+`404` servidor/rol inexistente o rol de otro servidor para un actor autorizado;
+`405` con `Allow: GET`; `500` genérico. La autorización se comprueba antes de
+consultar las asignaciones del rol.
+
 ## Crear rol (SCRUM-25)
 
 ```http

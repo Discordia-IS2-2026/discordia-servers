@@ -301,6 +301,66 @@ export const openapi = {
         },
       },
     },
+    '/servers/{serverId}/roles/{roleId}/members': {
+      get: {
+        tags: ['Roles'],
+        operationId: 'listRoleMembers',
+        summary: 'Listar miembros asignados directamente a un rol',
+        description:
+          'Owner o miembro real con ADMINISTRATOR/MANAGE_ROLES por rol asignado. No exige poder modificar el rol ni una jerarquía superior. Solo MembershipRole directas del servidor, nunca permisos efectivos/defaults. Orden joinedAt ASC, membershipId ASC. Cursor opaco; limit 50 por defecto, máximo 100. total cuenta todas las asignaciones, no solo las posteriores al cursor. Página y total comparten un snapshot transaccional; entre páginas pueden cambiar las asignaciones y el total. No incluye perfiles de Users ni escribe eventos.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          ...['serverId', 'roleId'].map((name) => ({
+            name,
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          })),
+          {
+            name: 'limit',
+            in: 'query',
+            required: false,
+            schema: {
+              type: 'integer',
+              minimum: 1,
+              maximum: MAX_MEMBERS_LIMIT,
+              default: DEFAULT_MEMBERS_LIMIT,
+            },
+          },
+          {
+            name: 'cursor',
+            in: 'query',
+            required: false,
+            description:
+              'nextCursor de la página anterior. No requiere que la asignación original siga existiendo.',
+            schema: { type: 'string', minLength: 1 },
+          },
+        ],
+        responses: {
+          '200': {
+            description:
+              'Página de asignaciones directas; un rol existente sin miembros devuelve data vacío y total 0',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/RoleMemberList' } },
+            },
+          },
+          '400': errorResponse(
+            'UUID, límite o cursor inválido; parámetros desconocidos o repetidos',
+          ),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Requiere owner o miembro con ADMINISTRATOR/MANAGE_ROLES por roles'),
+          '404': errorResponse('Servidor o rol inexistente; incluye rol de otro servidor'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/servers/{serverId}/roles/{roleId}/permissions': {
       put: {
         tags: ['Roles'],
@@ -2788,6 +2848,26 @@ export const openapi = {
             type: 'string',
             nullable: true,
             description: 'Cursor opaco para solicitar la página siguiente; null al finalizar.',
+          },
+        },
+      },
+      RoleMemberList: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['data', 'nextCursor', 'total'],
+        properties: {
+          data: { type: 'array', items: { $ref: '#/components/schemas/Member' } },
+          nextCursor: {
+            type: 'string',
+            nullable: true,
+            description:
+              'Cursor opaco (joinedAt, membershipId); null cuando no hay más filas en este snapshot.',
+          },
+          total: {
+            type: 'integer',
+            minimum: 0,
+            description:
+              'Total de miembros con asignación directa del rol en el servidor, independiente del cursor.',
           },
         },
       },

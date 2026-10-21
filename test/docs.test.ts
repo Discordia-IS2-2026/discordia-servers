@@ -63,6 +63,7 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/roles',
     '/servers/{serverId}/roles/management-context',
     '/servers/{serverId}/roles/order',
+    '/servers/{serverId}/roles/{roleId}/members',
     '/servers/{serverId}/roles/{roleId}/permissions',
     '/staff/servers',
     '/staff/servers/{serverId}',
@@ -71,6 +72,27 @@ test('Swagger documentation is available without database access', async (t) => 
     '/staff/servers/{serverId}/suspensions',
   ]);
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
+  const roleMembers = spec.paths['/servers/{serverId}/roles/{roleId}/members'].get;
+  assert.equal(roleMembers.operationId, 'listRoleMembers');
+  assert.deepEqual(roleMembers.security, [{ MockUserId: [] }]);
+  assert.deepEqual(roleMembers.responses['405'].headers.Allow.schema.enum, ['GET']);
+  assert.equal(
+    roleMembers.responses['200'].headers['Cache-Control'].schema.enum[0],
+    'private, no-store',
+  );
+  assert.equal(
+    roleMembers.responses['200'].content['application/json'].schema.$ref,
+    '#/components/schemas/RoleMemberList',
+  );
+  assert.deepEqual(spec.components.schemas.RoleMemberList.required, [
+    'data',
+    'nextCursor',
+    'total',
+  ]);
+  assert.equal(
+    roleMembers.parameters.find((p: { name: string }) => p.name === 'limit').schema.maximum,
+    100,
+  );
   const memberRoles = spec.paths['/servers/{serverId}/members/{membershipId}/roles'].get;
   assert.equal(memberRoles.operationId, 'getMemberRoles');
   assert.deepEqual(memberRoles.security, [{ MockUserId: [] }]);
