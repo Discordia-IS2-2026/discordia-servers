@@ -135,6 +135,7 @@ model Channel {
   categoryId String?
   position   Int
   createdAt  DateTime    @default(now())
+  permissionsVersion Int @default(0)
 
   server   Server    @relation(fields: [serverId], references: [id])
   category Category? @relation(fields: [categoryId], references: [id])

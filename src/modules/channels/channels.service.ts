@@ -27,6 +27,18 @@ import type {
 import { toChannelResponse, type ChannelResponseDto } from './dtos/channel-response.dto.js';
 import type { CreateChannelInput } from './dtos/create-channel.dto.js';
 import type { UpdateChannelInput } from './dtos/update-channel.dto.js';
+import {
+  MAX_PERMISSIONS_VERSION,
+  type BatchChannelPermissionsInput,
+} from './dtos/batch-channel-permissions.dto.js';
+
+const versionConflict = () =>
+  new ConflictError(
+    'channel permissions changed; reload the configuration before saving',
+    'CHANNEL_PERMISSIONS_VERSION_CONFLICT',
+  );
+const samePermissions = (a: readonly string[], b: readonly string[]): boolean =>
+  JSON.stringify([...new Set(a)].sort()) === JSON.stringify([...new Set(b)].sort());
 
 export class ChannelsService {
   constructor(private readonly repository: ChannelsRepository) {}
@@ -68,21 +80,111 @@ export class ChannelsService {
         userId,
         channelId,
       );
-      const roles = await repository.listRolesWithChannelPermissions(serverId, channelId);
-      return {
+      return this.permissionsSnapshot(
+        repository,
+        serverId,
         channelId,
-        channelType: channel.type,
-        availablePermissions: permissionsForChannelType(channel.type),
-        data: roles.map((role) => ({
-          channelId,
-          roleId: role.id,
-          name: role.name,
-          position: role.position,
-          configured: role.channelPermissions.length > 0,
-          allow: role.channelPermissions[0]?.allow ?? [],
-          deny: role.channelPermissions[0]?.deny ?? [],
-        })),
-      };
+        channel.type,
+        channel.permissionsVersion,
+      );
+    });
+  }
+
+  private async permissionsSnapshot(
+    repository: ChannelsTransactionRepository,
+    serverId: string,
+    channelId: string,
+    channelType: 'TEXT' | 'VOICE',
+    version: number,
+  ): Promise<ChannelPermissionsResponseDto> {
+    const roles = await repository.listRolesWithChannelPermissions(serverId, channelId);
+    return {
+      channelId,
+      channelType,
+      version,
+      availablePermissions: permissionsForChannelType(channelType),
+      data: roles.map((role) => ({
+        channelId,
+        roleId: role.id,
+        name: role.name,
+        position: role.position,
+        configured: role.channelPermissions.length > 0,
+        allow: role.channelPermissions[0]?.allow ?? [],
+        deny: role.channelPermissions[0]?.deny ?? [],
+      })),
+    };
+  }
+
+  private validateChannelPermissions(type: 'TEXT' | 'VOICE', input: ChannelRolePermissionsInput) {
+    if (!areChannelPermissionsCompatible(type, [...input.allow, ...input.deny]))
+      throw new BadRequestError(
+        `allow and deny may only contain ${permissionsForChannelType(type).join(', ')} for ${type} channels`,
+      );
+  }
+
+  private async advanceVersion(
+    repository: ChannelsTransactionRepository,
+    channelId: string,
+    version: number,
+  ) {
+    if (version >= MAX_PERMISSIONS_VERSION)
+      throw new ConflictError(
+        'channel permissions version is exhausted',
+        'CHANNEL_PERMISSIONS_VERSION_EXHAUSTED',
+      );
+    if ((await repository.advancePermissionsVersion(channelId, version)).count !== 1)
+      throw versionConflict();
+    return version + 1;
+  }
+
+  batchRolePermissions(
+    serverId: string,
+    channelId: string,
+    userId: string,
+    input: BatchChannelPermissionsInput,
+  ): Promise<ChannelPermissionsResponseDto> {
+    return this.repository.transaction(async (repository) => {
+      const channel = await this.requirePermissionAdministration(
+        repository,
+        serverId,
+        userId,
+        channelId,
+      );
+      if (channel.permissionsVersion !== input.expectedVersion) throw versionConflict();
+      const roleIds = input.changes.map((change) => change.roleId);
+      const roles = await repository.findRoles(serverId, roleIds);
+      if (roles.length !== roleIds.length) throw new NotFoundError('role not found');
+      for (const change of input.changes) {
+        if (!('reset' in change)) this.validateChannelPermissions(channel.type, change);
+      }
+      const existing = await repository.findChannelRolePermissions(channelId, serverId, roleIds);
+      const byRole = new Map(existing.map((row) => [row.roleId, row]));
+      const changes = input.changes.filter((change) => {
+        const current = byRole.get(change.roleId);
+        return 'reset' in change
+          ? current !== undefined
+          : !current ||
+              !samePermissions(current.allow, change.allow) ||
+              !samePermissions(current.deny, change.deny);
+      });
+      let version = channel.permissionsVersion;
+      if (changes.length > 0) {
+        // CAS is shared with individual writers. Serializable retries reread authorization/version.
+        version = await this.advanceVersion(repository, channelId, version);
+        for (const change of changes) {
+          if ('reset' in change)
+            await repository.deleteRolePermissionOverride(channelId, change.roleId);
+          else
+            await repository.putRolePermissionOverride(
+              channelId,
+              change.roleId,
+              serverId,
+              { allow: change.allow, deny: change.deny },
+              channel.type,
+            );
+        }
+      }
+      return this.permissionsSnapshot(repository, serverId, channelId, channel.type, version);
     });
   }
 
@@ -114,10 +216,15 @@ export class ChannelsService {
         channelId,
         roleId,
       );
-      if (!areChannelPermissionsCompatible(channel.type, [...input.allow, ...input.deny]))
-        throw new BadRequestError(
-          `allow and deny may only contain ${permissionsForChannelType(channel.type).join(', ')} for ${channel.type} channels`,
-        );
+      this.validateChannelPermissions(channel.type, input);
+      const current = await repository.findRolePermissionOverride(channelId, roleId);
+      if (
+        current &&
+        samePermissions(current.allow, input.allow) &&
+        samePermissions(current.deny, input.deny)
+      )
+        return { channelId, roleId, allow: input.allow, deny: input.deny };
+      await this.advanceVersion(repository, channelId, channel.permissionsVersion);
       const override = await repository.putRolePermissionOverride(
         channelId,
         roleId,
@@ -136,8 +243,17 @@ export class ChannelsService {
     userId: string,
   ): Promise<void> {
     return this.repository.transaction(async (repository) => {
-      await this.requirePermissionAdministration(repository, serverId, userId, channelId, roleId);
-      await repository.deleteRolePermissionOverride(channelId, roleId);
+      const channel = await this.requirePermissionAdministration(
+        repository,
+        serverId,
+        userId,
+        channelId,
+        roleId,
+      );
+      if (await repository.findRolePermissionOverride(channelId, roleId)) {
+        await this.advanceVersion(repository, channelId, channel.permissionsVersion);
+        await repository.deleteRolePermissionOverride(channelId, roleId);
+      }
     });
   }
 

@@ -29,6 +29,20 @@ export class ChannelsTransactionRepository {
     return this.tx.role.findUnique({ where: { id: roleId } });
   }
 
+  findRoles(serverId: string, roleIds: readonly string[]) {
+    return this.tx.role.findMany({
+      where: { serverId, id: { in: [...roleIds] } },
+      select: { id: true },
+    });
+  }
+
+  advancePermissionsVersion(channelId: string, expectedVersion: number) {
+    return this.tx.channel.updateMany({
+      where: { id: channelId, permissionsVersion: expectedVersion },
+      data: { permissionsVersion: { increment: 1 } },
+    });
+  }
+
   listRolesWithChannelPermissions(serverId: string, channelId: string) {
     return this.tx.role.findMany({
       where: { serverId },

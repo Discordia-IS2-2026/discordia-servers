@@ -16,6 +16,7 @@ export interface ChannelRolePermissionsResponseDto {
 export interface ChannelPermissionsResponseDto {
   channelId: string;
   channelType: 'TEXT' | 'VOICE';
+  version: number;
   availablePermissions: readonly Permission[];
   data: (ChannelRolePermissionsResponseDto & {
     name: string;

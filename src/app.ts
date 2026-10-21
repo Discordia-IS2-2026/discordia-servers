@@ -138,6 +138,17 @@ export const createApp = (
 
       const channelPermissionsRoute =
         /^\/servers\/([^/]+)\/channels\/([^/]+)\/permissions\/?$/.exec(pathname);
+      const channelPermissionsBatchRoute =
+        /^\/servers\/([^/]+)\/channels\/([^/]+)\/permissions\/batch\/?$/.exec(pathname);
+      if (channelPermissionsBatchRoute) {
+        await channelsController.batchRolePermissions(
+          req,
+          res,
+          channelPermissionsBatchRoute[1],
+          channelPermissionsBatchRoute[2],
+        );
+        return;
+      }
       if (channelPermissionsRoute) {
         await channelsController.listRolePermissions(
           req,
