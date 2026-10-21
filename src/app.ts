@@ -118,6 +118,12 @@ export const createApp = (
         return;
       }
 
+      const roleMembersRoute = /^\/servers\/([^/]+)\/roles\/([^/]+)\/members\/?$/.exec(pathname);
+      if (roleMembersRoute) {
+        await rolesController.listMembers(req, res, roleMembersRoute[1], roleMembersRoute[2]);
+        return;
+      }
+
       const rolePermissionsRoute = /^\/servers\/([^/]+)\/roles\/([^/]+)\/permissions\/?$/.exec(
         pathname,
       );

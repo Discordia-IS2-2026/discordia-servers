@@ -7,9 +7,30 @@ import { parseDefaultPermissions } from './dtos/default-permissions.dto.js';
 import { parseUpdateRolePermissions } from './dtos/update-role-permissions.dto.js';
 import { parseReorderRoles } from './dtos/reorder-roles.dto.js';
 import type { RolesService } from './roles.service.js';
+import { parseListRoleMembers } from './dtos/list-role-members.dto.js';
 
 export class RolesController {
   constructor(private readonly service: RolesService) {}
+
+  async listMembers(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+    roleId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'GET') throw new MethodNotAllowedError(['GET']);
+    const query = new URL(req.url ?? '/', 'http://localhost').searchParams;
+    const parsed = parseListRoleMembers(serverId, roleId, query);
+    const userId = getUserId(req.headers);
+    const result = await this.service.listMembers(
+      parsed.serverId,
+      parsed.roleId,
+      userId,
+      parsed.input,
+    );
+    res.setHeader('Cache-Control', 'private, no-store');
+    sendJson(res, 200, result);
+  }
 
   async managementContext(
     req: IncomingMessage,

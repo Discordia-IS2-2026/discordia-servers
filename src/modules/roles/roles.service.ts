@@ -31,12 +31,40 @@ import {
 import type { ReorderRolesInput } from './dtos/reorder-roles.dto.js';
 import type { RoleManagementContextResponseDto } from './dtos/role-management-context-response.dto.js';
 import type { MemberRolesResponseDto } from './dtos/member-roles-response.dto.js';
+import type { ListRoleMembersResponseDto } from './dtos/list-role-members.dto.js';
+import {
+  encodeMembershipCursor,
+  toMemberResponse,
+  type ListMembersInput,
+} from '../memberships/dtos/list-members.dto.js';
 
 // Initial permissions on newly created roles; this does not define a server default role.
 export const DEFAULT_ROLE_PERMISSIONS: readonly string[] = Object.freeze([]);
 
 export class RolesService {
   constructor(private readonly repository: RolesRepository) {}
+
+  listMembers(
+    serverId: string,
+    roleId: string,
+    userId: string,
+    input: ListMembersInput,
+  ): Promise<ListRoleMembersResponseDto> {
+    return this.repository.transaction(async (repository) => {
+      await this.requireAdministration(repository, serverId, userId, 'view role members');
+      const role = await repository.findRole(roleId);
+      if (!role || role.serverId !== serverId) throw new NotFoundError('role not found');
+      // Auditing does not require authority to mutate the requested role.
+      const { rows, total } = await repository.listRoleMembers(serverId, roleId, input);
+      const page = rows.slice(0, input.limit);
+      return {
+        data: page.map(toMemberResponse),
+        nextCursor:
+          rows.length > input.limit ? encodeMembershipCursor(page[page.length - 1]!) : null,
+        total,
+      };
+    });
+  }
 
   /** Roles del servidor, del de mayor jerarquía al de menor. Solo miembros. */
   list(serverId: string, userId: string): Promise<{ data: RoleResponseDto[] }> {

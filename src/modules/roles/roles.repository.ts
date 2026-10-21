@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
 import { serializableTransaction } from '../../infra/database/transaction.js';
+import type { ListMembersInput } from '../memberships/dtos/list-members.dto.js';
 
 export class RolesTransactionRepository {
   constructor(private readonly tx: Prisma.TransactionClient) {}
@@ -22,6 +23,32 @@ export class RolesTransactionRepository {
 
   findRole(roleId: string) {
     return this.tx.role.findUnique({ where: { id: roleId } });
+  }
+
+  async listRoleMembers(serverId: string, roleId: string, input: ListMembersInput) {
+    const where = { serverId, roles: { some: { roleId, role: { serverId } } } };
+    // Both queries share the surrounding serializable snapshot. Pagination
+    // stays in PostgreSQL; only membership metadata is selected.
+    const [rows, total] = await Promise.all([
+      this.tx.membership.findMany({
+        where: {
+          ...where,
+          ...(input.cursor
+            ? {
+                OR: [
+                  { joinedAt: { gt: input.cursor.joinedAt } },
+                  { joinedAt: input.cursor.joinedAt, id: { gt: input.cursor.id } },
+                ],
+              }
+            : {}),
+        },
+        orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
+        take: input.limit + 1,
+        select: { id: true, userId: true, joinedAt: true },
+      }),
+      this.tx.membership.count({ where }),
+    ]);
+    return { rows, total };
   }
 
   /** Roles del servidor, del de mayor jerarquía al de menor (posición desc). */
