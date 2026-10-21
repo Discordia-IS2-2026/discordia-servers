@@ -238,7 +238,7 @@ test('invitation creation revalidates authorization inside the transaction befor
     ForbiddenError,
   );
   assert.deepEqual(calls, [
-    'serverExists',
+    'findServer',
     'canGenerate',
     'generate',
     'transaction',

@@ -9,6 +9,7 @@ import { hasServerAccess } from '../../src/realtime/protocol.js';
 import { createIsolatedPrisma } from '../helpers/isolated-schema.js';
 import { assertProblemDetails } from '../helpers/problem-details.js';
 import { bearer, signAccessToken, TEST_JWT_SECRET } from '../helpers/tokens.js';
+import { ALL_PERMISSIONS } from '../../src/modules/roles/permissions.js';
 
 // CA 1 y CA 2 de "Suspender servidor completo" contra PostgreSQL real.
 test('server suspension blocks every member operation and reactivation restores it', async (t) => {
@@ -199,14 +200,7 @@ test('server suspension blocks every member operation and reactivation restores 
       allowed: true,
       serverId: serverB.id,
       channelType: 'TEXT',
-      permissions: [
-        'ADMINISTRATOR',
-        'CONNECT_VOICE',
-        'MENTION_EVERYONE',
-        'MENTION_ROLES',
-        'SEND_MESSAGES',
-        'VIEW_CHANNEL',
-      ],
+      permissions: [...ALL_PERMISSIONS],
     });
     assert.equal((await realtime(serverB.id)).status, 200);
   });
