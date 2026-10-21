@@ -13,6 +13,7 @@ import {
   MAX_STAFF_SERVERS_QUERY_LENGTH,
 } from '../modules/staff/dtos/list-staff-servers.dto.js';
 import { MAX_SUSPENSION_REASON_LENGTH } from '../modules/staff/dtos/suspend-server.dto.js';
+import { MAX_DELETION_REASON_LENGTH } from '../modules/staff/dtos/delete-staff-server.dto.js';
 
 const errorResponse = (description: string) => ({
   description,
@@ -379,6 +380,39 @@ export const openapi = {
         },
       },
     },
+    '/staff/servers/{serverId}': {
+      delete: {
+        tags: ['Staff'],
+        operationId: 'deleteStaffServer',
+        summary: 'Eliminar permanentemente un servidor (solo staff)',
+        description:
+          'Para servidores que incumplen los términos, sin depender de sus administradores. Funciona aunque esté suspendido. Exige el motivo y el nombre exacto. En una transacción Serializable guarda la auditoría (StaffServerDeletion, sin FK al servidor), borra canales y categorías, borra el servidor (membresías, invitaciones, bans, transferencias y suspensiones caen en cascada) y registra server.deleted y un channel.deleted por canal, igual que el borrado del owner; el motivo no viaja en los eventos. Después del commit borra los eventos ya publicados del servidor. Repetirlo responde 404.',
+        security: [{ StaffBearer: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/DeleteStaffServer' } },
+          },
+        },
+        responses: {
+          '204': { description: 'Servidor eliminado permanentemente' },
+          '400': errorResponse('serverId, motivo o nombre de confirmación inválidos'),
+          '401': errorResponse('Access token ausente, inválido, vencido o revocado'),
+          '403': errorResponse('El access token no tiene rol staff'),
+          '404': errorResponse('Servidor inexistente o ya eliminado'),
+          '405': errorResponse('Método no permitido'),
+          '415': errorResponse('Content-Type distinto de application/json'),
+        },
+      },
+    },
     '/staff/servers/{serverId}/suspend': {
       post: {
         tags: ['Staff'],
@@ -565,7 +599,7 @@ export const openapi = {
         operationId: 'deleteServer',
         summary: 'Eliminar permanentemente un servidor (solo owner)',
         description:
-          'Requiere el nombre exacto. Elimina canales, categorías, membresías e invitaciones en una transacción y registra server.deleted y un channel.deleted por canal. La outbox publica en RabbitMQ con confirmación y reintentos. El 204 no confirma la limpieza remota de mensajes o roles.',
+          'Requiere el nombre exacto. Elimina canales, categorías, membresías e invitaciones en una transacción y registra server.deleted y un channel.deleted por canal (con channelCreatedAt). La outbox publica en RabbitMQ con confirmación y reintentos; messaging purga los mensajes al consumir channel.deleted. El 204 no espera esa limpieza remota (consistencia eventual).',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -2309,6 +2343,26 @@ export const openapi = {
             allOf: [{ $ref: '#/components/schemas/StaffServerSuspension' }],
             nullable: true,
             description: 'Suspensión vigente; null si el servidor está activo.',
+          },
+        },
+      },
+      DeleteStaffServer: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['reason', 'confirmationName'],
+        properties: {
+          reason: {
+            type: 'string',
+            minLength: 1,
+            maxLength: MAX_DELETION_REASON_LENGTH,
+            description: 'Obligatorio, queda en la auditoría. Se recortan espacios; vacío es 400.',
+          },
+          confirmationName: {
+            type: 'string',
+            minLength: 1,
+            maxLength: SERVER_NAME_MAX_LENGTH,
+            description:
+              'Nombre exacto del servidor, sin normalizar (distingue mayúsculas y espacios).',
           },
         },
       },

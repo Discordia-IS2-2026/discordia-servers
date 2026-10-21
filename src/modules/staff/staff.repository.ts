@@ -2,6 +2,8 @@ import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
 import { serializableTransaction } from '../../infra/database/transaction.js';
 import type { OutboxEventRepository } from '../outbox/outbox-event.repository.js';
 import { PrismaOutboxEventRepository } from '../outbox/prisma-outbox-event.repository.js';
+import { pruneDeletedServerEvents } from '../outbox/prune-deleted-server-events.js';
+import { ServersTransactionRepository } from '../servers/servers.repository.js';
 import type { ListStaffServersInput } from './dtos/list-staff-servers.dto.js';
 import { STAFF_SERVER_SUSPENSION_SELECT } from './dtos/staff-server-suspension.dto.js';
 
@@ -70,6 +72,37 @@ export class StaffTransactionRepository {
       select: STAFF_SERVER_SELECT,
     });
   }
+
+  findServerForDeletion(serverId: string) {
+    return this.tx.server.findUnique({
+      where: { id: serverId },
+      select: { id: true, name: true, ownerId: true },
+    });
+  }
+
+  listChannelsForDeletion(serverId: string) {
+    return this.servers.listChannels(serverId);
+  }
+
+  recordDeletion(data: {
+    serverId: string;
+    serverName: string;
+    ownerId: string;
+    reason: string;
+    deletedBy: string;
+    deletedAt: Date;
+  }) {
+    return this.tx.staffServerDeletion.create({ data });
+  }
+
+  // El mismo borrado físico que usa el owner: una sola implementación de qué se borra.
+  deleteServer(serverId: string) {
+    return this.servers.deleteServer(serverId);
+  }
+
+  private get servers() {
+    return new ServersTransactionRepository(this.tx);
+  }
 }
 
 export class StaffRepository {
@@ -118,5 +151,9 @@ export class StaffRepository {
     return serializableTransaction(this.db, (tx) =>
       work(new StaffTransactionRepository(tx), new PrismaOutboxEventRepository(tx)),
     );
+  }
+
+  pruneDeletedServerEvents(serverId: string): Promise<void> {
+    return pruneDeletedServerEvents(this.db, serverId);
   }
 }

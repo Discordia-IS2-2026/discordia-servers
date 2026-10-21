@@ -120,6 +120,9 @@ test('server deletion is permanent, isolated and atomic against PostgreSQL', asy
       channelId: (event.payload as { channelId: string }).channelId,
       deletedBy: ownerId,
       deletedAt: events[0]?.occurredAt.toISOString(),
+      channelCreatedAt: channels
+        .find(({ id }) => id === (event.payload as { channelId: string }).channelId)
+        ?.createdAt.toISOString(),
     });
   }
 });

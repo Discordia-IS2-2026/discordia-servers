@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { BadRequestError, ForbiddenError, NotFoundError } from '../../http/errors.js';
 import type { InitialServerDomainEvent } from '../outbox/domain-event.js';
-import { channelDeletedEvent } from '../outbox/deletion-events.js';
+import { serverDeletionEvents } from '../outbox/deletion-events.js';
 import type { CreateServerDto } from './dtos/create-server.dto.js';
 import type { ServerListResponseDto } from './dtos/server-list-response.dto.js';
 import type { ServerResponseDto } from './dtos/server-response.dto.js';
@@ -16,8 +16,8 @@ const DEFAULT_CHANNELS: readonly DefaultChannelData[] = [
 export class ServersService {
   constructor(private readonly repository: ServersRepository) {}
 
-  delete(serverId: string, userId: string, confirmationName: string): Promise<void> {
-    return this.repository.transaction(async (repository, outbox) => {
+  async delete(serverId: string, userId: string, confirmationName: string): Promise<void> {
+    await this.repository.transaction(async (repository, outbox) => {
       const server = await repository.findServer(serverId);
       if (!server) throw new NotFoundError('server not found');
       if (server.ownerId !== userId)
@@ -28,17 +28,9 @@ export class ServersService {
         throw new BadRequestError('confirmationName must match the server name exactly');
       const channels = await repository.listChannels(serverId);
       await repository.deleteServer(serverId);
-      const occurredAt = new Date();
-      await outbox.append([
-        ...channels.map(({ id }) => channelDeletedEvent(serverId, id, userId, occurredAt)),
-        {
-          eventId: randomUUID(),
-          type: 'server.deleted',
-          occurredAt,
-          payload: { serverId, deletedBy: userId, deletedAt: occurredAt.toISOString() },
-        },
-      ]);
+      await outbox.append(serverDeletionEvents(serverId, channels, userId, new Date()));
     });
+    await this.repository.pruneDeletedServerEvents(serverId);
   }
 
   async listForUser(userId: string): Promise<ServerListResponseDto> {

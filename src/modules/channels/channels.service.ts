@@ -181,7 +181,9 @@ export class ChannelsService {
         { serverId, categoryId: channel.categoryId },
         channel.position,
       );
-      await outbox.append([channelDeletedEvent(serverId, channelId, userId, new Date())]);
+      await outbox.append([
+        channelDeletedEvent(serverId, channelId, userId, new Date(), channel.createdAt),
+      ]);
     });
   }
 

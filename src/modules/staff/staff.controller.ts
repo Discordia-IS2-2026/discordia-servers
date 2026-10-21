@@ -3,6 +3,7 @@ import { BadRequestError, MethodNotAllowedError } from '../../http/errors.js';
 import { isUuid } from '../../http/identity.js';
 import { readJson, sendJson } from '../../http/json.js';
 import type { StaffAuthenticator } from '../../http/staff-auth.js';
+import { parseDeleteStaffServer } from './dtos/delete-staff-server.dto.js';
 import { parseListStaffServers } from './dtos/list-staff-servers.dto.js';
 import { parseSuspendServer } from './dtos/suspend-server.dto.js';
 import type { StaffService } from './staff.service.js';
@@ -45,6 +46,20 @@ export class StaffController {
     const staffId = await this.authenticate(req.headers);
     if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
     sendJson(res, 200, await this.service.reactivate(serverId, staffId));
+  }
+
+  async deleteServer(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'DELETE') throw new MethodNotAllowedError(['DELETE']);
+    const staffId = await this.authenticate(req.headers);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    const input = parseDeleteStaffServer(await readJson(req));
+    await this.service.deleteServer(serverId, staffId, input);
+    res.writeHead(204);
+    res.end();
   }
 
   async listSuspensions(

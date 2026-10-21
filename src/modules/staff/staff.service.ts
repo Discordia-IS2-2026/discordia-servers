@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { ConflictError, NotFoundError } from '../../http/errors.js';
+import { BadRequestError, ConflictError, NotFoundError } from '../../http/errors.js';
+import { serverDeletionEvents } from '../outbox/deletion-events.js';
 import type { ServerReactivatedEvent, ServerSuspendedEvent } from '../outbox/domain-event.js';
 import { isServerSuspended } from '../servers/server-suspension.js';
 import {
@@ -13,6 +14,7 @@ import {
   toStaffServerSuspensionResponse,
   type ListStaffServerSuspensionsResponseDto,
 } from './dtos/staff-server-suspension.dto.js';
+import type { DeleteStaffServerDto } from './dtos/delete-staff-server.dto.js';
 import type { SuspendServerDto } from './dtos/suspend-server.dto.js';
 import type { StaffRepository } from './staff.repository.js';
 
@@ -98,6 +100,42 @@ export class StaffService {
 
       return toStaffServerResponse(await repository.findStaffServer(serverId));
     });
+  }
+
+  /**
+   * Borrado permanente por incumplir los términos, sin depender del owner. Se
+   * permite aunque esté suspendido: es el paso natural después de investigarlo.
+   * En una sola transacción: auditoría, borrado físico (canales, categorías y,
+   * en cascada, membresías, invitaciones, bans, transferencias y suspensiones) y
+   * los mismos eventos que el borrado del owner, para que messaging, voice,
+   * notifications y realtime limpien lo suyo.
+   */
+  async deleteServer(
+    serverId: string,
+    staffId: string,
+    input: DeleteStaffServerDto,
+  ): Promise<void> {
+    await this.repository.transaction(async (repository, outbox) => {
+      const server = await repository.findServerForDeletion(serverId);
+      if (!server) throw new NotFoundError('server not found');
+      if (input.confirmationName !== server.name) {
+        throw new BadRequestError('confirmationName must match the server name exactly');
+      }
+
+      const deletedAt = this.now();
+      const channels = await repository.listChannelsForDeletion(serverId);
+      await repository.recordDeletion({
+        serverId,
+        serverName: server.name,
+        ownerId: server.ownerId,
+        reason: input.reason,
+        deletedBy: staffId,
+        deletedAt,
+      });
+      await repository.deleteServer(serverId);
+      await outbox.append(serverDeletionEvents(serverId, channels, staffId, deletedAt));
+    });
+    await this.repository.pruneDeletedServerEvents(serverId);
   }
 
   async listSuspensions(serverId: string): Promise<ListStaffServerSuspensionsResponseDto> {

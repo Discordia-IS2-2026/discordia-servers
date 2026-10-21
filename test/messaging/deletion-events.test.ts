@@ -100,7 +100,15 @@ test(
         serverId,
         deletedBy: ownerId,
         deletedAt: body.deletedAt,
-        ...(body.type === 'channel.deleted' ? { channelId: body.channelId } : {}),
+        // channelCreatedAt es aditivo: messaging lo usa para acotar los buckets que purga.
+        ...(body.type === 'channel.deleted'
+          ? {
+              channelId: body.channelId,
+              channelCreatedAt: channels
+                .find(({ id }) => id === body.channelId)
+                ?.createdAt.toISOString(),
+            }
+          : {}),
       });
       received.push(body);
     }
