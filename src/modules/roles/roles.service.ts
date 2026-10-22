@@ -32,6 +32,8 @@ import type { ReorderRolesInput } from './dtos/reorder-roles.dto.js';
 import type { RoleManagementContextResponseDto } from './dtos/role-management-context-response.dto.js';
 import type { MemberRolesResponseDto } from './dtos/member-roles-response.dto.js';
 import type { ListRoleMembersResponseDto } from './dtos/list-role-members.dto.js';
+import type { DefaultRoleResponseDto, SetDefaultRoleInput } from './dtos/default-role.dto.js';
+import { assertServerNotSuspended } from '../servers/server-suspension.js';
 import {
   encodeMembershipCursor,
   toMemberResponse,
@@ -43,6 +45,26 @@ export const DEFAULT_ROLE_PERMISSIONS: readonly string[] = Object.freeze([]);
 
 export class RolesService {
   constructor(private readonly repository: RolesRepository) {}
+
+  setDefaultRole(
+    serverId: string,
+    userId: string,
+    input: SetDefaultRoleInput,
+  ): Promise<DefaultRoleResponseDto> {
+    return this.repository.transaction(async (repository) => {
+      const server = await repository.findServer(serverId);
+      if (!server) throw new NotFoundError('server not found');
+      if (server.ownerId !== userId)
+        throw new ForbiddenError('only the server owner can configure the default role');
+      assertServerNotSuspended(server);
+      if (input.roleId !== null) {
+        const role = await repository.findRole(input.roleId);
+        if (!role || role.serverId !== serverId) throw new NotFoundError('role not found');
+      }
+      const updated = await repository.updateDefaultRole(serverId, input.roleId);
+      return { serverId: updated.id, defaultRoleId: updated.defaultRoleId };
+    });
+  }
 
   listMembers(
     serverId: string,
@@ -193,11 +215,11 @@ export class RolesService {
 
   managementContext(serverId: string, userId: string): Promise<RoleManagementContextResponseDto> {
     return this.repository.transaction(async (repository) => {
-      const { roles: actorRoles, authority } = await this.readActorContext(
-        repository,
-        serverId,
-        userId,
-      );
+      const {
+        server,
+        roles: actorRoles,
+        authority,
+      } = await this.readActorContext(repository, serverId, userId);
       if (!authority.isOwner && authority.membershipId === null)
         throw new ForbiddenError('only server members can view role management context');
       const roles = await repository.listRoles(serverId);
@@ -209,6 +231,7 @@ export class RolesService {
       const maxPosition = highestRolePosition(roles);
       return {
         serverId,
+        defaultRoleId: server.defaultRoleId ?? null,
         actor: {
           isOwner: authority.isOwner,
           hasAdministratorRole: authority.isAdministrator,

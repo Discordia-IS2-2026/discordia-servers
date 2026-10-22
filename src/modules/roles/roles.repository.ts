@@ -25,6 +25,14 @@ export class RolesTransactionRepository {
     return this.tx.role.findUnique({ where: { id: roleId } });
   }
 
+  updateDefaultRole(serverId: string, roleId: string | null) {
+    return this.tx.server.update({
+      where: { id: serverId },
+      data: { defaultRoleId: roleId },
+      select: { id: true, defaultRoleId: true },
+    });
+  }
+
   async listRoleMembers(serverId: string, roleId: string, input: ListMembersInput) {
     const where = { serverId, roles: { some: { roleId, role: { serverId } } } };
     // Both queries share the surrounding serializable snapshot. Pagination

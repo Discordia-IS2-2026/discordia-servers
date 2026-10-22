@@ -51,11 +51,17 @@ export class InvitationsTransactionRepository {
     return this.tx.invitation.findFirst({ where: { id, serverId } });
   }
 
-  findServer(serverId: string) {
-    return this.tx.server.findUnique({
-      where: { id: serverId },
-      select: { id: true, suspendedAt: true },
-    });
+  async findServer(serverId: string) {
+    // FOR SHARE (not KEY SHARE) conflicts with an UPDATE of defaultRoleId.
+    // Concurrent joins may share the lock; changing the default waits for commit.
+    const rows = await this.tx.$queryRaw<
+      {
+        id: string;
+        suspendedAt: Date | null;
+        defaultRoleId: string | null;
+      }[]
+    >`SELECT id, "suspendedAt", "defaultRoleId" FROM "Server" WHERE id = ${serverId} FOR SHARE`;
+    return rows[0] ?? null;
   }
 
   findByCode(code: string) {
@@ -89,6 +95,13 @@ export class InvitationsTransactionRepository {
     return this.tx.invitation.update({
       where: { id: invitationId },
       data: { uses: { increment: 1 } },
+    });
+  }
+
+  assignDefaultRole(membershipId: string, roleId: string) {
+    return this.tx.membershipRole.createMany({
+      data: [{ membershipId, roleId }],
+      skipDuplicates: true,
     });
   }
 }

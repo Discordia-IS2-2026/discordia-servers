@@ -2,6 +2,7 @@ import type { RoleResponseDto } from './role-response.dto.js';
 
 export interface RoleManagementContextResponseDto {
   serverId: string;
+  defaultRoleId: string | null;
   actor: {
     isOwner: boolean;
     hasAdministratorRole: boolean;

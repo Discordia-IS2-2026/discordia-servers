@@ -179,6 +179,11 @@ export class InvitationsService {
       );
       if (!created) return { serverId: invitation.serverId, alreadyMember: true };
 
+      // Only a newly persisted membership receives the current default role.
+      // Existing members (including idempotent joins) are never retroactively changed.
+      if (server?.defaultRoleId)
+        await repository.assignDefaultRole(membership.id, server.defaultRoleId);
+
       await repository.incrementUses(invitation.id);
       const event: MembershipAddedEvent = {
         eventId: randomUUID(),

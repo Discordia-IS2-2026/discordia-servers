@@ -8,9 +8,22 @@ import { parseUpdateRolePermissions } from './dtos/update-role-permissions.dto.j
 import { parseReorderRoles } from './dtos/reorder-roles.dto.js';
 import type { RolesService } from './roles.service.js';
 import { parseListRoleMembers } from './dtos/list-role-members.dto.js';
+import { parseDefaultRole } from './dtos/default-role.dto.js';
 
 export class RolesController {
   constructor(private readonly service: RolesService) {}
+
+  async defaultRole(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'PUT') throw new MethodNotAllowedError(['PUT']);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    const userId = getUserId(req.headers);
+    const input = parseDefaultRole(await readJson(req));
+    sendJson(res, 200, await this.service.setDefaultRole(serverId, userId, input));
+  }
 
   async listMembers(
     req: IncomingMessage,

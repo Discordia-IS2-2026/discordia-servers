@@ -8,13 +8,17 @@ datasource db {
 }
 
 model Server {
-  id        String   @id @default(uuid())
+  // Database UUID generation also works when id participates in defaultRole's optional FK.
+  id        String   @id @default(dbgenerated("(gen_random_uuid())::text"))
   name      String   @db.VarChar(100)
   iconUrl   String?
   ownerId   String
+  // Optional automatic assignment on future joins, separate from defaultPermissions.
+  defaultRoleId String?
+  defaultRole Role? @relation("ServerDefaultRole", fields: [defaultRoleId, id], references: [id, serverId], onDelete: NoAction, onUpdate: NoAction, map: "Server_defaultRoleId_id_fkey")
   /**
-   * Permisos que todo miembro del servidor tiene sin rol (equivalente al
-   * `@everyone` de Discord). El owner/ADMINISTRATOR los edita con
+   * Permisos base de todo miembro, independientes del rol predeterminado.
+   * El owner/ADMINISTRATOR los edita con
    * `PUT /servers/{serverId}/permissions`; quitarlos revoca esa capacidad a
    * quien no la tenga además por un rol. Ver `DEFAULT_MEMBER_PERMISSIONS`.
    */
@@ -29,7 +33,7 @@ model Server {
   channels           Channel[]
   categories         Category[]
   ownershipTransfers OwnershipTransfer[]
-  roles              Role[]
+  roles              Role[] @relation("ServerRoles")
   bans               ServerBan[]
   suspensions        ServerSuspension[]
 }
@@ -76,7 +80,8 @@ model Role {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  server Server @relation("ServerRoles", fields: [serverId], references: [id], onDelete: Cascade)
+  defaultForServers Server[] @relation("ServerDefaultRole")
   memberships MembershipRole[]
   channelPermissions ChannelRolePermission[]
 
