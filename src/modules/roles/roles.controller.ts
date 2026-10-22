@@ -13,6 +13,20 @@ import { parseDefaultRole } from './dtos/default-role.dto.js';
 export class RolesController {
   constructor(private readonly service: RolesService) {}
 
+  async delete(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+    roleId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'DELETE') throw new MethodNotAllowedError(['DELETE']);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    if (!isUuid(roleId)) throw new BadRequestError('roleId must be a UUID');
+    await this.service.delete(serverId, roleId, getUserId(req.headers));
+    res.writeHead(204);
+    res.end();
+  }
+
   async defaultRole(
     req: IncomingMessage,
     res: ServerResponse,

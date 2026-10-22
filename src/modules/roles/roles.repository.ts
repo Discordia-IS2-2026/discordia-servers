@@ -92,6 +92,34 @@ export class RolesTransactionRepository {
     return this.tx.role.update({ where: { id: roleId }, data: { permissions: [...permissions] } });
   }
 
+  findChannelsWithRoleOverrides(serverId: string, roleId: string) {
+    return this.tx.channel.findMany({
+      where: { serverId, rolePermissions: { some: { roleId, serverId } } },
+      select: { id: true, permissionsVersion: true },
+      orderBy: { id: 'asc' },
+    });
+  }
+
+  advanceChannelPermissionsVersions(serverId: string, channelIds: readonly string[]) {
+    return this.tx.channel.updateMany({
+      where: { serverId, id: { in: [...channelIds] } },
+      data: { permissionsVersion: { increment: 1 } },
+    });
+  }
+
+  deleteRole(serverId: string, roleId: string) {
+    // Cascades remove MembershipRole and ChannelRolePermission, not the members/channels.
+    return this.tx.role.deleteMany({ where: { id: roleId, serverId } });
+  }
+
+  closePositionGap(serverId: string, position: number) {
+    // The existing deferred unique constraint permits intermediate permutations.
+    return this.tx.role.updateMany({
+      where: { serverId, position: { gt: position } },
+      data: { position: { decrement: 1 } },
+    });
+  }
+
   reorder(serverId: string, roleIds: readonly string[]) {
     return this.tx.$executeRaw`
       UPDATE "Role" r SET position = (${roleIds.length} - ordering.ordinal)::INTEGER, "updatedAt" = now()

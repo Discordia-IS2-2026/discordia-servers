@@ -149,6 +149,12 @@ export const createApp = (
         return;
       }
 
+      const roleRoute = /^\/servers\/([^/]+)\/roles\/([^/]+)\/?$/.exec(pathname);
+      if (roleRoute) {
+        await rolesController.delete(req, res, roleRoute[1], roleRoute[2]);
+        return;
+      }
+
       const rolesRoute = /^\/servers\/([^/]+)\/roles\/?$/.exec(pathname);
       if (rolesRoute) {
         if (req.method === 'GET') await rolesController.list(req, res, rolesRoute[1]);

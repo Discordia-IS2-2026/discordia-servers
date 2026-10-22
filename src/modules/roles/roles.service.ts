@@ -34,6 +34,7 @@ import type { MemberRolesResponseDto } from './dtos/member-roles-response.dto.js
 import type { ListRoleMembersResponseDto } from './dtos/list-role-members.dto.js';
 import type { DefaultRoleResponseDto, SetDefaultRoleInput } from './dtos/default-role.dto.js';
 import { assertServerNotSuspended } from '../servers/server-suspension.js';
+import { MAX_PERMISSIONS_VERSION } from '../channels/dtos/batch-channel-permissions.dto.js';
 import {
   encodeMembershipCursor,
   toMemberResponse,
@@ -45,6 +46,44 @@ export const DEFAULT_ROLE_PERMISSIONS: readonly string[] = Object.freeze([]);
 
 export class RolesService {
   constructor(private readonly repository: RolesRepository) {}
+
+  delete(serverId: string, roleId: string, userId: string): Promise<void> {
+    return this.repository.transaction(async (repository) => {
+      const { server, authority } = await this.requireAdministration(
+        repository,
+        serverId,
+        userId,
+        'delete roles',
+      );
+      assertServerNotSuspended(server);
+      const role = await repository.findRole(roleId);
+      if (!role || role.serverId !== serverId) throw new NotFoundError('role not found');
+      if (!canEditRolePermissions(authority, role))
+        throw new ForbiddenError('cannot delete a protected role or one outside your authority');
+      if (server.defaultRoleId === roleId)
+        throw new ConflictError(
+          'select another default role or clear it before deleting this role',
+          'DEFAULT_ROLE_CANNOT_BE_DELETED',
+        );
+
+      const channels = await repository.findChannelsWithRoleOverrides(serverId, roleId);
+      if (channels.some((channel) => channel.permissionsVersion >= MAX_PERMISSIONS_VERSION))
+        throw new ConflictError(
+          'channel permissions version is exhausted',
+          'CHANNEL_PERMISSIONS_VERSION_EXHAUSTED',
+        );
+      // Like batch writers, update channel versions before modifying overrides.
+      // Serializable retries repeat authorization and all reads; failed attempts roll back.
+      if (channels.length > 0)
+        await repository.advanceChannelPermissionsVersions(
+          serverId,
+          channels.map((channel) => channel.id),
+        );
+      if ((await repository.deleteRole(serverId, roleId)).count !== 1)
+        throw new NotFoundError('role not found');
+      await repository.closePositionGap(serverId, role.position);
+    });
+  }
 
   setDefaultRole(
     serverId: string,
@@ -443,7 +482,7 @@ export class RolesService {
       const next = (maxPosition ?? -1) + 1;
       if (!canCreateRole(authority, maxPosition))
         throw new ConflictError('role positions are exhausted');
-      // Insertion is the sole exception to protected absolute positions: relative order stays intact.
+      // Like deletion compaction, insertion may renumber protected slots without changing relative order.
       const position = authority.isOwner ? next : authority.highestPosition!;
       if (!authority.isOwner) await repository.shiftForInsertion(serverId, position);
       return toRoleResponse(
