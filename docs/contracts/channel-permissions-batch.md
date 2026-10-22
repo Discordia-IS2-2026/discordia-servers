@@ -115,7 +115,12 @@ reconciliar, no reintentar ciegamente. Versión agotada: 409 con
 `CHANNEL_PERMISSIONS_VERSION_EXHAUSTED`; no se reinicia ni desborda el contador.
 
 La versión cubre escrituras de overrides por estos endpoints; no es una revisión
-de Role.permissions, jerarquía, defaults ni asignaciones. SQL directo y futuras
-eliminaciones de Role con cascade requieren coordinación adicional si deben
-participar del protocolo. No se agregan triggers, eventos, invalidación de
+de Role.permissions, jerarquía, defaults ni asignaciones. DELETE de roles participa:
+incrementa una vez por canal que tenía overrides del rol, incluidos los vacíos,
+dentro de la misma transacción que los cascades y la compactación. Batches con
+versión anterior reciben CHANNEL_PERMISSIONS_VERSION_CONFLICT; DELETE duplicado
+devuelve 404 sin consumir otra versión. Canales sin override no cambian de versión;
+si un batch menciona un rol ya eliminado, devuelve 404. SQL directo y futuros
+escritores requieren coordinación adicional para participar del protocolo.
+No se agregan triggers, eventos, invalidación de
 sesiones ni cambios en resolución efectiva de permisos.

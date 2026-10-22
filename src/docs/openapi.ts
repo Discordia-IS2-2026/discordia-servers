@@ -265,7 +265,7 @@ export const openapi = {
         operationId: 'setServerDefaultRole',
         summary: 'Configurar o quitar el rol para futuros ingresos',
         description:
-          'Solo el owner. roleId debe ser un rol existente del mismo servidor, o null para quitar la configuración. No crea roles ni modifica asignaciones existentes ni Server.defaultPermissions. Cada nueva Membership creada por join recibe el predeterminado dentro de la misma transacción; reingresar tras abandonar usa el vigente y un join idempotente no reasigna. La configuración actual también se expone como defaultRoleId en GET roles/management-context. PostgreSQL impide eliminar el rol seleccionado; no hay endpoint DELETE de roles todavía.',
+          'Solo el owner. roleId debe ser un rol existente del mismo servidor, o null para quitar la configuración. No crea roles ni modifica asignaciones existentes ni Server.defaultPermissions. Cada nueva Membership creada por join recibe el predeterminado dentro de la misma transacción; reingresar tras abandonar usa el vigente y un join idempotente no reasigna. La configuración actual también se expone como defaultRoleId en GET roles/management-context. DELETE de roles rechaza el seleccionado con 409 DEFAULT_ROLE_CANNOT_BE_DELETED; la FK también protege SQL directo.',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -343,6 +343,39 @@ export const openapi = {
           '409': errorResponse('Un recurso referenciado cambió durante la operación'),
           '413': errorResponse('Cuerpo mayor a 16 KiB'),
           '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/roles/{roleId}': {
+      delete: {
+        tags: ['Roles'],
+        operationId: 'deleteRole',
+        summary: 'Eliminar un rol y sus asignaciones y overrides',
+        description:
+          'Owner puede eliminar cualquier rol no predeterminado. ADMINISTRATOR o MANAGE_ROLES por roles asignados requieren jerarquía estrictamente inferior; MANAGE_ROLES también exige que los permisos del rol estén dentro de su alcance. Operación serializable atómica: cascades, compactación sin alterar el orden relativo y un incremento de permissionsVersion por canal con override eliminado. No invalida sesiones realtime.',
+        security: [{ MockUserId: [] }],
+        parameters: ['serverId', 'roleId'].map((name) => ({
+          name,
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        })),
+        responses: {
+          '204': { description: 'Rol eliminado; sin cuerpo' },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse(
+            'Sin autoridad, jerarquía insuficiente, permisos fuera de alcance o servidor suspendido',
+          ),
+          '404': errorResponse('Servidor o rol inexistente, o rol ajeno al servidor'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['DELETE'] } } },
+          },
+          '409': errorResponse(
+            'DEFAULT_ROLE_CANNOT_BE_DELETED, CHANNEL_PERMISSIONS_VERSION_EXHAUSTED o recurso referenciado cambiado',
+          ),
           '500': errorResponse('Error interno'),
         },
       },

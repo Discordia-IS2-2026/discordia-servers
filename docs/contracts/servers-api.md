@@ -603,8 +603,10 @@ Respuesta `200`, con `Cache-Control: private, no-store`:
   Ante cambios concurrentes, el total puede variar; asignaciones nuevas anteriores
   al cursor no aparecerán al continuar. Las eliminaciones dejan de aparecer y no
   invalidan el cursor aunque se borre la asignación que lo originó. Para una nueva
-  auditoría completa, comenzar sin cursor. El total es informativo, no reemplaza
-  futuras validaciones transaccionales de eliminación de roles.
+  auditoría completa, comenzar sin cursor. El total permite advertir cuántos
+  miembros perderán el rol, pero es informativo y puede cambiar antes de DELETE;
+  no sustituye su validación transaccional. El borrado elimina todas las
+  asignaciones vigentes.
 - No modifica asignaciones, permisos, Membership ni Outbox. No requiere migración.
 
 Errores Problem Details: `400` IDs/query inválidos; `401` identidad ausente o
@@ -673,7 +675,7 @@ identidad, 403 no-owner/suspendido, 404 servidor/rol inexistente o rol ajeno,
 - Configurar no emite un evento nuevo. El join mantiene el contrato actual de
   membership.added, sin agregar campos o consumidores unilateralmente.
 
-### Integridad y futura eliminación de roles
+### Integridad y eliminación de roles
 
 La migración `20261024000000_server_default_role` agrega el campo nullable y una
 FK compuesta PostgreSQL `(defaultRoleId, id) -> Role(id, serverId)` con NO ACTION.
@@ -687,12 +689,58 @@ del default de cliente `uuid()`. No cambia el contrato HTTP ni las asignaciones.
 Aplicar la migración correctiva antes de ejecutar el cliente regenerado. La
 migración original no se modifica y la FK mantiene su nombre y protección.
 
-**No se implementa DELETE de roles en esta US.** Cuando se implemente, deberá
-comprobar `server.defaultRoleId === role.id` dentro de la misma transacción y
-rechazar con 409 hasta elegir otro rol o quitar el predeterminado. La FK es la
+DELETE comprueba `server.defaultRoleId === role.id` dentro de la misma transacción y
+rechaza con 409 DEFAULT_ROLE_CANNOT_BE_DELETED hasta elegir otro rol o quitar el predeterminado. La FK es la
 última defensa ante carreras entre seleccionar y eliminar, no un reemplazo de
 ese error de negocio explícito. La renumeración/reordenamiento no cambia el ID
 seleccionado. Ver ADR-0006.
+
+## Eliminar rol
+
+```http
+DELETE /servers/{serverId}/roles/{roleId}
+X-User-Id: <UUID del actor>
+```
+
+Respuesta **204 No Content**, sin body. No exige que el rol esté desasignado ni
+un conteo previo. El cliente puede consultar el `total` de GET roles/{roleId}/members
+para confirmar cuántos miembros perderán la asignación; es solo informativo.
+
+- Owner tiene autoridad inherente. ADMINISTRATOR y MANAGE_ROLES deben provenir
+  de roles asignados a una Membership real y solo gestionan roles estrictamente
+  inferiores al suyo. Se reutiliza la política de edición: MANAGE_ROLES sin
+  ADMINISTRATOR tampoco puede eliminar roles con permisos fuera de su alcance.
+- Ningún actor puede borrar el rol predeterminado: **409** con código
+  `DEFAULT_ROLE_CANNOT_BE_DELETED`. Se debe cambiar/quitar esa configuración antes.
+  Rechazar no modifica asignaciones, posiciones ni overrides. No se protege un rol
+  por nombre o posición ni se confunde con Server.defaultPermissions.
+- Una única transacción serializable valida autoridad, rol y predeterminado;
+  incrementa las versiones de los canales afectados, borra el rol y compacta.
+  Las FKs cascade eliminan MembershipRole y ChannelRolePermission. Memberships,
+  canales y otros roles se conservan. Los permisos de otros roles y defaults
+  continúan aplicándose en consultas nuevas.
+- Posiciones restantes: 0..N-1, mismo orden relativo. La compactación puede cambiar
+  posiciones numéricas superiores como excepción estructural; no amplía la
+  autoridad para PUT roles/order. La unicidad diferida existente se conserva.
+- Cada canal que tenía un override del rol (incluso vacío) consume exactamente
+  una versión; los demás no cambian. Un batch con versión anterior recibe
+  **409 CHANNEL_PERMISSIONS_VERSION_CONFLICT**. No cambian los contratos batch.
+  Al agotarse el contador se rechaza todo con **409 CHANNEL_PERMISSIONS_VERSION_EXHAUSTED**.
+- Los retries serializables releen autoridad, predeterminado y overrides. Las
+  escrituras parciales se revierten, incluidos los incrementos. DELETE repetido
+  devuelve 404 sin volver a compactar ni consumir versiones. No se promete una
+  respuesta idempotente ni deduplicación de petición.
+- No existe un evento acordado de eliminación/invalidation de roles: no se
+  publica uno nuevo ni un evento por miembro. Queda pendiente la propagación a
+  Messaging y otros consumidores y la revocación de sesiones WebSocket activas.
+  El protocolo de versión cubre las APIs de Servers, no borrados SQL arbitrarios.
+
+Errores Problem Details: UUID inválido 400, identidad ausente/inválida 401,
+autoridad/jerarquía/alcance insuficiente o suspensión 403, servidor/rol inexistente
+o rol de otro servidor 404. Método incorrecto 405 con Allow DELETE; conflictos
+de negocio/referencias 409; error inesperado 500 genérico. La autorización se
+comprueba antes de revelar el rol. No hay cambios de schema o migraciones.
+Ver ADR-0005 y ADR-0006.
 
 ## Crear rol (SCRUM-25)
 
@@ -728,13 +776,14 @@ posición 0. El owner agrega en `maxPosition + 1`, con la mayor jerarquía.
 Un actor no-owner inserta en la posición anterior de su rol más alto y se incrementan
 en uno las posiciones de ese rol y todos los superiores. El nuevo queda inmediatamente
 debajo del actor, sin modificar el orden relativo de roles existentes. Esta renumeración
-atómica es la única excepción a la protección de posiciones numéricas; el reordenamiento
-normal no puede desplazar roles protegidos. El rol siempre comienza sin permisos.
+atómica y la compactación tras DELETE son excepciones estructurales a la protección
+de posiciones numéricas; el reordenamiento normal no puede desplazar roles protegidos.
+El rol siempre comienza sin permisos.
 Los roles se eliminan por cascade cuando se elimina su servidor.
 
 SCRUM-26 agrega edición y ADMINISTRATOR para editar permisos; asignaciones y
-reordenamiento aplican las restricciones jerárquicas siguientes. No hay eliminación
-individual todavía. No se genera `role.created`
+reordenamiento aplican las restricciones jerárquicas siguientes. DELETE de roles está disponible según el contrato
+anterior. No se genera `role.created`
 porque no hay un consumidor identificado. Roles permanece preparado en su propio
 módulo para futuras US.
 

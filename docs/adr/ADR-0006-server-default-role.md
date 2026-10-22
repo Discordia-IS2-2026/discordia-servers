@@ -62,6 +62,9 @@ al confirmar el join. El lock explícito evita esa ambigüedad. No es global; jo
 comparten el lock y configurar puede esperar por ellos. No mantenerlo durante
 futuro I/O remoto de los checkers.
 
-No se agregan eventos: membership.added conserva su contrato. No se implementa
-DELETE; cuando exista debe validar transaccionalmente el predeterminado y devolver 409. La FK sigue protegiendo carreras y SQL directo. Sin retroactividad, migración
-de asignaciones, invalidación de sesiones ni implementación Web/Mobile.
+No se agregan eventos: membership.added conserva su contrato. DELETE de roles
+valida el predeterminado dentro de su transacción serializable y devuelve
+409 DEFAULT_ROLE_CANNOT_BE_DELETED. La FK sigue protegiendo carreras y SQL directo.
+La eliminación no cambia esta relación ni requiere otra migración; tras quitar
+o reemplazar el predeterminado, el anterior puede eliminarse. Sin retroactividad,
+migración de asignaciones, invalidación de sesiones ni implementación Web/Mobile.

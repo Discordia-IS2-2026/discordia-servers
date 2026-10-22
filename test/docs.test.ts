@@ -64,6 +64,7 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/roles',
     '/servers/{serverId}/roles/management-context',
     '/servers/{serverId}/roles/order',
+    '/servers/{serverId}/roles/{roleId}',
     '/servers/{serverId}/roles/{roleId}/members',
     '/servers/{serverId}/roles/{roleId}/permissions',
     '/staff/servers',
@@ -73,6 +74,10 @@ test('Swagger documentation is available without database access', async (t) => 
     '/staff/servers/{serverId}/suspensions',
   ]);
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
+  const deleteRole = spec.paths['/servers/{serverId}/roles/{roleId}'].delete;
+  assert.equal(deleteRole.operationId, 'deleteRole');
+  assert.equal(deleteRole.responses['204'].content, undefined);
+  assert.deepEqual(deleteRole.responses['405'].headers.Allow.schema.enum, ['DELETE']);
   const roleMembers = spec.paths['/servers/{serverId}/roles/{roleId}/members'].get;
   assert.equal(roleMembers.operationId, 'listRoleMembers');
   assert.deepEqual(roleMembers.security, [{ MockUserId: [] }]);
