@@ -613,6 +613,87 @@ inválida; `403` sin autoridad (incluye miembros comunes y usuarios ajenos);
 `405` con `Allow: GET`; `500` genérico. La autorización se comprueba antes de
 consultar las asignaciones del rol.
 
+## Configurar rol predeterminado (opcional)
+
+`PUT /servers/{serverId}/default-role`
+
+Solo el owner puede establecer, cambiar o quitar esta configuración. Un miembro
+con ADMINISTRATOR o MANAGE_ROLES no puede hacerlo por ese permiso. Se valida el
+estado activo del servidor y que el rol exista dentro del mismo servidor.
+
+Body requerido, sin campos adicionales:
+
+```json
+{ "roleId": "11111111-1111-4111-8111-111111111111" }
+```
+
+Para quitarlo se envía explícitamente `{ "roleId": null }`. Omitir roleId es 400.
+Respuesta `200`:
+
+```json
+{
+  "serverId": "22222222-2222-4222-8222-222222222222",
+  "defaultRoleId": "11111111-1111-4111-8111-111111111111"
+}
+```
+
+La respuesta usa `defaultRoleId: null` cuando no hay rol configurado. El mismo
+campo se agrega a `GET /servers/{serverId}/roles/management-context`, sin cambiar
+el listado de roles usado para menciones. No se agrega otro GET redundante.
+El cliente puede usar `actor.isOwner` para ofrecer la configuración; PUT siempre
+revalida ownership. Los errores usan Problem Details: 400 input inválido, 401 sin
+identidad, 403 no-owner/suspendido, 404 servidor/rol inexistente o rol ajeno,
+405 con Allow PUT, 409 si cambió un recurso referenciado, 413/415 para el body y
+500 genérico.
+
+### Asignación y compatibilidad
+
+- No se crea ningún rol automático (@everyone, Miembro, etc.). Es opcional y los
+  servidores existentes y nuevos comienzan con `defaultRoleId = null`.
+- **No es Server.defaultPermissions.** Los defaults siguen siendo permisos base
+  para los miembros; el rol predeterminado es una asignación MembershipRole real.
+  Sus permisos y overrides participan del cálculo existente sin duplicarlos.
+- Solo una Membership realmente nueva recibe el rol, junto con el incremento de
+  usos y `membership.added`, en una única transacción. La PK de MembershipRole
+  evita duplicados. Si falla la asignación o la outbox, todo se revierte.
+- Cambiar/quitar el predeterminado no modifica miembros ni asignaciones previas.
+  Tampoco un join idempotente agrega, reemplaza o recupera roles de un miembro que
+  ya existe. Una asignación puede administrarse después mediante la API actual.
+- Abandonar o ser baneado elimina la Membership y sus roles por cascade. Un
+  reingreso permitido (tras levantar el ban, si corresponde) recibe el
+  predeterminado vigente, no los roles anteriores. Levantar un ban por sí solo
+  no crea una Membership. Transferir ownership tampoco crea ni reactiva miembros.
+- La creación del servidor crea la Membership del owner cuando aún no hay un rol
+  configurable; no crea ni asigna un rol implícito al owner.
+- El join usa `FOR SHARE` sobre la fila concreta de Server dentro de la transacción
+  serializable. Esto bloquea el cambio de defaultRoleId hasta el commit del join,
+  pero permite joins concurrentes. Si el cambio confirma primero, el join lee el
+  nuevo valor o reintenta su snapshot. No hay I/O remoto dentro del lock: si los
+  checkers locales de bans cambian, esta integración debe revisarse.
+- Configurar no emite un evento nuevo. El join mantiene el contrato actual de
+  membership.added, sin agregar campos o consumidores unilateralmente.
+
+### Integridad y futura eliminación de roles
+
+La migración `20261024000000_server_default_role` agrega el campo nullable y una
+FK compuesta PostgreSQL `(defaultRoleId, id) -> Role(id, serverId)` con NO ACTION.
+Protege contra roles ajenos, referencias inexistentes y borrado del seleccionado,
+incluso mediante SQL. Permite eliminar el servidor completo con sus roles.
+La FK también se representa en Prisma mediante `Server.defaultRole`, de modo que
+Migrate conserva la relación. `20261025000000_default_role_prisma_compatibility`
+agrega generación de UUID v4 en PostgreSQL para Server.id, manteniendo TEXT y los
+IDs existentes: evita que compartir ese campo con la relación opcional dependa
+del default de cliente `uuid()`. No cambia el contrato HTTP ni las asignaciones.
+Aplicar la migración correctiva antes de ejecutar el cliente regenerado. La
+migración original no se modifica y la FK mantiene su nombre y protección.
+
+**No se implementa DELETE de roles en esta US.** Cuando se implemente, deberá
+comprobar `server.defaultRoleId === role.id` dentro de la misma transacción y
+rechazar con 409 hasta elegir otro rol o quitar el predeterminado. La FK es la
+última defensa ante carreras entre seleccionar y eliminar, no un reemplazo de
+ese error de negocio explícito. La renumeración/reordenamiento no cambia el ID
+seleccionado. Ver ADR-0006.
+
 ## Crear rol (SCRUM-25)
 
 ```http

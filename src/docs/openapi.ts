@@ -259,6 +259,52 @@ export const openapi = {
         },
       },
     },
+    '/servers/{serverId}/default-role': {
+      put: {
+        tags: ['Roles'],
+        operationId: 'setServerDefaultRole',
+        summary: 'Configurar o quitar el rol para futuros ingresos',
+        description:
+          'Solo el owner. roleId debe ser un rol existente del mismo servidor, o null para quitar la configuración. No crea roles ni modifica asignaciones existentes ni Server.defaultPermissions. Cada nueva Membership creada por join recibe el predeterminado dentro de la misma transacción; reingresar tras abandonar usa el vigente y un join idempotente no reasigna. La configuración actual también se expone como defaultRoleId en GET roles/management-context. PostgreSQL impide eliminar el rol seleccionado; no hay endpoint DELETE de roles todavía.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/SetDefaultRole' } },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Configuración confirmada; roleId null la desactiva',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/DefaultRole' } },
+            },
+          },
+          '400': errorResponse(
+            'UUID/body inválido; roleId requerido, UUID o null, sin campos desconocidos',
+          ),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Solo owner; también se rechaza un servidor suspendido'),
+          '404': errorResponse('Servidor/rol inexistente o rol de otro servidor'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PUT'] } } },
+          },
+          '409': errorResponse('Un recurso referenciado cambió concurrentemente'),
+          '413': errorResponse('Body mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/servers/{serverId}/roles/order': {
       put: {
         tags: ['Roles'],
@@ -2384,12 +2430,34 @@ export const openapi = {
           },
         },
       },
+      SetDefaultRole: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['roleId'],
+        properties: { roleId: { type: 'string', format: 'uuid', nullable: true } },
+      },
+      DefaultRole: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['serverId', 'defaultRoleId'],
+        properties: {
+          serverId: { type: 'string', format: 'uuid' },
+          defaultRoleId: { type: 'string', format: 'uuid', nullable: true },
+        },
+      },
       RoleManagementContext: {
         type: 'object',
         additionalProperties: false,
-        required: ['serverId', 'actor', 'roles'],
+        required: ['serverId', 'defaultRoleId', 'actor', 'roles'],
         properties: {
           serverId: { type: 'string', format: 'uuid' },
+          defaultRoleId: {
+            type: 'string',
+            format: 'uuid',
+            nullable: true,
+            description:
+              'Rol asignado automáticamente a futuros ingresos; null si no está configurado. Distinto de defaultPermissions.',
+          },
           actor: {
             type: 'object',
             additionalProperties: false,

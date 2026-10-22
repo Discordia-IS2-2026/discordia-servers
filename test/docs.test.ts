@@ -49,6 +49,7 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/channels/{channelId}/permissions',
     '/servers/{serverId}/channels/{channelId}/permissions/batch',
     '/servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}',
+    '/servers/{serverId}/default-role',
     '/servers/{serverId}/invites',
     '/servers/{serverId}/invites/{invitationId}',
     '/servers/{serverId}/members',
@@ -133,9 +134,20 @@ test('Swagger documentation is available without database access', async (t) => 
   );
   assert.deepEqual(spec.components.schemas.RoleManagementContext.required, [
     'serverId',
+    'defaultRoleId',
     'actor',
     'roles',
   ]);
+  const defaultRole = spec.paths['/servers/{serverId}/default-role'].put;
+  assert.equal(defaultRole.operationId, 'setServerDefaultRole');
+  assert.deepEqual(defaultRole.responses['405'].headers.Allow.schema.enum, ['PUT']);
+  assert.deepEqual(spec.components.schemas.SetDefaultRole.required, ['roleId']);
+  assert.equal(spec.components.schemas.SetDefaultRole.properties.roleId.nullable, true);
+  assert.deepEqual(spec.components.schemas.DefaultRole.required, ['serverId', 'defaultRoleId']);
+  assert.equal(
+    spec.components.schemas.RoleManagementContext.properties.defaultRoleId.nullable,
+    true,
+  );
   assert.equal(
     spec.components.schemas.RoleManagementContext.properties.actor.properties.highestRolePosition
       .nullable,
