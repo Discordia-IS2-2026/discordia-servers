@@ -1199,6 +1199,78 @@ roles` (y todo el catálogo para el owner o un `ADMINISTRATOR`). Por eso:
 Check-membership y la resolución de menciones usan la misma composición. Estos
 endpoints no emiten eventos Outbox ni invalidan sesiones/cachés.
 
+## Listado público de canales visibles y permisos efectivos
+
+```http
+GET /servers/{serverId}/channels
+```
+
+Devuelve un **array** (sin envelope nuevo) que conserva los campos de Channel y
+agrega `effectivePermissions: string[]`. Incluye exclusivamente canales para los
+que el actor autenticado tiene VIEW_CHANNEL efectivo. Por ejemplo, un canal
+visible de solo lectura:
+
+```json
+[
+  {
+    "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "serverId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    "name": "anuncios",
+    "type": "TEXT",
+    "topic": "Novedades del servidor",
+    "categoryId": null,
+    "position": 2,
+    "createdAt": "2026-10-23T12:00:00.000Z",
+    "effectivePermissions": ["VIEW_CHANNEL"]
+  }
+]
+```
+
+- La identidad se obtiene del `X-User-Id` suministrado por el Gateway después de
+  autenticar al usuario, igual que en los demás endpoints públicos. Servers valida
+  el UUID; no verifica un JWT adicional. Un `userId` en query no cambia al actor.
+- Sin identidad válida: 401; no miembro (incluidos baneados cuya Membership se
+  elimina al banear): 403; servidor inexistente: 404; suspendido: 403. Owner no
+  requiere Membership. Un miembro sin canales visibles recibe `200 []`.
+- `effectivePermissions` coincide con `permissions` del check-membership interno
+  para el mismo actor y canal: defaults válidos ∪ roles, después overrides
+  jerárquicos. La primera regla explícita del rol de mayor posición gana; INHERIT
+  continúa al siguiente. **No se vuelve a ALLOW-siempre-gana**: un DENY superior
+  vence a un ALLOW inferior. Owner y ADMINISTRATOR por rol reciben todo el catálogo.
+- La visibilidad depende solo de VIEW_CHANNEL; SEND_MESSAGES no es obligatorio
+  para listar/leer un canal. Los clientes deben comprobar SEND_MESSAGES para
+  publicación y usar también `type` para distinguir TEXT/VOICE. Este array contiene
+  permisos efectivos completos, no solamente los configurables como overrides.
+- Conserva orden por categoryId (null primero), posición e ID. Las posiciones son
+  las persistidas: al ocultar canales no se renumeran y pueden verse huecos.
+  No expone nombres, temas, IDs ni overrides de canales ocultos en este endpoint.
+- Lecturas agrupadas de canales, Membership/roles y overrides aplicables. Una sola
+  transacción serializable mantiene un snapshot consistente; no hay consultas por
+  cada canal. El bypass no necesita leer overrides. No hay escrituras ni eventos.
+- `Cache-Control: private, no-store`. Es un snapshot de la consulta, no una
+  suscripción: los clientes deben refrescar al recuperar foco, tras cambios de
+  permisos y después de un 403. No se introduce invalidación distribuida de sockets.
+
+### Compatibilidad y adaptación de clientes
+
+Web/Core y Mobile pueden seguir consumiendo el mismo array y campos de navegación.
+Para reflejar autorización deben tipar `effectivePermissions`, bloquear envío y
+reintentos cuando falte SEND_MESSAGES, y validar la selección/URL contra este
+listado una vez cargado correctamente. Un error de red no equivale a `[]` ni a una
+concesión. Si un canal activo desaparece del snapshot, deben retirar su historial
+y volver al servidor. No deben consultar el endpoint interno ni repetir su lógica.
+
+POST/PATCH de canales mantienen sus respuestas Channel actuales (sin este campo
+derivado); refrescar el listado tras mutaciones para obtener permisos. Administración
+y reordenamiento de canales siguen siendo owner-only y reciben todos los canales
+por su bypass. Las categorías y sus operaciones no cambian. Messaging Search ya
+consulta este listado con la identidad del actor y tolera campos adicionales;
+el subconjunto filtrado es compatible con sus comprobaciones posteriores.
+
+Los borrados administrativos/staff obtienen todos los canales mediante repositorios
+internos y no se filtran por este contrato. No se crea un `includeHidden` público
+ni un nuevo endpoint administrativo porque los consumidores actuales no lo necesitan.
+
 ## Endpoint interno de membresía
 
 Endpoint implementado para la integración con Messaging:

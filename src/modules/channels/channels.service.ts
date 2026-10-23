@@ -25,7 +25,11 @@ import type {
   CheckMembershipInput,
   CheckMembershipResponseDto,
 } from './dtos/check-membership.dto.js';
-import { toChannelResponse, type ChannelResponseDto } from './dtos/channel-response.dto.js';
+import {
+  toChannelResponse,
+  type ChannelResponseDto,
+  type VisibleChannelResponseDto,
+} from './dtos/channel-response.dto.js';
 import type { CreateChannelInput } from './dtos/create-channel.dto.js';
 import type { UpdateChannelInput } from './dtos/update-channel.dto.js';
 import {
@@ -266,9 +270,9 @@ export class ChannelsService {
   ) {
     const server = await repository.findServer(serverId);
     if (!server) throw new NotFoundError('server not found');
-    const isMember =
-      server.ownerId === userId || (await repository.findMembership(serverId, userId)) !== null;
-    return { server, isMember };
+    const isOwner = server.ownerId === userId;
+    const membership = isOwner ? null : await repository.findMembershipWithRoles(serverId, userId);
+    return { server, isMember: isOwner || membership !== null, isOwner, membership };
   }
 
   // Lo consultan messaging (REST y handshake WS) y voice. Un servidor suspendido
@@ -318,13 +322,46 @@ export class ChannelsService {
     });
   }
 
-  list(serverId: string, userId: string): Promise<ChannelResponseDto[]> {
+  list(serverId: string, userId: string): Promise<VisibleChannelResponseDto[]> {
     return this.repository.transaction(async (repository) => {
-      const { server, isMember } = await this.findServerForMember(repository, serverId, userId);
+      const { server, isMember, isOwner, membership } = await this.findServerForMember(
+        repository,
+        serverId,
+        userId,
+      );
       if (!isMember) throw new ForbiddenError('only server members can view channels');
       assertServerNotSuspended(server);
-      const channels = await repository.list(serverId);
-      return channels.map(toChannelResponse);
+      const roles = membership?.roles.map(({ role }) => role) ?? [];
+      const basePermissions = effectivePermissions({
+        isOwner,
+        roles,
+        serverDefaults: server.defaultPermissions,
+      });
+      const [channels, overrides] = await Promise.all([
+        repository.list(serverId),
+        !isOwner && !basePermissions.includes(PERMISSION_ADMINISTRATOR) && roles.length > 0
+          ? repository.findServerChannelRolePermissions(
+              serverId,
+              roles.map((role) => role.id),
+            )
+          : [],
+      ]);
+      const byChannel = new Map<string, typeof overrides>();
+      for (const override of overrides) {
+        const grouped = byChannel.get(override.channelId) ?? [];
+        grouped.push(override);
+        byChannel.set(override.channelId, grouped);
+      }
+      return channels.flatMap((channel) => {
+        const permissions = effectiveChannelPermissions({
+          isOwner,
+          basePermissions,
+          channelRolePermissions: byChannel.get(channel.id) ?? [],
+        });
+        return permissions.includes(PERMISSION_VIEW_CHANNEL)
+          ? [{ ...toChannelResponse(channel), effectivePermissions: permissions }]
+          : [];
+      });
     });
   }
 

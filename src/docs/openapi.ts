@@ -1659,9 +1659,9 @@ export const openapi = {
       get: {
         tags: ['Canales'],
         operationId: 'listChannels',
-        summary: 'Consultar los canales del servidor',
+        summary: 'Consultar los canales visibles y permisos efectivos del actor',
         description:
-          'Disponible para el propietario y los miembros. Devuelve todos los canales, agrupados por categoryId (sin categoría primero) y ordenados por posición e ID.',
+          'Disponible para el propietario y los miembros. Solo incluye canales con VIEW_CHANNEL efectivo para la identidad autenticada, nunca un userId elegido por query. Conserva los campos de Channel y agrega effectivePermissions (incluye SEND_MESSAGES solo si está concedido). Resuelve defaults, roles y overrides jerárquicos igual que check-membership. Owner y ADMINISTRATOR por rol tienen bypass. Orden por categoryId (sin categoría primero), posición e ID; no renumera posiciones al filtrar. Cache-Control: private, no-store.',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -1673,10 +1673,10 @@ export const openapi = {
         ],
         responses: {
           '200': {
-            description: 'Lista de canales; vacía si no hay canales',
+            description: 'Array de canales visibles; vacío si no hay canales o ninguno es visible',
             content: {
               'application/json': {
-                schema: { type: 'array', items: { $ref: '#/components/schemas/Channel' } },
+                schema: { type: 'array', items: { $ref: '#/components/schemas/VisibleChannel' } },
               },
             },
           },
@@ -2840,6 +2840,24 @@ export const openapi = {
           position: { type: 'integer', minimum: 0 },
           createdAt: { type: 'string', format: 'date-time' },
         },
+      },
+      VisibleChannel: {
+        allOf: [
+          { $ref: '#/components/schemas/Channel' },
+          {
+            type: 'object',
+            required: ['effectivePermissions'],
+            properties: {
+              effectivePermissions: {
+                type: 'array',
+                uniqueItems: true,
+                items: { type: 'string', enum: VALID_PERMISSIONS },
+                description:
+                  'Permisos efectivos del actor en este canal, con los mismos bypasses y resolución jerárquica que check-membership. VIEW_CHANNEL siempre está presente en esta lista pública. SEND_MESSAGES no es necesario para visualizar el canal.',
+              },
+            },
+          },
+        ],
       },
       CreateInvitation: {
         type: 'object',

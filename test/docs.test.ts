@@ -29,6 +29,14 @@ test('Swagger documentation is available without database access', async (t) => 
   assert.equal(response.status, 200);
   const spec = await response.json();
   assert.equal(spec.openapi, '3.0.3');
+  assert.equal(
+    spec.paths['/servers/{serverId}/channels'].get.responses['200'].content['application/json']
+      .schema.items.$ref,
+    '#/components/schemas/VisibleChannel',
+  );
+  assert.deepEqual(spec.components.schemas.VisibleChannel.allOf[1].required, [
+    'effectivePermissions',
+  ]);
   assert.deepEqual(Object.keys(spec.paths).sort(), [
     '/internal/channels/{channelId}/membership',
     '/internal/servers/{serverId}/mentions',

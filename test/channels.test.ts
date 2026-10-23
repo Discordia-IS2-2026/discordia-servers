@@ -28,7 +28,10 @@ test('POST channels HTTP contract', async (t) => {
     position: number;
   }> = [];
   const tx = {
-    server: { findUnique: async () => (exists ? { id: serverId, ownerId } : null) },
+    server: {
+      findUnique: async () =>
+        exists ? { id: serverId, ownerId, defaultPermissions: ['VIEW_CHANNEL'] } : null,
+    },
     membership: {
       findUnique: async ({
         where,
@@ -36,7 +39,7 @@ test('POST channels HTTP contract', async (t) => {
         where: { serverId_userId: { serverId: string; userId: string } };
       }) =>
         where.serverId_userId.serverId === serverId && where.serverId_userId.userId === memberId
-          ? { serverId, userId: memberId }
+          ? { serverId, userId: memberId, roles: [] }
           : null,
     },
     category: { findUnique: async () => ({ id: categoryId, serverId: categoryServerId }) },
@@ -166,6 +169,7 @@ test('POST channels HTTP contract', async (t) => {
         assert.deepEqual(Object.keys(row).sort(), [
           'categoryId',
           'createdAt',
+          'effectivePermissions',
           'id',
           'name',
           'position',

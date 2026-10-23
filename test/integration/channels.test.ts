@@ -111,7 +111,9 @@ test('channel creation against PostgreSQL', async (t) => {
       const url = `${baseUrl}/servers/${serverId}/channels`;
       const response = await fetch(url, { headers });
       assert.equal(response.status, 200);
-      const rows = await response.json();
+      assert.deepEqual(await response.json(), [], 'membership alone does not grant VIEW_CHANNEL');
+      const ownerResponse = await fetch(url, { headers: { 'x-user-id': ownerId } });
+      const rows = await ownerResponse.json();
       const checkMembership = async (
         id: string,
         user: string,
@@ -312,6 +314,10 @@ test('channel creation against PostgreSQL', async (t) => {
       assert.equal(stored.topic, 'Shared topic');
       const memberId = randomUUID();
       await prisma.membership.create({ data: { serverId, userId: memberId } });
+      await prisma.server.update({
+        where: { id: serverId },
+        data: { defaultPermissions: ['VIEW_CHANNEL'] },
+      });
       const assertListedTopic = async (expected: string | null) => {
         for (const user of [ownerId, memberId]) {
           const response = await fetch(`${baseUrl}/servers/${serverId}/channels`, {

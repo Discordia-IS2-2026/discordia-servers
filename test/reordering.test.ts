@@ -106,9 +106,11 @@ test('reordering HTTP contract preserves groups and denies unauthorized writes',
     },
     server: {
       findUnique: async ({ where }: { where: { id: string } }) =>
-        where.id === serverId ? { id: serverId, ownerId } : null,
+        where.id === serverId
+          ? { id: serverId, ownerId, defaultPermissions: ['VIEW_CHANNEL'] }
+          : null,
     },
-    membership: { findUnique: async () => ({ userId: memberId, serverId }) },
+    membership: { findUnique: async () => ({ userId: memberId, serverId, roles: [] }) },
     channel: model(channels),
     category: model(categories),
   };

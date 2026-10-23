@@ -11,6 +11,11 @@ export interface ChannelResponseDto {
   createdAt: string;
 }
 
+/** Public navigation snapshot, scoped to the authenticated actor. */
+export interface VisibleChannelResponseDto extends ChannelResponseDto {
+  effectivePermissions: string[];
+}
+
 export const toChannelResponse = (channel: Channel): ChannelResponseDto => ({
   id: channel.id,
   serverId: channel.serverId,
