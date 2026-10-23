@@ -1,8 +1,25 @@
+import { BadRequestError } from '../../../http/errors.js';
+import { isDefaultPermission } from '../permissions.js';
+import { parseUpdateRolePermissions } from './update-role-permissions.dto.js';
+
+export const validateDefaultPermissions = (permissions: readonly string[]): void => {
+  if (!permissions.every(isDefaultPermission))
+    throw new BadRequestError(
+      'default permissions must be known permissions other than ADMINISTRATOR or MANAGE_ROLES',
+    );
+};
+
+export const parseDefaultPermissions = (body: unknown) => {
+  const input = parseUpdateRolePermissions(body);
+  validateDefaultPermissions(input.permissions);
+  return input;
+};
+
 /**
  * `Server.defaultPermissions`: los permisos que **todo miembro** del servidor
  * tiene sin necesidad de rol (el equivalente al rol `@everyone` de Discord).
  *
- * Solo lo edita el owner o un miembro con `ADMINISTRATOR` en sus permisos base
+ * Solo lo edita el owner o un miembro real con `ADMINISTRATOR` por rol asignado
  * (`PUT /servers/{serverId}/permissions`); cualquier miembro puede consultarlo
  * (`GET`). Quitar `MENTION_ROLES` de acá revoca la mención a roles a quien no la
  * tenga además por un rol (CA2).
@@ -12,7 +29,7 @@ export interface DefaultPermissionsResponseDto {
   permissions: string[];
   /**
    * `true` si el actor puede editar los defaults (owner o `ADMINISTRATOR` en sus
-   * permisos base). La UI lo usa para habilitar el toggle; el `PUT` lo vuelve a
+   * roles asignados). La UI lo usa para habilitar el toggle; el `PUT` lo vuelve a
    * validar server-side.
    */
   canManage: boolean;

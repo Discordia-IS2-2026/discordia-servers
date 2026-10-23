@@ -22,7 +22,9 @@ test('role creation HTTP contract', async (t) => {
     server: { findUnique: async () => (exists ? { id: serverId, ownerId } : null) },
     membership: {
       findUnique: async ({ where }: { where: { serverId_userId: { userId: string } } }) =>
-        where.serverId_userId.userId === memberId ? { serverId, userId: memberId } : null,
+        where.serverId_userId.userId === memberId
+          ? { id: memberId, serverId, userId: memberId, roles: [] }
+          : null,
     },
     role: {
       aggregate: async () => ({ _max: { position: rows.at(-1)?.position ?? null } }),

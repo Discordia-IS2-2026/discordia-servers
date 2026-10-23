@@ -7,9 +7,42 @@ import { parseCheckMembership } from './dtos/check-membership.dto.js';
 import { parseChannelRolePermissions } from './dtos/channel-role-permissions.dto.js';
 import { parseCreateChannel } from './dtos/create-channel.dto.js';
 import { parseUpdateChannel } from './dtos/update-channel.dto.js';
+import { parseBatchChannelPermissions } from './dtos/batch-channel-permissions.dto.js';
 
 export class ChannelsController {
   constructor(private readonly service: ChannelsService) {}
+
+  async batchRolePermissions(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+    channelId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'PUT') throw new MethodNotAllowedError(['PUT']);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    if (!isUuid(channelId)) throw new BadRequestError('channelId must be a UUID');
+    const userId = getUserId(req.headers);
+    const input = parseBatchChannelPermissions(await readJson(req));
+    res.setHeader('Cache-Control', 'private, no-store');
+    sendJson(res, 200, await this.service.batchRolePermissions(serverId, channelId, userId, input));
+  }
+
+  async listRolePermissions(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+    channelId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'GET') throw new MethodNotAllowedError(['GET']);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    if (!isUuid(channelId)) throw new BadRequestError('channelId must be a UUID');
+    res.setHeader('Cache-Control', 'private, no-store');
+    sendJson(
+      res,
+      200,
+      await this.service.listRolePermissions(serverId, channelId, getUserId(req.headers)),
+    );
+  }
 
   async rolePermissions(
     req: IncomingMessage,

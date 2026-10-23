@@ -13,6 +13,18 @@ export interface ChannelRolePermissionsResponseDto {
   deny: string[];
 }
 
+export interface ChannelPermissionsResponseDto {
+  channelId: string;
+  channelType: 'TEXT' | 'VOICE';
+  version: number;
+  availablePermissions: readonly Permission[];
+  data: (ChannelRolePermissionsResponseDto & {
+    name: string;
+    position: number;
+    configured: boolean;
+  })[];
+}
+
 export const parseChannelRolePermissions = (body: unknown): ChannelRolePermissionsInput => {
   if (typeof body !== 'object' || body === null || Array.isArray(body))
     throw new BadRequestError('body must be a JSON object');

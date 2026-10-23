@@ -16,9 +16,12 @@ const now = new Date('2026-09-17T12:00:00.000Z');
 const createdAt = new Date('2026-09-17T11:00:00.000Z');
 
 interface FixtureOptions {
+  defaultRoleId?: string | null;
+  failDefaultRole?: boolean;
   serverExists?: boolean;
   suspended?: boolean;
   allowCreate?: boolean;
+  denyCreateInTransaction?: boolean;
   allowRevoke?: boolean;
   createErrors?: unknown[];
   revokeCount?: number;
@@ -55,8 +58,18 @@ const fixture = (options: FixtureOptions = {}) => {
         }
       : options.invitation!;
   const createErrors = [...(options.createErrors ?? [])];
-  const server = { id: serverId, suspendedAt: options.suspended ? now : null };
+  const server = {
+    id: serverId,
+    suspendedAt: options.suspended ? now : null,
+    defaultRoleId: options.defaultRoleId ?? null,
+  };
   const transactionRepository = {
+    assignDefaultRole: async (membershipId: string, roleId: string) => {
+      assert.equal(membershipId, '44444444-4444-4444-8444-444444444444');
+      assert.equal(roleId, options.defaultRoleId);
+      calls.push('assignDefaultRole');
+      if (options.failDefaultRole) throw new Error('default role failed');
+    },
     findServer: async () => {
       calls.push('findServer');
       return server;
@@ -140,8 +153,9 @@ const fixture = (options: FixtureOptions = {}) => {
     },
   } as unknown as InvitationsRepository;
   const permissionChecker: InvitePermissionChecker = {
-    canGenerateInvite: async () => {
+    canGenerateInvite: async (_userId, _serverId, reader) => {
       calls.push('canGenerate');
+      if (reader && options.denyCreateInTransaction) return false;
       return options.allowCreate ?? true;
     },
     canRevokeInvite: async () => {
@@ -229,6 +243,16 @@ test('InvitationsService hides every unavailable preview behind the same error',
   }
 });
 
+test('invitation creation revalidates authorization inside the transaction before business/outbox writes', async () => {
+  const { service, calls, events } = fixture({ denyCreateInTransaction: true });
+  await assert.rejects(
+    service.create(serverId, userId, { expiresAt: null, maxUses: null }),
+    ForbiddenError,
+  );
+  assert.deepEqual(calls, ['findServer', 'canGenerate', 'generate', 'transaction', 'canGenerate']);
+  assert.deepEqual(events, []);
+});
+
 test('InvitationsService creates an invitation and an exact event without its bearer code', async () => {
   const { service, calls, events } = fixture();
   const response = await service.create(serverId, userId, { expiresAt: null, maxUses: null });
@@ -239,6 +263,7 @@ test('InvitationsService creates an invitation and an exact event without its be
     'canGenerate',
     'generate',
     'transaction',
+    'canGenerate',
     'create',
     'outbox',
   ]);
@@ -372,6 +397,37 @@ test('InvitationsService denial and missing invitation never emit revocation eve
     await assert.rejects(service.revoke(serverId, invitationId, userId), NotFoundError);
     assert.deepEqual(events, []);
   });
+});
+
+test('new joins assign the configured default before uses/outbox, while duplicate joins never assign it', async () => {
+  for (const options of [
+    { defaultRoleId: 'default-role' },
+    { defaultRoleId: 'default-role', existingMembership: true },
+    { defaultRoleId: 'default-role', membershipCreated: false },
+    { defaultRoleId: null },
+  ]) {
+    const { service, calls } = fixture(options);
+    await service.join('a'.repeat(32), userId);
+    const shouldAssign =
+      !!options.defaultRoleId && !options.existingMembership && options.membershipCreated !== false;
+    assert.equal(calls.includes('assignDefaultRole'), shouldAssign);
+    if (shouldAssign) {
+      assert(calls.indexOf('createMembership') < calls.indexOf('assignDefaultRole'));
+      assert(calls.indexOf('assignDefaultRole') < calls.indexOf('incrementUses'));
+      assert(calls.indexOf('assignDefaultRole') < calls.indexOf('outbox'));
+    }
+  }
+});
+
+test('failed automatic assignment stops uses and outbox writes', async () => {
+  const { service, calls, events } = fixture({
+    defaultRoleId: 'default-role',
+    failDefaultRole: true,
+  });
+  await assert.rejects(service.join('a'.repeat(32), userId), /default role failed/);
+  assert(!calls.includes('incrementUses'));
+  assert(!calls.includes('outbox'));
+  assert.deepEqual(events, []);
 });
 
 test('InvitationsService joins a server and emits the existing membership event', async () => {

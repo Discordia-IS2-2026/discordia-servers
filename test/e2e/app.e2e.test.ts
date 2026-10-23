@@ -147,6 +147,52 @@ test('built application serves critical flows through a real process and Postgre
     2,
   );
 
+  const roleIds: string[] = [];
+  for (const name of ['Member', 'Moderator']) {
+    const response = await request(`${baseUrl}/servers/${createdServer.id}/roles`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-user-id': ownerId },
+      body: JSON.stringify({ name }),
+    });
+    assert.equal(response.status, 201);
+    roleIds.push((await response.json()).id);
+  }
+  const reordered = await request(`${baseUrl}/servers/${createdServer.id}/roles/order`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', 'x-user-id': ownerId },
+    body: JSON.stringify({ roleIds }),
+  });
+  assert.equal(reordered.status, 200);
+  assert.deepEqual(
+    (await reordered.json()).data.map((role: { id: string }) => role.id),
+    roleIds,
+  );
+  assert.deepEqual(
+    (
+      await prisma.role.findMany({
+        where: { serverId: createdServer.id },
+        orderBy: { position: 'desc' },
+      })
+    ).map((role) => role.id),
+    roleIds,
+  );
+
+  const roleContextResponse = await request(
+    `${baseUrl}/servers/${createdServer.id}/roles/management-context`,
+    {
+      headers: { 'x-user-id': ownerId },
+    },
+  );
+  assert.equal(roleContextResponse.status, 200);
+  assert.equal(roleContextResponse.headers.get('cache-control'), 'private, no-store');
+  const roleContext = await roleContextResponse.json();
+  assert.equal(roleContext.actor.isOwner, true);
+  assert.equal(roleContext.actor.canCreateRoles, true);
+  assert.deepEqual(
+    roleContext.roles.map((role: { id: string }) => role.id),
+    roleIds,
+  );
+
   const ownerServersResponse = await request(`${baseUrl}/servers/me`, {
     headers: { 'x-user-id': ownerId },
   });

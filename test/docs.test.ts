@@ -46,11 +46,15 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/categories/{categoryId}',
     '/servers/{serverId}/channels',
     '/servers/{serverId}/channels/{channelId}',
+    '/servers/{serverId}/channels/{channelId}/permissions',
+    '/servers/{serverId}/channels/{channelId}/permissions/batch',
     '/servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}',
+    '/servers/{serverId}/default-role',
     '/servers/{serverId}/invites',
     '/servers/{serverId}/invites/{invitationId}',
     '/servers/{serverId}/members',
     '/servers/{serverId}/members/me',
+    '/servers/{serverId}/members/{membershipId}/roles',
     '/servers/{serverId}/members/{membershipId}/roles/{roleId}',
     '/servers/{serverId}/ownership-transfers',
     '/servers/{serverId}/ownership-transfers/{transferId}/accept',
@@ -58,6 +62,10 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/ownership-transfers/{transferId}/reject',
     '/servers/{serverId}/permissions',
     '/servers/{serverId}/roles',
+    '/servers/{serverId}/roles/management-context',
+    '/servers/{serverId}/roles/order',
+    '/servers/{serverId}/roles/{roleId}',
+    '/servers/{serverId}/roles/{roleId}/members',
     '/servers/{serverId}/roles/{roleId}/permissions',
     '/staff/servers',
     '/staff/servers/{serverId}',
@@ -66,6 +74,110 @@ test('Swagger documentation is available without database access', async (t) => 
     '/staff/servers/{serverId}/suspensions',
   ]);
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
+  const deleteRole = spec.paths['/servers/{serverId}/roles/{roleId}'].delete;
+  assert.equal(deleteRole.operationId, 'deleteRole');
+  assert.equal(deleteRole.responses['204'].content, undefined);
+  assert.deepEqual(deleteRole.responses['405'].headers.Allow.schema.enum, ['DELETE']);
+  const roleMembers = spec.paths['/servers/{serverId}/roles/{roleId}/members'].get;
+  assert.equal(roleMembers.operationId, 'listRoleMembers');
+  assert.deepEqual(roleMembers.security, [{ MockUserId: [] }]);
+  assert.deepEqual(roleMembers.responses['405'].headers.Allow.schema.enum, ['GET']);
+  assert.equal(
+    roleMembers.responses['200'].headers['Cache-Control'].schema.enum[0],
+    'private, no-store',
+  );
+  assert.equal(
+    roleMembers.responses['200'].content['application/json'].schema.$ref,
+    '#/components/schemas/RoleMemberList',
+  );
+  assert.deepEqual(spec.components.schemas.RoleMemberList.required, [
+    'data',
+    'nextCursor',
+    'total',
+  ]);
+  assert.equal(
+    roleMembers.parameters.find((p: { name: string }) => p.name === 'limit').schema.maximum,
+    100,
+  );
+  const memberRoles = spec.paths['/servers/{serverId}/members/{membershipId}/roles'].get;
+  assert.equal(memberRoles.operationId, 'getMemberRoles');
+  assert.deepEqual(memberRoles.security, [{ MockUserId: [] }]);
+  assert.deepEqual(memberRoles.responses['405'].headers.Allow.schema.enum, ['GET']);
+  assert.equal(
+    memberRoles.responses['200'].headers['Cache-Control'].schema.enum[0],
+    'private, no-store',
+  );
+  assert.equal(
+    memberRoles.responses['200'].content['application/json'].schema.$ref,
+    '#/components/schemas/MemberRolesContext',
+  );
+  assert.deepEqual(spec.components.schemas.MemberRolesContext.required, [
+    'serverId',
+    'membershipId',
+    'roles',
+  ]);
+  assert.deepEqual(spec.components.schemas.MemberRoleUnavailableReason.enum, [
+    'MISSING_MANAGE_ROLES_PERMISSION',
+    'TARGET_PROTECTED',
+    'INSUFFICIENT_ROLE_HIERARCHY',
+    'ROLE_PERMISSIONS_OUT_OF_SCOPE',
+    'ROLE_ALREADY_ASSIGNED',
+    'ROLE_NOT_ASSIGNED',
+    null,
+  ]);
+  const management = spec.paths['/servers/{serverId}/roles/management-context'].get;
+  assert.equal(management.operationId, 'getRoleManagementContext');
+  assert.deepEqual(management.security, [{ MockUserId: [] }]);
+  assert.deepEqual(management.responses['405'].headers.Allow.schema.enum, ['GET']);
+  assert.equal(
+    management.responses['200'].headers['Cache-Control'].schema.enum[0],
+    'private, no-store',
+  );
+  assert.equal(
+    management.responses['200'].content['application/json'].schema.$ref,
+    '#/components/schemas/RoleManagementContext',
+  );
+  assert.deepEqual(spec.components.schemas.RoleManagementContext.required, [
+    'serverId',
+    'defaultRoleId',
+    'actor',
+    'roles',
+  ]);
+  const defaultRole = spec.paths['/servers/{serverId}/default-role'].put;
+  assert.equal(defaultRole.operationId, 'setServerDefaultRole');
+  assert.deepEqual(defaultRole.responses['405'].headers.Allow.schema.enum, ['PUT']);
+  assert.deepEqual(spec.components.schemas.SetDefaultRole.required, ['roleId']);
+  assert.equal(spec.components.schemas.SetDefaultRole.properties.roleId.nullable, true);
+  assert.deepEqual(spec.components.schemas.DefaultRole.required, ['serverId', 'defaultRoleId']);
+  assert.equal(
+    spec.components.schemas.RoleManagementContext.properties.defaultRoleId.nullable,
+    true,
+  );
+  assert.equal(
+    spec.components.schemas.RoleManagementContext.properties.actor.properties.highestRolePosition
+      .nullable,
+    true,
+  );
+  const managementCapabilities =
+    spec.components.schemas.RoleWithManagementCapabilities.properties.capabilities;
+  for (const field of [
+    'canEditPermissions',
+    'selectablePermissions',
+    'requiredPermissions',
+    'canAssignToEligibleMembers',
+    'canRemoveFromEligibleMembers',
+    'canReorder',
+  ])
+    assert.ok(managementCapabilities.required.includes(field));
+  const reorder = spec.paths['/servers/{serverId}/roles/order'].put;
+  assert.equal(reorder.operationId, 'reorderRoles');
+  assert.deepEqual(reorder.security, [{ MockUserId: [] }]);
+  assert.deepEqual(reorder.responses['405'].headers.Allow.schema.enum, ['PUT']);
+  assert.equal(spec.components.schemas.ReorderRoles.properties.roleIds.uniqueItems, true);
+  assert.equal(
+    reorder.responses['200'].content['application/json'].schema.$ref,
+    '#/components/schemas/RoleOrder',
+  );
   const channelPermissions =
     spec.paths['/servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}'];
   assert.deepEqual(
@@ -82,9 +194,63 @@ test('Swagger documentation is available without database access', async (t) => 
   assert.equal(spec.components.schemas.ChannelRolePermissionsInput.additionalProperties, false);
   assert.deepEqual(
     spec.components.schemas.ChannelRolePermissionsInput.properties.allow.items.enum,
-    spec.components.schemas.UpdateRolePermissions.properties.permissions.items.enum,
+    ['VIEW_CHANNEL', 'SEND_MESSAGES', 'MENTION_ROLES', 'MENTION_EVERYONE', 'CONNECT_VOICE'],
+  );
+  const aggregate = spec.paths['/servers/{serverId}/channels/{channelId}/permissions'].get;
+  assert.equal(aggregate.operationId, 'listChannelRolePermissions');
+  assert.deepEqual(aggregate.security, [{ MockUserId: [] }]);
+  assert.ok(
+    spec.components.schemas.ChannelPermissions.properties.data.items.required.includes(
+      'configured',
+    ),
+  );
+  assert.equal(aggregate.responses['405'].headers.Allow.schema.enum[0], 'GET');
+  assert.ok(spec.components.schemas.ChannelPermissions.required.includes('version'));
+  assert.equal(spec.components.schemas.ChannelPermissions.properties.version.minimum, 0);
+  const batch = spec.paths['/servers/{serverId}/channels/{channelId}/permissions/batch'].put;
+  assert.deepEqual(batch.security, [{ MockUserId: [] }]);
+  assert.deepEqual(batch.responses['405'].headers.Allow.schema.enum, ['PUT']);
+  assert.equal(
+    batch.responses['200'].content['application/json'].schema.$ref,
+    '#/components/schemas/ChannelPermissions',
+  );
+  assert.deepEqual(spec.components.schemas.BatchChannelPermissionsInput.required, [
+    'expectedVersion',
+    'changes',
+  ]);
+  assert.equal(
+    spec.components.schemas.BatchChannelPermissionsInput.properties.changes.maxItems,
+    50,
+  );
+  assert.equal(spec.components.schemas.BatchChannelPermissionsInput.properties.changes.minItems, 1);
+  assert.ok(spec.components.schemas.ProblemDetails.properties.code);
+  assert.equal(
+    spec.paths['/servers/{serverId}/permissions'].put.requestBody.content['application/json'].schema
+      .$ref,
+    '#/components/schemas/UpdateDefaultPermissions',
+  );
+  assert.equal(
+    spec.components.schemas.UpdateDefaultPermissions.properties.permissions.items.enum.includes(
+      'ADMINISTRATOR',
+    ),
+    false,
+  );
+  assert.equal(
+    spec.components.schemas.DefaultPermissions.properties.permissions.items.enum.includes(
+      'ADMINISTRATOR',
+    ),
+    false,
   );
   const editPermissions = spec.paths['/servers/{serverId}/roles/{roleId}/permissions'].put;
+  for (const schema of ['UpdateDefaultPermissions', 'DefaultPermissions']) {
+    const permissions = spec.components.schemas[schema].properties.permissions.items.enum;
+    assert.equal(permissions.includes('MANAGE_ROLES'), false);
+    assert.equal(permissions.includes('CREATE_INVITES'), true);
+  }
+  const channelPermissionCatalog =
+    spec.components.schemas.ChannelRolePermissionsInput.properties.allow.items.enum;
+  assert.equal(channelPermissionCatalog.includes('MANAGE_ROLES'), false);
+  assert.equal(channelPermissionCatalog.includes('CREATE_INVITES'), false);
   assert.equal(editPermissions.operationId, 'updateRolePermissions');
   assert.equal(
     editPermissions.responses['200'].content['application/json'].schema.$ref,
@@ -96,6 +262,8 @@ test('Swagger documentation is available without database access', async (t) => 
     spec.components.schemas.UpdateRolePermissions.properties.permissions.items.enum,
     [
       'ADMINISTRATOR',
+      'MANAGE_ROLES',
+      'CREATE_INVITES',
       'VIEW_CHANNEL',
       'SEND_MESSAGES',
       'CONNECT_VOICE',

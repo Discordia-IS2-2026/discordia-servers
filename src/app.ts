@@ -84,6 +84,12 @@ export const createApp = (
         return;
       }
 
+      const memberRolesRoute = /^\/servers\/([^/]+)\/members\/([^/]+)\/roles\/?$/.exec(pathname);
+      if (memberRolesRoute) {
+        await rolesController.memberRoles(req, res, memberRolesRoute[1], memberRolesRoute[2]);
+        return;
+      }
+
       const membershipRoleRoute = /^\/servers\/([^/]+)\/members\/([^/]+)\/roles\/([^/]+)\/?$/.exec(
         pathname,
       );
@@ -95,6 +101,32 @@ export const createApp = (
           membershipRoleRoute[2],
           membershipRoleRoute[3],
         );
+        return;
+      }
+
+      const roleManagementContextRoute = /^\/servers\/([^/]+)\/roles\/management-context\/?$/.exec(
+        pathname,
+      );
+      if (roleManagementContextRoute) {
+        await rolesController.managementContext(req, res, roleManagementContextRoute[1]);
+        return;
+      }
+
+      const defaultRoleRoute = /^\/servers\/([^/]+)\/default-role\/?$/.exec(pathname);
+      if (defaultRoleRoute) {
+        await rolesController.defaultRole(req, res, defaultRoleRoute[1]);
+        return;
+      }
+
+      const roleOrderRoute = /^\/servers\/([^/]+)\/roles\/order\/?$/.exec(pathname);
+      if (roleOrderRoute) {
+        await rolesController.reorder(req, res, roleOrderRoute[1]);
+        return;
+      }
+
+      const roleMembersRoute = /^\/servers\/([^/]+)\/roles\/([^/]+)\/members\/?$/.exec(pathname);
+      if (roleMembersRoute) {
+        await rolesController.listMembers(req, res, roleMembersRoute[1], roleMembersRoute[2]);
         return;
       }
 
@@ -117,10 +149,39 @@ export const createApp = (
         return;
       }
 
+      const roleRoute = /^\/servers\/([^/]+)\/roles\/([^/]+)\/?$/.exec(pathname);
+      if (roleRoute) {
+        await rolesController.delete(req, res, roleRoute[1], roleRoute[2]);
+        return;
+      }
+
       const rolesRoute = /^\/servers\/([^/]+)\/roles\/?$/.exec(pathname);
       if (rolesRoute) {
         if (req.method === 'GET') await rolesController.list(req, res, rolesRoute[1]);
         else await rolesController.create(req, res, rolesRoute[1]);
+        return;
+      }
+
+      const channelPermissionsRoute =
+        /^\/servers\/([^/]+)\/channels\/([^/]+)\/permissions\/?$/.exec(pathname);
+      const channelPermissionsBatchRoute =
+        /^\/servers\/([^/]+)\/channels\/([^/]+)\/permissions\/batch\/?$/.exec(pathname);
+      if (channelPermissionsBatchRoute) {
+        await channelsController.batchRolePermissions(
+          req,
+          res,
+          channelPermissionsBatchRoute[1],
+          channelPermissionsBatchRoute[2],
+        );
+        return;
+      }
+      if (channelPermissionsRoute) {
+        await channelsController.listRolePermissions(
+          req,
+          res,
+          channelPermissionsRoute[1],
+          channelPermissionsRoute[2],
+        );
         return;
       }
 

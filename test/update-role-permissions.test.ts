@@ -42,9 +42,12 @@ test('PUT role permissions HTTP contract', async (t) => {
         assert.equal(where.serverId_userId.serverId, serverId);
         const user = where.serverId_userId.userId;
         const roles =
-          user === adminId ? [{ role: { id: 'other-role', permissions: ['ADMINISTRATOR'] } }] : [];
-        if (selfAssigned) roles.push({ role: { id: roleId, permissions: role.permissions } });
-        return { roles };
+          user === adminId
+            ? [{ role: { id: 'other-role', position: 2, permissions: ['ADMINISTRATOR'] } }]
+            : [];
+        if (selfAssigned)
+          roles.push({ role: { id: roleId, position: 0, permissions: role.permissions } });
+        return { id: `membership-${user}`, roles };
       },
     },
     role: {

@@ -32,6 +32,7 @@ test('role assignment services validate before writing', async () => {
                 ? null
                 : { serverId: failure === 'foreign membership' ? 'other' : 'server' };
             },
+            findMemberRoles: async () => null,
             findRole: async (id: string) => {
               calls.push('role');
               assert.equal(id, 'role');

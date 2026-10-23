@@ -8,13 +8,17 @@ datasource db {
 }
 
 model Server {
-  id        String   @id @default(uuid())
+  // Database UUID generation also works when id participates in defaultRole's optional FK.
+  id        String   @id @default(dbgenerated("(gen_random_uuid())::text"))
   name      String   @db.VarChar(100)
   iconUrl   String?
   ownerId   String
+  // Optional automatic assignment on future joins, separate from defaultPermissions.
+  defaultRoleId String?
+  defaultRole Role? @relation("ServerDefaultRole", fields: [defaultRoleId, id], references: [id, serverId], onDelete: NoAction, onUpdate: NoAction, map: "Server_defaultRoleId_id_fkey")
   /**
-   * Permisos que todo miembro del servidor tiene sin rol (equivalente al
-   * `@everyone` de Discord). El owner/ADMINISTRATOR los edita con
+   * Permisos base de todo miembro, independientes del rol predeterminado.
+   * El owner/ADMINISTRATOR los edita con
    * `PUT /servers/{serverId}/permissions`; quitarlos revoca esa capacidad a
    * quien no la tenga además por un rol. Ver `DEFAULT_MEMBER_PERMISSIONS`.
    */
@@ -29,7 +33,7 @@ model Server {
   channels           Channel[]
   categories         Category[]
   ownershipTransfers OwnershipTransfer[]
-  roles              Role[]
+  roles              Role[] @relation("ServerRoles")
   bans               ServerBan[]
   suspensions        ServerSuspension[]
 }
@@ -71,16 +75,18 @@ model Role {
   id          String   @id @default(uuid())
   serverId    String
   name        String
-  position    Int
+  position    Int // Higher means higher hierarchy; APIs maintain 0..N-1 per server.
   permissions String[] @default([])
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  server Server @relation("ServerRoles", fields: [serverId], references: [id], onDelete: Cascade)
+  defaultForServers Server[] @relation("ServerDefaultRole")
   memberships MembershipRole[]
   channelPermissions ChannelRolePermission[]
 
-  @@index([serverId, position])
+  // DEFERRABLE INITIALLY DEFERRED in the role_hierarchy SQL migration.
+  @@unique([serverId, position])
   @@unique([id, serverId])
 }
 
@@ -170,12 +176,14 @@ model Channel {
   categoryId String?
   position   Int
   createdAt  DateTime    @default(now())
+  permissionsVersion Int @default(0)
 
   server   Server    @relation(fields: [serverId], references: [id])
   category Category? @relation(fields: [categoryId], references: [id])
   rolePermissions ChannelRolePermission[]
 
-  @@unique([id, serverId])
+  @@unique([id, serverId]) // Legacy, retained because of compatibility with the old schema
+  @@unique([id, serverId, type])
   // Sin este índice, borrar un servidor (deleteMany y el chequeo de la FK) recorre
   // toda la tabla y en Serializable bloquea toda la tabla para otros servidores.
   @@index([serverId])
@@ -185,10 +193,12 @@ model ChannelRolePermission {
   channelId String
   roleId    String
   serverId  String
+  // Internal FK discriminator; never supplied by the HTTP client.
+  channelType ChannelType
   allow     String[] @default([])
   deny      String[] @default([])
 
-  channel Channel @relation(fields: [channelId, serverId], references: [id, serverId], onDelete: Cascade)
+  channel Channel @relation(fields: [channelId, serverId, channelType], references: [id, serverId, type], onDelete: Cascade, onUpdate: Cascade)
   role Role @relation(fields: [roleId, serverId], references: [id, serverId], onDelete: Cascade)
 
   @@id([channelId, roleId])

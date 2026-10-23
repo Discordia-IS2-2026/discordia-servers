@@ -27,7 +27,6 @@ test('permissions parser rejects malformed bodies and unknown or non-string perm
     { permissions: null },
     { permissions: {} },
     { permissions: 'ADMINISTRATOR' },
-    { permissions: ['MANAGE_ROLES'] },
     { permissions: ['BAN_MEMBERS'] },
     { permissions: ['view_channel'] },
     { permissions: [' ADMINISTRATOR'] },

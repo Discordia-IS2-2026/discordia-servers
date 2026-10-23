@@ -5,34 +5,38 @@ import { parseChannelRolePermissions } from '../../src/modules/channels/dtos/cha
 import { effectiveChannelPermissions } from '../../src/modules/roles/effective-channel-permissions.js';
 import { ALL_PERMISSIONS } from '../../src/modules/roles/permissions.js';
 
-test('channel permissions inherit, deny then allow across every role regardless of order', () => {
+test('channel permissions use the highest explicit rule, independent of query order', () => {
   const basePermissions = ['VIEW_CHANNEL', 'SEND_MESSAGES'];
-  const calculate = (overrides: { allow: string[]; deny: string[] }[]) =>
+  const calculate = (
+    overrides: { roleId: string; position: number; allow: string[]; deny: string[] }[],
+  ) =>
     effectiveChannelPermissions({
       isOwner: false,
       basePermissions,
       channelRolePermissions: overrides,
     });
   assert.deepEqual(calculate([]), ['SEND_MESSAGES', 'VIEW_CHANNEL']);
-  assert.deepEqual(calculate([{ allow: [], deny: ['SEND_MESSAGES'] }]), ['VIEW_CHANNEL']);
-  assert.deepEqual(calculate([{ allow: ['CONNECT_VOICE'], deny: [] }]), [
+  assert.deepEqual(calculate([{ roleId: 'a', position: 0, allow: [], deny: ['SEND_MESSAGES'] }]), [
+    'VIEW_CHANNEL',
+  ]);
+  assert.deepEqual(calculate([{ roleId: 'a', position: 0, allow: ['CONNECT_VOICE'], deny: [] }]), [
     'CONNECT_VOICE',
     'SEND_MESSAGES',
     'VIEW_CHANNEL',
   ]);
   const overrides = [
-    { deny: ['SEND_MESSAGES'], allow: ['CONNECT_VOICE'] },
-    { deny: ['VIEW_CHANNEL'], allow: ['SEND_MESSAGES'] },
+    { roleId: 'a', position: 2, deny: ['SEND_MESSAGES'], allow: ['CONNECT_VOICE'] },
+    { roleId: 'b', position: 1, deny: ['VIEW_CHANNEL'], allow: ['SEND_MESSAGES'] },
   ];
   const before = structuredClone(overrides);
-  assert.deepEqual(calculate(overrides), ['CONNECT_VOICE', 'SEND_MESSAGES']);
+  assert.deepEqual(calculate(overrides), ['CONNECT_VOICE']);
   assert.deepEqual(calculate([...overrides].reverse()), calculate(overrides));
   assert.deepEqual(overrides, before);
   assert.deepEqual(basePermissions, ['VIEW_CHANNEL', 'SEND_MESSAGES']);
   assert.deepEqual(
     calculate([
-      { allow: [], deny: ['SEND_MESSAGES'] },
-      { allow: [], deny: ['VIEW_CHANNEL', 'SEND_MESSAGES'] },
+      { roleId: 'a', position: 2, allow: [], deny: ['SEND_MESSAGES'] },
+      { roleId: 'b', position: 1, allow: [], deny: ['VIEW_CHANNEL', 'SEND_MESSAGES'] },
     ]),
     [],
   );
@@ -48,14 +52,21 @@ test('channel permissions inherit, deny then allow across every role regardless 
     effectiveChannelPermissions({
       isOwner: false,
       basePermissions: [],
-      channelRolePermissions: [{ allow: ['VIEW_CHANNEL'], deny: [] }],
+      channelRolePermissions: [{ roleId: 'a', position: 0, allow: ['VIEW_CHANNEL'], deny: [] }],
     }),
     ['VIEW_CHANNEL'],
   );
 });
 
 test('only owner or base ADMINISTRATOR bypass channel overrides', () => {
-  const denyAll = [{ allow: [], deny: [...ALL_PERMISSIONS] }];
+  const denyAll = [
+    {
+      roleId: 'a',
+      position: 0,
+      allow: [],
+      deny: ['VIEW_CHANNEL', 'SEND_MESSAGES', 'MENTION_ROLES', 'MENTION_EVERYONE'],
+    },
+  ];
   for (const isOwner of [true, false]) {
     assert.deepEqual(
       effectiveChannelPermissions({
@@ -66,15 +77,6 @@ test('only owner or base ADMINISTRATOR bypass channel overrides', () => {
       ALL_PERMISSIONS,
     );
   }
-  // An override may mention ADMINISTRATOR, but it cannot trigger a second bypass.
-  assert.deepEqual(
-    effectiveChannelPermissions({
-      isOwner: false,
-      basePermissions: ['SEND_MESSAGES'],
-      channelRolePermissions: [{ allow: ['ADMINISTRATOR'], deny: ['SEND_MESSAGES'] }],
-    }),
-    ['ADMINISTRATOR'],
-  );
 });
 
 test('channel permission parser validates catalog, normalizes duplicates and rejects overlap', () => {

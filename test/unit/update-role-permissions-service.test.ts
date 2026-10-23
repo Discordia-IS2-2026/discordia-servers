@@ -49,9 +49,10 @@ test('editing role permissions authorizes from current assignments and protects 
       error: ForbiddenError,
     },
     {
-      name: 'administrator may keep administrator on own role',
+      name: 'administrator cannot edit its own highest role even keeping ADMINISTRATOR',
       roles: [{ id: 'role', permissions: ['ADMINISTRATOR'] }],
       next: ['ADMINISTRATOR', 'VIEW_CHANNEL'],
+      error: ForbiddenError,
     },
     { name: 'owner may remove administrator from an unassigned role', owner: true, next: [] },
     {
@@ -88,7 +89,14 @@ test('editing role permissions authorizes from current assignments and protects 
             findMemberRoles: async (serverId: string, userId: string) => {
               calls.push('member roles');
               assert.deepEqual([serverId, userId], ['server', 'actor']);
-              return scenario.roles ? { roles: scenario.roles.map((role) => ({ role })) } : null;
+              return scenario.roles
+                ? {
+                    id: 'actor-membership',
+                    roles: scenario.roles.map((assigned) => ({
+                      role: { ...assigned, position: assigned.id === 'role' ? 0 : 2 },
+                    })),
+                  }
+                : null;
             },
             findRole: async (id: string) => {
               calls.push('role');

@@ -29,11 +29,43 @@ export class ChannelsTransactionRepository {
     return this.tx.role.findUnique({ where: { id: roleId } });
   }
 
-  findChannelRolePermissions(channelId: string, serverId: string, roleIds: readonly string[]) {
-    return this.tx.channelRolePermission.findMany({
-      where: { channelId, serverId, roleId: { in: [...roleIds] } },
-      select: { allow: true, deny: true },
+  findRoles(serverId: string, roleIds: readonly string[]) {
+    return this.tx.role.findMany({
+      where: { serverId, id: { in: [...roleIds] } },
+      select: { id: true },
     });
+  }
+
+  advancePermissionsVersion(channelId: string, expectedVersion: number) {
+    return this.tx.channel.updateMany({
+      where: { id: channelId, permissionsVersion: expectedVersion },
+      data: { permissionsVersion: { increment: 1 } },
+    });
+  }
+
+  listRolesWithChannelPermissions(serverId: string, channelId: string) {
+    return this.tx.role.findMany({
+      where: { serverId },
+      orderBy: [{ position: 'desc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        name: true,
+        position: true,
+        channelPermissions: { where: { serverId, channelId }, select: { allow: true, deny: true } },
+      },
+    });
+  }
+
+  async findChannelRolePermissions(
+    channelId: string,
+    serverId: string,
+    roleIds: readonly string[],
+  ) {
+    const overrides = await this.tx.channelRolePermission.findMany({
+      where: { channelId, serverId, roleId: { in: [...roleIds] } },
+      select: { roleId: true, allow: true, deny: true, role: { select: { position: true } } },
+    });
+    return overrides.map(({ role, ...override }) => ({ ...override, position: role.position }));
   }
 
   findRolePermissionOverride(channelId: string, roleId: string) {
@@ -47,10 +79,11 @@ export class ChannelsTransactionRepository {
     roleId: string,
     serverId: string,
     input: { allow: string[]; deny: string[] },
+    channelType: 'TEXT' | 'VOICE',
   ) {
     return this.tx.channelRolePermission.upsert({
       where: { channelId_roleId: { channelId, roleId } },
-      create: { channelId, roleId, serverId, ...input },
+      create: { channelId, roleId, serverId, channelType, ...input },
       update: input,
     });
   }

@@ -35,6 +35,7 @@ test('POST invitation join HTTP contract', async (t) => {
     createdAt: joinedAt,
   };
   const tx = {
+    $queryRaw: async () => [{ id: serverId, suspendedAt, defaultRoleId: null }],
     server: { findUnique: async () => ({ id: serverId, suspendedAt }) },
     membership: {
       findUnique: async ({ where }: { where: { serverId_userId: { userId: string } } }) =>
@@ -166,6 +167,7 @@ test('default ban checker reads ServerBan through the join transaction', async (
   const createdMemberships: unknown[] = [];
   const banQueries: unknown[] = [];
   const tx = {
+    $queryRaw: async () => [{ id: serverId, suspendedAt: null, defaultRoleId: null }],
     server: { findUnique: async () => ({ id: serverId, suspendedAt: null }) },
     invitation: {
       findUnique: async () => ({
