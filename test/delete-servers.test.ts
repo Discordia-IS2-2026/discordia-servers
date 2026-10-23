@@ -46,7 +46,7 @@ test('server deletion requires owner and exact explicit confirmation', async (t)
     },
   };
   const db = {
-    $transaction: async (work: (tx: typeof tx) => unknown) => work(tx),
+    $transaction: async (work: (transaction: typeof tx) => unknown) => work(tx),
     // La poda corre después del commit, con el cliente normal y no con el de la transacción.
     outboxEvent: {
       deleteMany: async ({ where }: { where: unknown }) => {

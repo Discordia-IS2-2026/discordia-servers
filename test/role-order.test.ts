@@ -55,7 +55,10 @@ test('role order HTTP uses explicit DTOs, complete sets, and hierarchical author
     },
   };
   const app = createApp({
-    $transaction: async (work: (tx: typeof tx) => unknown, options: { isolationLevel: string }) => {
+    $transaction: async (
+      work: (transaction: typeof tx) => unknown,
+      options: { isolationLevel: string },
+    ) => {
       assert.equal(options.isolationLevel, 'Serializable');
       transactions++;
       return work(tx);

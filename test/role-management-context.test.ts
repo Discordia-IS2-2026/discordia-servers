@@ -53,7 +53,10 @@ test('role management context HTTP is private, server-scoped and does not change
     },
   };
   const app = createApp({
-    $transaction: async (work: (tx: typeof tx) => unknown, options: { isolationLevel: string }) => {
+    $transaction: async (
+      work: (transaction: typeof tx) => unknown,
+      options: { isolationLevel: string },
+    ) => {
       transactions++;
       assert.equal(options.isolationLevel, 'Serializable');
       return work(tx);

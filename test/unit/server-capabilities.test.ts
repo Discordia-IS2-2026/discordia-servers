@@ -8,6 +8,7 @@ import {
   VALID_PERMISSIONS,
   isDefaultPermission,
   permissionsForChannelType,
+  type Permission,
 } from '../../src/modules/roles/permissions.js';
 import { effectivePermissions } from '../../src/modules/roles/effective-permissions.js';
 import { canReorderRoles, type RoleAuthority } from '../../src/modules/roles/role-hierarchy.js';
@@ -35,9 +36,15 @@ test('server capabilities have distinct scopes and MANAGE_ROLES never grants an 
 });
 
 test('role managers are limited by existing and requested permissions; admins keep full grants', async () => {
+  const requestedCases: Permission[][] = [
+    [],
+    ['VIEW_CHANNEL'],
+    ['CREATE_INVITES'],
+    ['ADMINISTRATOR'],
+  ];
   for (const actorPermission of ['MANAGE_ROLES', 'ADMINISTRATOR']) {
     for (const current of [[], ['CONNECT_VOICE']]) {
-      for (const requested of [[], ['VIEW_CHANNEL'], ['CREATE_INVITES'], ['ADMINISTRATOR']]) {
+      for (const requested of requestedCases) {
         let writes = 0;
         const role = {
           id: 'low',

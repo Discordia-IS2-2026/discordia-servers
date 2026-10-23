@@ -32,7 +32,7 @@ const fixture = (publish: (event: DomainEvent) => Promise<void>, empty = false) 
     },
   };
   const db = {
-    $transaction: async (work: (tx: typeof tx) => Promise<unknown>) => work(tx),
+    $transaction: async (work: (transaction: typeof tx) => Promise<unknown>) => work(tx),
   } as unknown as PrismaClient;
   return { relay: new OutboxRelay(db, { publish }, 5), row, updates, queries: () => queries };
 };
@@ -49,7 +49,7 @@ test('outbox marks published only after the broker confirms, preserving event id
   });
   const pending = relay.publishNext();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(updates, []);
+  assert.equal(updates.length, 0);
   assert.deepEqual(sent, {
     eventId: row.id,
     type: row.type,

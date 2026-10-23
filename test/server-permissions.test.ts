@@ -56,7 +56,10 @@ test('server default permissions HTTP contract (CA2)', async (t) => {
     },
   };
   const db = {
-    $transaction: async (work: (tx: typeof tx) => unknown, options: { isolationLevel: string }) => {
+    $transaction: async (
+      work: (transaction: typeof tx) => unknown,
+      options: { isolationLevel: string },
+    ) => {
       assert.equal(options.isolationLevel, 'Serializable');
       transactions++;
       return work(tx);

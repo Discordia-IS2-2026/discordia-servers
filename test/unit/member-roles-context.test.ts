@@ -74,7 +74,7 @@ const fixture = (
     },
   };
   const service = new RolesService({
-    transaction: async <T>(work: (tx: typeof tx) => Promise<T>) => work(tx),
+    transaction: async <T>(work: (transaction: typeof tx) => Promise<T>) => work(tx),
   } as unknown as RolesRepository);
   return {
     service,

@@ -139,6 +139,10 @@ test('role member response uses one extra row for nextCursor and a total indepen
     result.data.map((row) => row.membershipId),
     rows.slice(0, 2).map((row) => row.id),
   );
-  assert.equal(result.data[0].joinedAt, joinedAt.toISOString());
-  assert.equal(result.nextCursor, encodeMembershipCursor(rows[1]));
+  const firstMember = result.data[0];
+  const lastPageRow = rows[1];
+  assert.ok(firstMember);
+  assert.ok(lastPageRow);
+  assert.equal(firstMember.joinedAt, joinedAt.toISOString());
+  assert.equal(result.nextCursor, encodeMembershipCursor(lastPageRow));
 });

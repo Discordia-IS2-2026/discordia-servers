@@ -42,7 +42,10 @@ test('role creation HTTP contract', async (t) => {
     outboxEvent: { createMany: async () => assert.fail('role creation must not emit events') },
   };
   const db = {
-    $transaction: async (work: (tx: typeof tx) => unknown, options: { isolationLevel: string }) => {
+    $transaction: async (
+      work: (transaction: typeof tx) => unknown,
+      options: { isolationLevel: string },
+    ) => {
       assert.equal(options.isolationLevel, 'Serializable');
       transactions++;
       return work(tx);

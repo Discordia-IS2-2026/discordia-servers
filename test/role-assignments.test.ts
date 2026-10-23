@@ -51,7 +51,10 @@ test('membership role assignment HTTP contract', async (t) => {
     outboxEvent: { createMany: async () => assert.fail('no events for role assignment') },
   };
   const db = {
-    $transaction: async (work: (tx: typeof tx) => unknown, options: { isolationLevel: string }) => {
+    $transaction: async (
+      work: (transaction: typeof tx) => unknown,
+      options: { isolationLevel: string },
+    ) => {
       transactions++;
       assert.equal(options.isolationLevel, 'Serializable');
       if (failure) throw new Error('private persistence details');

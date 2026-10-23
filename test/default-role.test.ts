@@ -40,7 +40,7 @@ test('PUT default-role HTTP contract, owner-only access and administrative read'
     membership: { findUnique: async () => null },
   };
   const app = createApp({
-    $transaction: async (work: (tx: typeof tx) => unknown) => work(tx),
+    $transaction: async (work: (transaction: typeof tx) => unknown) => work(tx),
   } as unknown as PrismaClient).listen(0, '127.0.0.1');
   await once(app, 'listening');
   t.after(

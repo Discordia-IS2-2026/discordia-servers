@@ -47,7 +47,10 @@ const fixture = (failure?: 'server' | 'membership' | 'channels' | 'outbox') => {
   const repository = {
     listForUser: async () => [],
     transaction: async <T>(
-      work: (repository: typeof transactionRepository, outbox: typeof outbox) => Promise<T>,
+      work: (
+        repository: typeof transactionRepository,
+        eventRepository: typeof outbox,
+      ) => Promise<T>,
     ) => {
       calls.push('transaction');
       return work(transactionRepository, outbox);

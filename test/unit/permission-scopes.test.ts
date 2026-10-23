@@ -125,7 +125,9 @@ test('Roles and Channels administration require a real membership and an assigne
         override = null;
       },
     };
-    const repository = { transaction: async (work: (tx: typeof tx) => unknown) => work(tx) };
+    const repository = {
+      transaction: async (work: (transaction: typeof tx) => unknown) => work(tx),
+    };
     const channels = new ChannelsService(repository as unknown as ChannelsRepository);
     const roles = new RolesService(repository as unknown as RolesRepository);
     const actions = [

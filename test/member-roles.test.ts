@@ -68,7 +68,10 @@ test('member roles HTTP contract uses authenticated identity, private reads and 
     },
   };
   const app = createApp({
-    $transaction: async (work: (tx: typeof tx) => unknown, options: { isolationLevel: string }) => {
+    $transaction: async (
+      work: (transaction: typeof tx) => unknown,
+      options: { isolationLevel: string },
+    ) => {
       transactions++;
       assert.equal(options.isolationLevel, 'Serializable');
       return work(tx);

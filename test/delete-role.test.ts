@@ -38,7 +38,10 @@ test('DELETE role HTTP contract uses 204, stable conflicts and existing Problem 
     channel: { findMany: async () => [] },
   };
   const app = createApp({
-    $transaction: async (work: (tx: typeof tx) => unknown, options: { isolationLevel: string }) => {
+    $transaction: async (
+      work: (transaction: typeof tx) => unknown,
+      options: { isolationLevel: string },
+    ) => {
       assert.equal(options.isolationLevel, 'Serializable');
       return work(tx);
     },

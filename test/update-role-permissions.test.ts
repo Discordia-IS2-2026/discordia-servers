@@ -69,7 +69,10 @@ test('PUT role permissions HTTP contract', async (t) => {
     outboxEvent: { createMany: async () => assert.fail('no outbox for role permissions') },
   };
   const db = {
-    $transaction: async (work: (tx: typeof tx) => unknown, options: { isolationLevel: string }) => {
+    $transaction: async (
+      work: (transaction: typeof tx) => unknown,
+      options: { isolationLevel: string },
+    ) => {
       transactions++;
       assert.equal(options.isolationLevel, 'Serializable');
       return work(tx);

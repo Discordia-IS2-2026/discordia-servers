@@ -79,7 +79,10 @@ test('channel permissions HTTP contract', async (t) => {
     },
   };
   const db = {
-    $transaction: async (work: (tx: typeof tx) => unknown, options: { isolationLevel: string }) => {
+    $transaction: async (
+      work: (transaction: typeof tx) => unknown,
+      options: { isolationLevel: string },
+    ) => {
       transactions++;
       assert.equal(options.isolationLevel, 'Serializable');
       return work(tx);
