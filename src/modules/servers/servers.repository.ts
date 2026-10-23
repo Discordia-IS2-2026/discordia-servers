@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
 import { serializableTransaction } from '../../infra/database/transaction.js';
 import type { OutboxEventRepository } from '../outbox/outbox-event.repository.js';
 import { PrismaOutboxEventRepository } from '../outbox/prisma-outbox-event.repository.js';
+import { pruneDeletedServerEvents } from '../outbox/prune-deleted-server-events.js';
 
 export interface DefaultChannelData {
   name: string;
@@ -20,14 +21,15 @@ export class ServersTransactionRepository {
   async deleteServer(serverId: string) {
     await this.tx.channel.deleteMany({ where: { serverId } });
     await this.tx.category.deleteMany({ where: { serverId } });
-    // Memberships and invitations cascade through their foreign keys.
+    // Memberships, invitations, bans, ownership transfers and suspensions cascade
+    // through their foreign keys.
     await this.tx.server.delete({ where: { id: serverId } });
   }
 
   listChannels(serverId: string) {
     return this.tx.channel.findMany({
       where: { serverId },
-      select: { id: true },
+      select: { id: true, createdAt: true },
       orderBy: { id: 'asc' },
     });
   }
@@ -61,6 +63,7 @@ export class ServersRepository {
             name: true,
             iconUrl: true,
             ownerId: true,
+            suspendedAt: true,
           },
         },
       },
@@ -73,5 +76,9 @@ export class ServersRepository {
     return serializableTransaction(this.db, (tx) =>
       work(new ServersTransactionRepository(tx), new PrismaOutboxEventRepository(tx)),
     );
+  }
+
+  pruneDeletedServerEvents(serverId: string): Promise<void> {
+    return pruneDeletedServerEvents(this.db, serverId);
   }
 }

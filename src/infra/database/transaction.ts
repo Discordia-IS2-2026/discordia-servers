@@ -6,6 +6,18 @@ const MAX_ATTEMPTS = 8;
 const isWriteConflict = (error: unknown): boolean => {
   if (typeof error !== 'object' || error === null) return false;
   if ('code' in error && error.code === 'P2034') return true;
+  // Raw SQL wraps PostgreSQL serialization/deadlock failures as P2010, not P2034.
+  if (
+    'code' in error &&
+    error.code === 'P2010' &&
+    'meta' in error &&
+    typeof error.meta === 'object' &&
+    error.meta !== null
+  ) {
+    const meta = error.meta;
+    if ('code' in meta && (meta.code === '40001' || meta.code === '40P01')) return true;
+    if ('driverAdapterError' in meta) return isWriteConflict(meta.driverAdapterError);
+  }
   // The pg adapter can expose a commit conflict before Prisma wraps it as P2034.
   if (!('name' in error) || error.name !== 'DriverAdapterError' || !('cause' in error))
     return false;

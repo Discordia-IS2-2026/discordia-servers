@@ -10,7 +10,7 @@ export class MembershipsTransactionRepository {
   findServer(serverId: string) {
     return this.tx.server.findUnique({
       where: { id: serverId },
-      select: { id: true, ownerId: true },
+      select: { id: true, ownerId: true, suspendedAt: true },
     });
   }
 
@@ -39,7 +39,7 @@ export class MembershipsRepository {
   findServer(serverId: string) {
     return this.db.server.findUnique({
       where: { id: serverId },
-      select: { id: true, ownerId: true },
+      select: { id: true, ownerId: true, defaultPermissions: true, suspendedAt: true },
     });
   }
 
@@ -47,6 +47,35 @@ export class MembershipsRepository {
     return this.db.membership.findUnique({
       where: { serverId_userId: { serverId, userId } },
       select: { id: true, serverId: true, userId: true },
+    });
+  }
+
+  /** Membresía con los roles del miembro (para los permisos base del actor). */
+  findMembershipWithRoles(serverId: string, userId: string) {
+    return this.db.membership.findUnique({
+      where: { serverId_userId: { serverId, userId } },
+      include: {
+        roles: {
+          where: { role: { serverId } },
+          include: { role: { select: { id: true, permissions: true } } },
+        },
+      },
+    });
+  }
+
+  /** `roleIds` que existen dentro del servidor (los ajenos se descartan). */
+  listRoleIds(serverId: string, roleIds: string[]) {
+    return this.db.role.findMany({
+      where: { serverId, id: { in: roleIds } },
+      select: { id: true },
+    });
+  }
+
+  /** Miembros del servidor que tienen al menos uno de esos roles. */
+  listUserIdsByRoleIds(serverId: string, roleIds: string[]) {
+    return this.db.membership.findMany({
+      where: { serverId, roles: { some: { roleId: { in: roleIds } } } },
+      select: { userId: true },
     });
   }
 
@@ -66,6 +95,23 @@ export class MembershipsRepository {
       orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
       take: input.limit + 1,
       select: { id: true, userId: true, joinedAt: true },
+    });
+  }
+
+  /** Todos los userIds miembros del servidor (expansión de `@everyone`, CA3). */
+  listAllMemberIds(serverId: string) {
+    return this.db.membership.findMany({
+      where: { serverId },
+      select: { userId: true },
+      orderBy: { userId: 'asc' },
+    });
+  }
+
+  /** Ids de `userIds` que son miembros del servidor (intersección, sin paginar). */
+  listMemberIds(serverId: string, userIds: string[]) {
+    return this.db.membership.findMany({
+      where: { serverId, userId: { in: userIds } },
+      select: { userId: true },
     });
   }
 

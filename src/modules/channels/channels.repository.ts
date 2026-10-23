@@ -25,8 +25,101 @@ export class ChannelsTransactionRepository {
     return this.tx.channel.findUnique({ where: { id: channelId } });
   }
 
+  findRole(roleId: string) {
+    return this.tx.role.findUnique({ where: { id: roleId } });
+  }
+
+  findRoles(serverId: string, roleIds: readonly string[]) {
+    return this.tx.role.findMany({
+      where: { serverId, id: { in: [...roleIds] } },
+      select: { id: true },
+    });
+  }
+
+  advancePermissionsVersion(channelId: string, expectedVersion: number) {
+    return this.tx.channel.updateMany({
+      where: { id: channelId, permissionsVersion: expectedVersion },
+      data: { permissionsVersion: { increment: 1 } },
+    });
+  }
+
+  listRolesWithChannelPermissions(serverId: string, channelId: string) {
+    return this.tx.role.findMany({
+      where: { serverId },
+      orderBy: [{ position: 'desc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        name: true,
+        position: true,
+        channelPermissions: { where: { serverId, channelId }, select: { allow: true, deny: true } },
+      },
+    });
+  }
+
+  async findChannelRolePermissions(
+    channelId: string,
+    serverId: string,
+    roleIds: readonly string[],
+  ) {
+    const overrides = await this.tx.channelRolePermission.findMany({
+      where: { channelId, serverId, roleId: { in: [...roleIds] } },
+      select: { roleId: true, allow: true, deny: true, role: { select: { position: true } } },
+    });
+    return overrides.map(({ role, ...override }) => ({ ...override, position: role.position }));
+  }
+
+  findRolePermissionOverride(channelId: string, roleId: string) {
+    return this.tx.channelRolePermission.findUnique({
+      where: { channelId_roleId: { channelId, roleId } },
+    });
+  }
+
+  async findServerChannelRolePermissions(serverId: string, roleIds: readonly string[]) {
+    const overrides = await this.tx.channelRolePermission.findMany({
+      where: { serverId, roleId: { in: [...roleIds] } },
+      select: {
+        channelId: true,
+        roleId: true,
+        allow: true,
+        deny: true,
+        role: { select: { position: true } },
+      },
+    });
+    return overrides.map(({ role, ...override }) => ({ ...override, position: role.position }));
+  }
+
+  putRolePermissionOverride(
+    channelId: string,
+    roleId: string,
+    serverId: string,
+    input: { allow: string[]; deny: string[] },
+    channelType: 'TEXT' | 'VOICE',
+  ) {
+    return this.tx.channelRolePermission.upsert({
+      where: { channelId_roleId: { channelId, roleId } },
+      create: { channelId, roleId, serverId, channelType, ...input },
+      update: input,
+    });
+  }
+
+  deleteRolePermissionOverride(channelId: string, roleId: string) {
+    return this.tx.channelRolePermission.deleteMany({ where: { channelId, roleId } });
+  }
+
   findMembership(serverId: string, userId: string) {
     return this.tx.membership.findUnique({ where: { serverId_userId: { serverId, userId } } });
+  }
+
+  findMembershipWithRoles(serverId: string, userId: string) {
+    return this.tx.membership.findUnique({
+      where: { serverId_userId: { serverId, userId } },
+      include: {
+        roles: {
+          where: { role: { serverId } },
+          include: { role: { select: { id: true, permissions: true } } },
+        },
+      },
+    });
   }
 
   list(serverId: string) {
@@ -71,6 +164,13 @@ export class ChannelsTransactionRepository {
     return this.tx.channel.updateMany({
       where: { ...group, position: { gte: position } },
       data: { position: { increment: 1 } },
+    });
+  }
+
+  shiftRange(group: ChannelGroup, from: number, to: number) {
+    return this.tx.channel.updateMany({
+      where: { ...group, position: from < to ? { gt: from, lte: to } : { gte: to, lt: from } },
+      data: { position: { increment: from < to ? -1 : 1 } },
     });
   }
 

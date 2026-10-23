@@ -71,7 +71,37 @@ implementan notificaciones en tiempo real ni pantallas web/mobile aquí.
 
 La consulta requiere `X-User-Id`. El propietario y los miembros actuales
 del servidor pueden consultar todos sus canales. Solo el propietario puede
-crearlos; todavía no existen roles ni restricciones de visibilidad por canal.
+crearlos. Este listado mantiene la regla de pertenencia y no filtra por roles.
+El endpoint interno check-membership sí calcula permisos reales desde roles:
+allowed exige VIEW_CHANNEL. Miembros sin roles heredan Server.defaultPermissions;
+sin Membership y sin ser owner se recibe permissions=[] y allowed=false.
+Check-membership aplica después overrides por Role+Channel:
+para cada permiso gana la primera regla explícita del rol de mayor position;
+INHERIT continúa con roles inferiores y sin regla se conserva la base.
+Esto reemplaza ALLOW-siempre-gana. Owner y
+ADMINISTRATOR mediante rol asignado hacen bypass. Defaults nunca otorgan
+autoridad administrativa. No hay overrides por categoría o usuario.
+MANAGE_ROLES y CREATE_INVITES son exclusivamente capacidades de servidor: no
+admiten overrides. MANAGE_ROLES no autoriza administrar permisos de canales ni
+da bypass; el bypass sigue siendo exclusivo de owner y ADMINISTRATOR por roles.
+
+GET/PUT/DELETE `/servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}`
+permiten consultar, reemplazar y resetear esos overrides con autoridad owner o
+ADMINISTRATOR base. El PUT recibe `{ allow: [...], deny: [...] }`, con arrays
+del catálogo, sin intersección y duplicados normalizados. Ausencia es INHERIT;
+TEXT admite VIEW_CHANNEL/SEND_MESSAGES/MENTION_ROLES/MENTION_EVERYONE; VOICE
+admite VIEW_CHANNEL/CONNECT_VOICE. ADMINISTRATOR se rechaza en todos los
+overrides y en Server.defaultPermissions. Incompatibles nuevos: 400 Problem
+Details, sin conversión. Role.permissions conserva todo el catálogo.
+no se crean filas al crear canales. Ver [servers-api.md](servers-api.md#channel-permissions-por-rol).
+
+`GET /servers/{serverId}/channels/{channelId}/permissions` lista todos los roles
+con allow/deny/configured, nombre y posición, channelType y availablePermissions.
+Solo owner o administrador por rol de Membership real; orden position DESC/id
+ASC. No escribe datos ni expone el tipo redundante de la tabla por cada rol.
+La migración histórica elimina ADMINISTRATOR, conserva menciones en TEXT y las
+quita en VOICE; convierte SEND_MESSAGES/CONNECT_VOICE solo si el compatible no
+existe en ninguna lista. FK compuesta con tipo y CHECKs protegen SQL directo.
 Un canal creado queda disponible en la siguiente consulta, sin suscripción
 ni actualización automática. Las respuestas usan `Cache-Control: private, no-store`.
 
@@ -118,9 +148,10 @@ de mensajes, índices y reacciones debe completarse en ese servicio.
 
 `PATCH /servers/{serverId}/channels/{channelId}`
 
-Requiere `X-User-Id` y `Content-Type: application/json`. Por ahora, como no
-existen roles, únicamente el propietario del servidor puede editar canales.
-Los demás usuarios reciben `403`; no se confía en permisos enviados en el cuerpo.
+Requiere `X-User-Id` y `Content-Type: application/json`. Puede editar el owner
+o un miembro real con `ADMINISTRATOR` concedido por un rol asignado. Defaults,
+overrides de canal y `MANAGE_ROLES` por sí solos no conceden esta autoridad. Los
+demás usuarios reciben `403`; no se confía en permisos enviados en el cuerpo.
 
 ```json
 { "name": "anuncios", "topic": "Novedades del servidor" }
@@ -246,6 +277,11 @@ un detalle genérico; la causa real queda únicamente en los logs del servicio.
 - una categoría puede contener canales de texto y de voz.
 
 ## Consistencia y concurrencia
+
+Los overrides tienen versión por canal y guardado atómico mediante
+`PUT /servers/{serverId}/channels/{channelId}/permissions/batch`.
+Ver [contrato, no-op, reset y conflictos optimistas](channel-permissions-batch.md)
+y [ADR-0005](../adr/ADR-0005-channel-permissions-version.md).
 
 - un nombre duplicado no debe crear un canal ni modificar posiciones;
 - insertar un canal en una posición debe desplazar únicamente los canales del mismo servidor y categoría;

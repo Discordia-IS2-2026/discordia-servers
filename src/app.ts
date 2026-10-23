@@ -1,12 +1,14 @@
 import http from 'node:http';
 
 import { serveDocs } from './docs/routes.js';
-import { MethodNotAllowedError, NotFoundError } from './http/errors.js';
+import { MethodNotAllowedError, NotFoundError, UnauthorizedError } from './http/errors.js';
 import { sendJson } from './http/json.js';
 import { requestPathname } from './http/problem-details.js';
+import { createStaffAuthenticator, type SessionRevocationCheck } from './http/staff-auth.js';
 import { withHttpHandling } from './http/request-handler.js';
 import { prisma } from './infra/database/prisma.js';
 import { loggerFor } from './logging/logger.js';
+import { createBansController, type BansDependencies } from './modules/bans/index.js';
 import { createChannelsController } from './modules/channels/index.js';
 import { createCategoriesController } from './modules/categories/index.js';
 import {
@@ -15,13 +17,20 @@ import {
 } from './modules/invitations/index.js';
 import { createServersController } from './modules/servers/index.js';
 import { createOwnershipController } from './modules/ownership/index.js';
+import { createStaffController } from './modules/staff/index.js';
 import { createMembershipsController } from './modules/memberships/index.js';
+import { createRolesController } from './modules/roles/index.js';
+import { config } from './config/index.js';
+import { issueSubscription, type RevocationCheck } from './realtime/protocol.js';
 
 const logger = loggerFor('http');
 
 export const createApp = (
   db = prisma,
   invitationDependencies: InvitationsDependencies = {},
+  banDependencies: BansDependencies = {},
+  realtimeDependencies: { secret?: string; isRevoked?: RevocationCheck } = {},
+  staffDependencies: { secret?: string; isSessionRevoked?: SessionRevocationCheck } = {},
 ): http.Server => {
   const channelsController = createChannelsController(db);
   const categoriesController = createCategoriesController(db);
@@ -29,15 +38,196 @@ export const createApp = (
   const serversController = createServersController(db);
   const ownershipController = createOwnershipController(db);
   const membershipsController = createMembershipsController(db);
+  const rolesController = createRolesController(db);
+  const bansController = createBansController(db, banDependencies);
+  const staffController = createStaffController(
+    db,
+    createStaffAuthenticator(
+      staffDependencies.secret ?? config.jwtSecret,
+      staffDependencies.isSessionRevoked ?? (async () => false),
+    ),
+  );
 
   return http.createServer(
     withHttpHandling(async (req, res) => {
       const pathname = requestPathname(req);
       if (await serveDocs(req, res, pathname)) return;
 
+      // Token entre servicios: si INTERNAL_SERVICE_TOKEN está definido,
+      // las rutas /internal/* exigen el header x-internal-token. Si no se define,
+      // el comportamiento es el de siempre (red interna, docker-compose).
+      const internalToken = process.env.INTERNAL_SERVICE_TOKEN;
+      if (
+        internalToken &&
+        pathname.startsWith('/internal/') &&
+        req.headers['x-internal-token'] !== internalToken
+      ) {
+        throw new UnauthorizedError('a valid x-internal-token is required');
+      }
+
+      const realtimeRoute = /^\/servers\/([^/]+)\/realtime\/?$/.exec(pathname);
+      if (realtimeRoute) {
+        if (req.method !== 'GET') throw new MethodNotAllowedError(['GET']);
+        const authorization = req.headers.authorization;
+        res.setHeader('cache-control', 'no-store');
+        sendJson(
+          res,
+          200,
+          await issueSubscription(
+            db,
+            realtimeDependencies.secret ?? config.jwtSecret,
+            realtimeRoute[1]!,
+            authorization?.startsWith('Bearer ') ? authorization.slice(7) : '',
+            realtimeDependencies.isRevoked,
+          ),
+        );
+        return;
+      }
+
+      const memberRolesRoute = /^\/servers\/([^/]+)\/members\/([^/]+)\/roles\/?$/.exec(pathname);
+      if (memberRolesRoute) {
+        await rolesController.memberRoles(req, res, memberRolesRoute[1], memberRolesRoute[2]);
+        return;
+      }
+
+      const membershipRoleRoute = /^\/servers\/([^/]+)\/members\/([^/]+)\/roles\/([^/]+)\/?$/.exec(
+        pathname,
+      );
+      if (membershipRoleRoute) {
+        await rolesController.membershipRole(
+          req,
+          res,
+          membershipRoleRoute[1],
+          membershipRoleRoute[2],
+          membershipRoleRoute[3],
+        );
+        return;
+      }
+
+      const roleManagementContextRoute = /^\/servers\/([^/]+)\/roles\/management-context\/?$/.exec(
+        pathname,
+      );
+      if (roleManagementContextRoute) {
+        await rolesController.managementContext(req, res, roleManagementContextRoute[1]);
+        return;
+      }
+
+      const defaultRoleRoute = /^\/servers\/([^/]+)\/default-role\/?$/.exec(pathname);
+      if (defaultRoleRoute) {
+        await rolesController.defaultRole(req, res, defaultRoleRoute[1]);
+        return;
+      }
+
+      const roleOrderRoute = /^\/servers\/([^/]+)\/roles\/order\/?$/.exec(pathname);
+      if (roleOrderRoute) {
+        await rolesController.reorder(req, res, roleOrderRoute[1]);
+        return;
+      }
+
+      const roleMembersRoute = /^\/servers\/([^/]+)\/roles\/([^/]+)\/members\/?$/.exec(pathname);
+      if (roleMembersRoute) {
+        await rolesController.listMembers(req, res, roleMembersRoute[1], roleMembersRoute[2]);
+        return;
+      }
+
+      const rolePermissionsRoute = /^\/servers\/([^/]+)\/roles\/([^/]+)\/permissions\/?$/.exec(
+        pathname,
+      );
+      if (rolePermissionsRoute) {
+        await rolesController.updatePermissions(
+          req,
+          res,
+          rolePermissionsRoute[1],
+          rolePermissionsRoute[2],
+        );
+        return;
+      }
+
+      const serverPermissionsRoute = /^\/servers\/([^/]+)\/permissions\/?$/.exec(pathname);
+      if (serverPermissionsRoute) {
+        await rolesController.defaultPermissions(req, res, serverPermissionsRoute[1]);
+        return;
+      }
+
+      const roleRoute = /^\/servers\/([^/]+)\/roles\/([^/]+)\/?$/.exec(pathname);
+      if (roleRoute) {
+        await rolesController.delete(req, res, roleRoute[1], roleRoute[2]);
+        return;
+      }
+
+      const rolesRoute = /^\/servers\/([^/]+)\/roles\/?$/.exec(pathname);
+      if (rolesRoute) {
+        if (req.method === 'GET') await rolesController.list(req, res, rolesRoute[1]);
+        else await rolesController.create(req, res, rolesRoute[1]);
+        return;
+      }
+
+      const channelPermissionsRoute =
+        /^\/servers\/([^/]+)\/channels\/([^/]+)\/permissions\/?$/.exec(pathname);
+      const channelPermissionsBatchRoute =
+        /^\/servers\/([^/]+)\/channels\/([^/]+)\/permissions\/batch\/?$/.exec(pathname);
+      if (channelPermissionsBatchRoute) {
+        await channelsController.batchRolePermissions(
+          req,
+          res,
+          channelPermissionsBatchRoute[1],
+          channelPermissionsBatchRoute[2],
+        );
+        return;
+      }
+      if (channelPermissionsRoute) {
+        await channelsController.listRolePermissions(
+          req,
+          res,
+          channelPermissionsRoute[1],
+          channelPermissionsRoute[2],
+        );
+        return;
+      }
+
+      const channelRolePermissionsRoute =
+        /^\/servers\/([^/]+)\/channels\/([^/]+)\/permissions\/roles\/([^/]+)\/?$/.exec(pathname);
+      if (channelRolePermissionsRoute) {
+        await channelsController.rolePermissions(
+          req,
+          res,
+          channelRolePermissionsRoute[1],
+          channelRolePermissionsRoute[2],
+          channelRolePermissionsRoute[3],
+        );
+        return;
+      }
+
       const membershipRoute = /^\/internal\/channels\/([^/]+)\/membership\/?$/.exec(pathname);
       if (membershipRoute) {
         await channelsController.checkMembership(req, res, membershipRoute[1]);
+        return;
+      }
+
+      const resolveMentionsRoute = /^\/internal\/servers\/([^/]+)\/mentions\/?$/.exec(pathname);
+      if (resolveMentionsRoute) {
+        await membershipsController.resolveMentions(req, res, resolveMentionsRoute[1]);
+        return;
+      }
+
+      if (/^\/staff\/servers\/?$/.test(pathname)) {
+        await staffController.listServers(req, res);
+        return;
+      }
+
+      const staffServerActionRoute =
+        /^\/staff\/servers\/([^/]+)\/(suspend|reactivate|suspensions)\/?$/.exec(pathname);
+      if (staffServerActionRoute) {
+        const [, serverId, action] = staffServerActionRoute;
+        if (action === 'suspend') await staffController.suspend(req, res, serverId);
+        else if (action === 'reactivate') await staffController.reactivate(req, res, serverId);
+        else await staffController.listSuspensions(req, res, serverId);
+        return;
+      }
+
+      const staffServerRoute = /^\/staff\/servers\/([^/]+)\/?$/.exec(pathname);
+      if (staffServerRoute) {
+        await staffController.deleteServer(req, res, staffServerRoute[1]);
         return;
       }
 
@@ -60,6 +250,19 @@ export const createApp = (
       const serverMembersRoute = /^\/servers\/([^/]+)\/members\/?$/.exec(pathname);
       if (serverMembersRoute) {
         await membershipsController.list(req, res, serverMembersRoute[1]);
+        return;
+      }
+
+      const serverBanRoute = /^\/servers\/([^/]+)\/bans\/([^/]+)\/?$/.exec(pathname);
+      if (serverBanRoute) {
+        await bansController.revoke(req, res, serverBanRoute[1], serverBanRoute[2]);
+        return;
+      }
+
+      const serverBansRoute = /^\/servers\/([^/]+)\/bans\/?$/.exec(pathname);
+      if (serverBansRoute) {
+        if (req.method === 'GET') await bansController.list(req, res, serverBansRoute[1]);
+        else await bansController.create(req, res, serverBansRoute[1]);
         return;
       }
 
@@ -108,6 +311,11 @@ export const createApp = (
         return;
       }
 
+      const categoryDetailRoute = /^\/servers\/([^/]+)\/categories\/([^/]+)\/?$/.exec(pathname);
+      if (categoryDetailRoute) {
+        await categoriesController.update(req, res, categoryDetailRoute[1], categoryDetailRoute[2]);
+        return;
+      }
       const categoryRoute = /^\/servers\/([^/]+)\/categories\/?$/.exec(pathname);
       if (categoryRoute) {
         if (req.method === 'GET') await categoriesController.list(req, res, categoryRoute[1]);

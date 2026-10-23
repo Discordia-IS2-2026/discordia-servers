@@ -47,7 +47,10 @@ const fixture = (failure?: 'server' | 'membership' | 'channels' | 'outbox') => {
   const repository = {
     listForUser: async () => [],
     transaction: async <T>(
-      work: (repository: typeof transactionRepository, outbox: typeof outbox) => Promise<T>,
+      work: (
+        repository: typeof transactionRepository,
+        eventRepository: typeof outbox,
+      ) => Promise<T>,
     ) => {
       calls.push('transaction');
       return work(transactionRepository, outbox);
@@ -69,6 +72,7 @@ test('ServersService returns only the persisted server projection', async () => 
             name: 'Engineering',
             iconUrl: null,
             ownerId,
+            suspendedAt: null,
           },
         },
         {
@@ -77,6 +81,7 @@ test('ServersService returns only the persisted server projection', async () => 
             name: 'Community',
             iconUrl: 'https://media.discordia.test/community.png',
             ownerId: '22222222-2222-4222-8222-999999999999',
+            suspendedAt: new Date('2026-10-16T12:00:00.000Z'),
           },
         },
       ];
@@ -85,12 +90,13 @@ test('ServersService returns only the persisted server projection', async () => 
 
   assert.deepEqual(await new ServersService(repository).listForUser(ownerId), {
     data: [
-      { id: serverId, name: 'Engineering', iconUrl: null, ownerId },
+      { id: serverId, name: 'Engineering', iconUrl: null, ownerId, status: 'active' },
       {
         id: '11111111-1111-4111-8111-222222222222',
         name: 'Community',
         iconUrl: 'https://media.discordia.test/community.png',
         ownerId: '22222222-2222-4222-8222-999999999999',
+        status: 'suspended',
       },
     ],
   });

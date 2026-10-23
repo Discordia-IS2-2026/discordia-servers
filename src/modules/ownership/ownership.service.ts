@@ -6,6 +6,7 @@ import {
   NotFoundError,
 } from '../../http/errors.js';
 import type { OwnershipTransferredEvent } from '../outbox/domain-event.js';
+import { assertServerNotSuspended } from '../servers/server-suspension.js';
 import type { CreateOwnershipTransferDto } from './dtos/create-ownership-transfer.dto.js';
 import {
   toOwnershipTransferResponse,
@@ -47,6 +48,7 @@ export class OwnershipService {
     if (server.ownerId !== ownerId) {
       throw new ForbiddenError('only the server owner can transfer ownership');
     }
+    assertServerNotSuspended(server);
     if (recipientId === ownerId) {
       throw new BadRequestError('recipientId must be different from the current owner');
     }
@@ -121,17 +123,19 @@ export class OwnershipService {
         throw new ForbiddenError('only the intended recipient can accept the transfer');
       }
 
+      // Durante la suspensión la transferencia queda PENDING, para retomarla al reactivar.
+      const server = await repository.findServer(serverId);
+      if (!server) {
+        throw new NotFoundError('server not found');
+      }
+      assertServerNotSuspended(server);
+
       if (transfer.status === 'ACCEPTED') {
         return toOwnershipTransferResponse(transfer);
       }
 
       if (transfer.status === 'REJECTED' || transfer.status === 'CANCELLED') {
         throw new ConflictError('ownership transfer is no longer pending');
-      }
-
-      const server = await repository.findServer(serverId);
-      if (!server) {
-        throw new NotFoundError('server not found');
       }
 
       if (server.ownerId !== transfer.fromOwnerId) {
@@ -181,6 +185,12 @@ export class OwnershipService {
         throw new ForbiddenError('only the intended recipient can reject the transfer');
       }
 
+      const server = await repository.findServer(serverId);
+      if (!server) {
+        throw new NotFoundError('server not found');
+      }
+      assertServerNotSuspended(server);
+
       if (transfer.status === 'REJECTED') {
         return toOwnershipTransferResponse(transfer);
       }
@@ -217,6 +227,7 @@ export class OwnershipService {
       if (!isAuthorized) {
         throw new ForbiddenError('only the server owner who initiated the transfer can cancel it');
       }
+      assertServerNotSuspended(server);
 
       if (transfer.status === 'CANCELLED') {
         return toOwnershipTransferResponse(transfer);

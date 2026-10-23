@@ -7,6 +7,25 @@ import type { CreateInvitationDto } from './dtos/create-invitation.dto.js';
 export class InvitationsTransactionRepository {
   constructor(private readonly tx: Prisma.TransactionClient) {}
 
+  findInviteAuthority(serverId: string, userId: string) {
+    return this.tx.server.findUnique({
+      where: { id: serverId },
+      select: {
+        ownerId: true,
+        defaultPermissions: true,
+        memberships: {
+          where: { userId },
+          select: {
+            roles: {
+              where: { role: { serverId } },
+              select: { role: { select: { permissions: true } } },
+            },
+          },
+        },
+      },
+    });
+  }
+
   create(serverId: string, createdBy: string, code: string, input: CreateInvitationDto) {
     return this.tx.invitation.create({
       data: {
@@ -32,12 +51,32 @@ export class InvitationsTransactionRepository {
     return this.tx.invitation.findFirst({ where: { id, serverId } });
   }
 
+  async findServer(serverId: string) {
+    // FOR SHARE (not KEY SHARE) conflicts with an UPDATE of defaultRoleId.
+    // Concurrent joins may share the lock; changing the default waits for commit.
+    const rows = await this.tx.$queryRaw<
+      {
+        id: string;
+        suspendedAt: Date | null;
+        defaultRoleId: string | null;
+      }[]
+    >`SELECT id, "suspendedAt", "defaultRoleId" FROM "Server" WHERE id = ${serverId} FOR SHARE`;
+    return rows[0] ?? null;
+  }
+
   findByCode(code: string) {
     return this.tx.invitation.findUnique({ where: { code } });
   }
 
   findMembership(serverId: string, userId: string) {
     return this.tx.membership.findUnique({ where: { serverId_userId: { serverId, userId } } });
+  }
+
+  findBan(serverId: string, userId: string) {
+    return this.tx.serverBan.findUnique({
+      where: { serverId_userId: { serverId, userId } },
+      select: { id: true },
+    });
   }
 
   async createMembershipIfAbsent(serverId: string, userId: string) {
@@ -58,6 +97,13 @@ export class InvitationsTransactionRepository {
       data: { uses: { increment: 1 } },
     });
   }
+
+  assignDefaultRole(membershipId: string, roleId: string) {
+    return this.tx.membershipRole.createMany({
+      data: [{ membershipId, roleId }],
+      skipDuplicates: true,
+    });
+  }
 }
 
 export class InvitationsRepository {
@@ -76,16 +122,18 @@ export class InvitationsRepository {
             id: true,
             name: true,
             iconUrl: true,
+            suspendedAt: true,
           },
         },
       },
     });
   }
 
-  async serverExists(serverId: string): Promise<boolean> {
-    return (
-      (await this.db.server.findUnique({ where: { id: serverId }, select: { id: true } })) !== null
-    );
+  findServer(serverId: string) {
+    return this.db.server.findUnique({
+      where: { id: serverId },
+      select: { id: true, suspendedAt: true },
+    });
   }
 
   transaction<T>(

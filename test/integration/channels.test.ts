@@ -6,6 +6,7 @@ import test from 'node:test';
 import { createApp } from '../../src/app.js';
 import { prisma } from '../../src/infra/database/prisma.js';
 import { assertProblemDetails } from '../helpers/problem-details.js';
+import { ALL_PERMISSIONS } from '../../src/modules/roles/permissions.js';
 
 // Explicitly run against DATABASE_URL; fixtures are isolated by random UUIDs.
 test('channel creation against PostgreSQL', async (t) => {
@@ -39,8 +40,13 @@ test('channel creation against PostgreSQL', async (t) => {
   });
   await prisma.server.createMany({
     data: [
-      { id: serverId, name: 'API integration fixture', ownerId },
-      { id: otherServerId, name: 'API integration fixture other', ownerId },
+      { id: serverId, name: 'API integration fixture', ownerId, defaultPermissions: [] },
+      {
+        id: otherServerId,
+        name: 'API integration fixture other',
+        ownerId,
+        defaultPermissions: [],
+      },
     ],
   });
   await prisma.category.createMany({
@@ -105,24 +111,37 @@ test('channel creation against PostgreSQL', async (t) => {
       const url = `${baseUrl}/servers/${serverId}/channels`;
       const response = await fetch(url, { headers });
       assert.equal(response.status, 200);
-      const rows = await response.json();
-      const checkMembership = async (id: string, user: string, allowed: boolean) => {
+      assert.deepEqual(await response.json(), [], 'membership alone does not grant VIEW_CHANNEL');
+      const ownerResponse = await fetch(url, { headers: { 'x-user-id': ownerId } });
+      const rows = await ownerResponse.json();
+      const checkMembership = async (
+        id: string,
+        user: string,
+        allowed: boolean,
+        channelServerId = serverId,
+      ) => {
         const result = await fetch(`${baseUrl}/internal/channels/${id}/membership?userId=${user}`);
         assert.equal(result.status, 200);
-        assert.deepEqual(await result.json(), { allowed });
+        const channel = await prisma.channel.findUniqueOrThrow({ where: { id } });
+        assert.deepEqual(await result.json(), {
+          allowed,
+          serverId: channelServerId,
+          channelType: channel.type,
+          permissions: user === ownerId ? [...ALL_PERMISSIONS] : [],
+        });
       };
       assert.deepEqual(
         rows.map((row: { type: string }) => row.type),
         ['TEXT', 'VOICE'],
       );
       for (const row of rows) {
-        await checkMembership(row.id, memberId, true);
+        await checkMembership(row.id, memberId, false);
         await checkMembership(row.id, ownerId, true);
         await checkMembership(row.id, randomUUID(), false);
       }
       assert.equal((await request({ name: 'forbidden', type: 'TEXT' }, memberId)).status, 403);
       const other = await prisma.channel.findFirstOrThrow({ where: { serverId: otherServerId } });
-      await checkMembership(other.id, memberId, false);
+      await checkMembership(other.id, memberId, false, otherServerId);
       await prisma.membership.delete({
         where: { serverId_userId: { serverId, userId: memberId } },
       });
@@ -295,6 +314,10 @@ test('channel creation against PostgreSQL', async (t) => {
       assert.equal(stored.topic, 'Shared topic');
       const memberId = randomUUID();
       await prisma.membership.create({ data: { serverId, userId: memberId } });
+      await prisma.server.update({
+        where: { id: serverId },
+        data: { defaultPermissions: ['VIEW_CHANNEL'] },
+      });
       const assertListedTopic = async (expected: string | null) => {
         for (const user of [ownerId, memberId]) {
           const response = await fetch(`${baseUrl}/servers/${serverId}/channels`, {
@@ -334,4 +357,46 @@ test('channel creation against PostgreSQL', async (t) => {
       );
     },
   );
+  await t.test('an assigned ADMINISTRATOR can edit and reorder channels', async () => {
+    const administratorId = randomUUID();
+    const membership = await prisma.membership.create({
+      data: { serverId, userId: administratorId },
+    });
+    const role = await prisma.role.create({
+      data: {
+        serverId,
+        name: 'Channel administrator',
+        position: 0,
+        permissions: ['ADMINISTRATOR'],
+      },
+    });
+    await prisma.membershipRole.create({ data: { membershipId: membership.id, roleId: role.id } });
+    const first = await create({ name: 'admin-reorder-first', type: 'TEXT' });
+    const second = await create({ name: 'admin-reorder-second', type: 'TEXT' });
+
+    const response = await fetch(`${baseUrl}/servers/${serverId}/channels/${second.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', 'x-user-id': administratorId },
+      body: JSON.stringify({
+        name: 'admin-edited',
+        topic: 'Managed by an administrator',
+        position: first.position,
+      }),
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(
+      (await group(null))
+        .filter((channel) => channel.id === first.id || channel.id === second.id)
+        .map((channel) => [channel.id, channel.position]),
+      [
+        [second.id, first.position],
+        [first.id, first.position + 1],
+      ],
+    );
+    assert.equal(
+      (await prisma.channel.findUniqueOrThrow({ where: { id: second.id } })).topic,
+      'Managed by an administrator',
+    );
+  });
 });

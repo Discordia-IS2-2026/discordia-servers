@@ -5,6 +5,7 @@ export interface ExpectedProblem {
   status: number;
   detail?: string;
   instance?: string;
+  code?: string;
 }
 
 export const assertProblemDetails = async (
@@ -14,7 +15,15 @@ export const assertProblemDetails = async (
   assert.equal(response.status, expected.status);
   assert.equal(response.headers.get('content-type'), 'application/problem+json');
   const body = (await response.json()) as Record<string, unknown>;
-  assert.deepEqual(Object.keys(body).sort(), ['detail', 'instance', 'status', 'title', 'type']);
+  assert.deepEqual(Object.keys(body).sort(), [
+    ...(expected.code ? ['code'] : []),
+    'detail',
+    'instance',
+    'status',
+    'title',
+    'type',
+  ]);
+  if (expected.code !== undefined) assert.equal(body.code, expected.code);
   assert.equal(body.type, 'about:blank');
   assert.equal(body.title, STATUS_CODES[expected.status]);
   assert.equal(body.status, expected.status);

@@ -8,18 +8,86 @@ datasource db {
 }
 
 model Server {
-  id        String   @id @default(uuid())
+  // Database UUID generation also works when id participates in defaultRole's optional FK.
+  id        String   @id @default(dbgenerated("(gen_random_uuid())::text"))
   name      String   @db.VarChar(100)
   iconUrl   String?
   ownerId   String
+  // Optional automatic assignment on future joins, separate from defaultPermissions.
+  defaultRoleId String?
+  defaultRole Role? @relation("ServerDefaultRole", fields: [defaultRoleId, id], references: [id, serverId], onDelete: NoAction, onUpdate: NoAction, map: "Server_defaultRoleId_id_fkey")
+  /**
+   * Permisos base de todo miembro, independientes del rol predeterminado.
+   * El owner/ADMINISTRATOR los edita con
+   * `PUT /servers/{serverId}/permissions`; quitarlos revoca esa capacidad a
+   * quien no la tenga además por un rol. Ver `DEFAULT_MEMBER_PERMISSIONS`.
+   */
+  defaultPermissions String[] @default(["VIEW_CHANNEL", "SEND_MESSAGES", "CONNECT_VOICE", "MENTION_ROLES"])
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  // Estado vigente: no nulo = suspendido. El detalle y el historial viven en ServerSuspension.
+  suspendedAt DateTime?
 
-  memberships Membership[]
-  invitations Invitation[]
-  channels    Channel[]
-  categories  Category[]
+  memberships        Membership[]
+  invitations        Invitation[]
+  channels           Channel[]
+  categories         Category[]
   ownershipTransfers OwnershipTransfer[]
+  roles              Role[] @relation("ServerRoles")
+  bans               ServerBan[]
+  suspensions        ServerSuspension[]
+}
+
+// Historial de suspensiones hechas por el staff. Una fila por suspensión; se
+// cierra (reactivatedAt) al levantarla. A lo sumo una abierta por servidor
+// (índice parcial en la migración).
+model ServerSuspension {
+  id            String    @id @default(uuid())
+  serverId      String
+  reason        String    @db.VarChar(512)
+  suspendedBy   String
+  suspendedAt   DateTime  @default(now())
+  reactivatedBy String?
+  reactivatedAt DateTime?
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@index([serverId, suspendedAt, id])
+}
+
+// Auditoría de los borrados hechos por el staff. Sin relación con Server a
+// propósito: el servidor se borra físicamente y este registro tiene que quedar.
+// Guarda solo lo necesario para identificarlo (nombre y owner), nada de su contenido.
+model StaffServerDeletion {
+  id         String   @id @default(uuid())
+  serverId   String
+  serverName String   @db.VarChar(100)
+  ownerId    String
+  reason     String   @db.VarChar(512)
+  deletedBy  String
+  deletedAt  DateTime @default(now())
+
+  @@index([deletedAt, id])
+  @@index([serverId])
+}
+
+model Role {
+  id          String   @id @default(uuid())
+  serverId    String
+  name        String
+  position    Int // Higher means higher hierarchy; APIs maintain 0..N-1 per server.
+  permissions String[] @default([])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  server Server @relation("ServerRoles", fields: [serverId], references: [id], onDelete: Cascade)
+  defaultForServers Server[] @relation("ServerDefaultRole")
+  memberships MembershipRole[]
+  channelPermissions ChannelRolePermission[]
+
+  // DEFERRABLE INITIALLY DEFERRED in the role_hierarchy SQL migration.
+  @@unique([serverId, position])
+  @@unique([id, serverId])
 }
 
 enum OwnershipTransferStatus {
@@ -52,9 +120,35 @@ model Membership {
   joinedAt DateTime @default(now())
 
   server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  roles MembershipRole[]
 
   @@unique([serverId, userId])
   @@index([userId])
+}
+
+model MembershipRole {
+  membershipId String
+  roleId       String
+
+  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([membershipId, roleId])
+  @@index([roleId])
+}
+
+model ServerBan {
+  id        String   @id @default(uuid())
+  serverId  String
+  userId    String
+  bannedBy  String
+  reason    String?  @db.VarChar(512)
+  createdAt DateTime @default(now())
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@unique([serverId, userId])
+  @@index([serverId, createdAt, id])
 }
 
 model Invitation {
@@ -82,9 +176,33 @@ model Channel {
   categoryId String?
   position   Int
   createdAt  DateTime    @default(now())
+  permissionsVersion Int @default(0)
 
   server   Server    @relation(fields: [serverId], references: [id])
   category Category? @relation(fields: [categoryId], references: [id])
+  rolePermissions ChannelRolePermission[]
+
+  @@unique([id, serverId]) // Legacy, retained because of compatibility with the old schema
+  @@unique([id, serverId, type])
+  // Sin este índice, borrar un servidor (deleteMany y el chequeo de la FK) recorre
+  // toda la tabla y en Serializable bloquea toda la tabla para otros servidores.
+  @@index([serverId])
+}
+
+model ChannelRolePermission {
+  channelId String
+  roleId    String
+  serverId  String
+  // Internal FK discriminator; never supplied by the HTTP client.
+  channelType ChannelType
+  allow     String[] @default([])
+  deny      String[] @default([])
+
+  channel Channel @relation(fields: [channelId, serverId, channelType], references: [id, serverId, type], onDelete: Cascade, onUpdate: Cascade)
+  role Role @relation(fields: [roleId, serverId], references: [id, serverId], onDelete: Cascade)
+
+  @@id([channelId, roleId])
+  @@index([roleId, serverId])
 }
 
 model Category {
@@ -96,6 +214,8 @@ model Category {
 
   server   Server    @relation(fields: [serverId], references: [id])
   channels Channel[]
+
+  @@index([serverId])
 }
 
 model OutboxEvent {

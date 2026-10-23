@@ -26,10 +26,15 @@ const request = (url: string, init: RequestInit = {}): Promise<Response> => {
   return fetch(url, { ...init, headers });
 };
 
-const waitUntilReady = async (url: string, processExited: () => boolean): Promise<void> => {
+const waitUntilReady = async (
+  url: string,
+  processExited: () => boolean,
+  startupOutput: () => string,
+): Promise<void> => {
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
-    if (processExited()) throw new Error('application process exited during startup');
+    if (processExited())
+      throw new Error(`application process exited during startup\n${startupOutput()}`);
     try {
       if ((await request(`${url}/livez`)).status === 200) return;
     } catch {
@@ -37,7 +42,7 @@ const waitUntilReady = async (url: string, processExited: () => boolean): Promis
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  throw new Error('application did not become ready within 10 seconds');
+  throw new Error(`application did not become ready within 10 seconds\n${startupOutput()}`);
 };
 
 test('built application serves critical flows through a real process and PostgreSQL', async (t) => {
@@ -55,6 +60,7 @@ test('built application serves critical flows through a real process and Postgre
       ...process.env,
       NODE_ENV: 'test',
       PORT: String(port),
+      RABBITMQ_AUTH_PORT: '0',
       LOG_LEVEL: 'silent',
       RABBITMQ_URL: process.env.RABBITMQ_URL ?? 'amqp://unused',
     },
@@ -101,7 +107,12 @@ test('built application serves critical flows through a real process and Postgre
     }
   });
 
-  await waitUntilReady(baseUrl, () => exited);
+  await waitUntilReady(
+    baseUrl,
+    () => exited,
+    () =>
+      `exitCode: ${child.exitCode}\nsignal: ${child.signalCode}\nstdout:\n${stdout}\nstderr:\n${stderr}`,
+  );
   assert.equal((await request(`${baseUrl}/livez`)).status, 200);
   assert.equal((await request(`${baseUrl}/readyz`)).status, 200);
 
@@ -136,6 +147,52 @@ test('built application serves critical flows through a real process and Postgre
     2,
   );
 
+  const roleIds: string[] = [];
+  for (const name of ['Member', 'Moderator']) {
+    const response = await request(`${baseUrl}/servers/${createdServer.id}/roles`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-user-id': ownerId },
+      body: JSON.stringify({ name }),
+    });
+    assert.equal(response.status, 201);
+    roleIds.push((await response.json()).id);
+  }
+  const reordered = await request(`${baseUrl}/servers/${createdServer.id}/roles/order`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', 'x-user-id': ownerId },
+    body: JSON.stringify({ roleIds }),
+  });
+  assert.equal(reordered.status, 200);
+  assert.deepEqual(
+    (await reordered.json()).data.map((role: { id: string }) => role.id),
+    roleIds,
+  );
+  assert.deepEqual(
+    (
+      await prisma.role.findMany({
+        where: { serverId: createdServer.id },
+        orderBy: { position: 'desc' },
+      })
+    ).map((role) => role.id),
+    roleIds,
+  );
+
+  const roleContextResponse = await request(
+    `${baseUrl}/servers/${createdServer.id}/roles/management-context`,
+    {
+      headers: { 'x-user-id': ownerId },
+    },
+  );
+  assert.equal(roleContextResponse.status, 200);
+  assert.equal(roleContextResponse.headers.get('cache-control'), 'private, no-store');
+  const roleContext = await roleContextResponse.json();
+  assert.equal(roleContext.actor.isOwner, true);
+  assert.equal(roleContext.actor.canCreateRoles, true);
+  assert.deepEqual(
+    roleContext.roles.map((role: { id: string }) => role.id),
+    roleIds,
+  );
+
   const ownerServersResponse = await request(`${baseUrl}/servers/me`, {
     headers: { 'x-user-id': ownerId },
   });
@@ -147,6 +204,7 @@ test('built application serves critical flows through a real process and Postgre
         name: createdServer.name,
         iconUrl: createdServer.iconUrl,
         ownerId,
+        status: 'active',
       },
     ],
   });
@@ -231,6 +289,7 @@ test('built application serves critical flows through a real process and Postgre
         name: createdServer.name,
         iconUrl: createdServer.iconUrl,
         ownerId,
+        status: 'active',
       },
     ],
   });

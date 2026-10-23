@@ -10,6 +10,7 @@ import type { CreateInvitationDto } from './dtos/create-invitation.dto.js';
 import type { InvitationPreviewResponseDto } from './dtos/invitation-preview-response.dto.js';
 import type { InvitationResponseDto } from './dtos/invitation-response.dto.js';
 import type { JoinInvitationResponseDto } from './dtos/join-invitation-response.dto.js';
+import { assertServerNotSuspended } from '../servers/server-suspension.js';
 import type { InvitationCodeGenerator } from './invitation-code-generator.js';
 import { isInvitationActive } from './invitation-validity.js';
 import type { InvitePermissionChecker } from './invite-permission-checker.js';
@@ -53,6 +54,7 @@ export class InvitationsService {
     if (!invitation || !isInvitationActive(invitation, this.now())) {
       throw new NotFoundError('invitation is invalid or unavailable');
     }
+    assertServerNotSuspended(invitation.server);
 
     return {
       serverId: invitation.server.id,
@@ -70,16 +72,21 @@ export class InvitationsService {
     if (input.expiresAt !== null && input.expiresAt.getTime() <= now.getTime()) {
       throw new BadRequestError('expiresAt must be in the future');
     }
-    if (!(await this.repository.serverExists(serverId)))
-      throw new NotFoundError('server not found');
+    const server = await this.repository.findServer(serverId);
+    if (!server) throw new NotFoundError('server not found');
     if (!(await this.permissionChecker.canGenerateInvite(userId, serverId))) {
       throw new ForbiddenError('user cannot generate invitations for this server');
     }
+    assertServerNotSuspended(server);
 
     for (let retry = 0; retry <= MAX_CODE_COLLISION_RETRIES; retry++) {
       const code = this.codeGenerator.generate();
       try {
         return await this.repository.transaction(async (repository, outbox) => {
+          // Revalidate against the same serializable snapshot as the business write.
+          if (!(await this.permissionChecker.canGenerateInvite(userId, serverId, repository))) {
+            throw new ForbiddenError('user cannot generate invitations for this server');
+          }
           const invitation = await repository.create(serverId, userId, code, input);
           const event: InvitationCreatedEvent = {
             eventId: randomUUID(),
@@ -111,11 +118,12 @@ export class InvitationsService {
     invitationId: string,
     userId: string,
   ): Promise<InvitationResponseDto> {
-    if (!(await this.repository.serverExists(serverId)))
-      throw new NotFoundError('server not found');
+    const server = await this.repository.findServer(serverId);
+    if (!server) throw new NotFoundError('server not found');
     if (!(await this.permissionChecker.canRevokeInvite(userId, serverId))) {
       throw new ForbiddenError('user cannot revoke invitations for this server');
     }
+    assertServerNotSuspended(server);
 
     return this.repository.transaction(async (repository, outbox) => {
       const revokedAt = this.now();
@@ -146,10 +154,13 @@ export class InvitationsService {
     return this.repository.transaction(async (repository, outbox) => {
       const invitation = await repository.findByCode(code);
       if (!invitation) throw new NotFoundError('invitation is invalid or unavailable');
+      // Dentro de la transacción: una suspensión concurrente no deja entrar a nadie nuevo.
+      const server = await repository.findServer(invitation.serverId);
+      if (server) assertServerNotSuspended(server);
 
       const existingMembership = await repository.findMembership(invitation.serverId, userId);
       if (existingMembership) {
-        if (await this.banChecker.isBanned(userId, invitation.serverId)) {
+        if (await this.banChecker.isBanned(userId, invitation.serverId, repository)) {
           throw new ForbiddenError('user is banned from this server');
         }
         return { serverId: invitation.serverId, alreadyMember: true };
@@ -158,7 +169,7 @@ export class InvitationsService {
       if (!isInvitationActive(invitation, this.now())) {
         throw new NotFoundError('invitation is invalid or unavailable');
       }
-      if (await this.banChecker.isBanned(userId, invitation.serverId)) {
+      if (await this.banChecker.isBanned(userId, invitation.serverId, repository)) {
         throw new ForbiddenError('user is banned from this server');
       }
 
@@ -167,6 +178,11 @@ export class InvitationsService {
         userId,
       );
       if (!created) return { serverId: invitation.serverId, alreadyMember: true };
+
+      // Only a newly persisted membership receives the current default role.
+      // Existing members (including idempotent joins) are never retroactively changed.
+      if (server?.defaultRoleId)
+        await repository.assignDefaultRole(membership.id, server.defaultRoleId);
 
       await repository.incrementUses(invitation.id);
       const event: MembershipAddedEvent = {

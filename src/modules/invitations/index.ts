@@ -1,14 +1,14 @@
 export type { Invitation } from '../../generated/prisma/client.js';
 
 import type { PrismaClient } from '../../generated/prisma/client.js';
-import { AllowAllInvitePermissionChecker } from './allow-all-invite-permission-checker.js';
+import { PrismaInvitePermissionChecker } from './prisma-invite-permission-checker.js';
 import { CryptoInvitationCodeGenerator } from './invitation-code-generator.js';
 import type { InvitationCodeGenerator } from './invitation-code-generator.js';
 import type { InvitePermissionChecker } from './invite-permission-checker.js';
 import { InvitationsController } from './invitations.controller.js';
 import { InvitationsRepository } from './invitations.repository.js';
 import { InvitationsService } from './invitations.service.js';
-import { NeverBannedServerBanChecker } from './never-banned-server-ban-checker.js';
+import { PrismaServerBanChecker } from './prisma-server-ban-checker.js';
 import type { ServerBanChecker } from './server-ban-checker.js';
 
 export interface InvitationsDependencies {
@@ -25,9 +25,9 @@ export const createInvitationsController = (
   new InvitationsController(
     new InvitationsService(
       new InvitationsRepository(db),
-      dependencies.permissionChecker ?? new AllowAllInvitePermissionChecker(),
+      dependencies.permissionChecker ?? new PrismaInvitePermissionChecker(db),
       dependencies.codeGenerator ?? new CryptoInvitationCodeGenerator(),
-      dependencies.banChecker ?? new NeverBannedServerBanChecker(),
+      dependencies.banChecker ?? new PrismaServerBanChecker(),
       dependencies.now,
     ),
   );

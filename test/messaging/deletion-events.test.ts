@@ -1,52 +1,21 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { connect } from 'amqplib';
-import { Client } from 'pg';
-import { PrismaPg } from '@prisma/adapter-pg';
 import { config } from '../../src/config/index.js';
-import { PrismaClient } from '../../src/generated/prisma/client.js';
 import { ChannelsRepository } from '../../src/modules/channels/channels.repository.js';
 import { ChannelsService } from '../../src/modules/channels/channels.service.js';
 import { ServersRepository } from '../../src/modules/servers/servers.repository.js';
 import { ServersService } from '../../src/modules/servers/servers.service.js';
 import { OutboxRelay } from '../../src/modules/outbox/outbox-relay.js';
 import { RabbitMQOutboxPublisher } from '../../src/modules/outbox/rabbitmq-outbox-publisher.js';
+import { createIsolatedPrisma } from '../helpers/isolated-schema.js';
 
-// Isolated schema: the relay must never publish or mark existing application events.
 test(
   'real PostgreSQL outbox delivers channel and server deletion through RabbitMQ',
   { timeout: 60_000 },
   async (t) => {
-    const schema = `outbox_test_${randomUUID().replaceAll('-', '')}`;
-    const admin = new Client({ connectionString: config.database.url });
-    await admin.connect();
-    await admin.query(`CREATE SCHEMA "${schema}"`);
-    const prisma = new PrismaClient({
-      adapter: new PrismaPg(
-        {
-          connectionString: config.database.url,
-          options: `-c search_path=${schema}`,
-        },
-        { schema },
-      ),
-    });
-    t.after(async () => {
-      await prisma.$disconnect();
-      await admin.query(`DROP SCHEMA "${schema}" CASCADE`);
-      await admin.end();
-    });
-    await admin.query(`SET search_path TO "${schema}"`);
-    const migrations = new URL('../../prisma/migrations/', import.meta.url);
-    for (const entry of (await readdir(migrations, { withFileTypes: true })).sort((a, b) =>
-      a.name.localeCompare(b.name),
-    )) {
-      if (entry.isDirectory())
-        await admin.query(
-          await readFile(new URL(`${entry.name}/migration.sql`, migrations), 'utf8'),
-        );
-    }
+    const prisma = await createIsolatedPrisma(t);
     const serverId = randomUUID();
     const ownerId = randomUUID();
     const exchange = `discordia.servers.test.${randomUUID()}`;
@@ -131,7 +100,15 @@ test(
         serverId,
         deletedBy: ownerId,
         deletedAt: body.deletedAt,
-        ...(body.type === 'channel.deleted' ? { channelId: body.channelId } : {}),
+        // channelCreatedAt es aditivo: messaging lo usa para acotar los buckets que purga.
+        ...(body.type === 'channel.deleted'
+          ? {
+              channelId: body.channelId,
+              channelCreatedAt: channels
+                .find(({ id }) => id === body.channelId)
+                ?.createdAt.toISOString(),
+            }
+          : {}),
       });
       received.push(body);
     }

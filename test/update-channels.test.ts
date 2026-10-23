@@ -30,6 +30,7 @@ test('PATCH channels HTTP contract', async (t) => {
   };
   const tx = {
     server: { findUnique: async () => (serverExists ? { id: serverId, ownerId } : null) },
+    membership: { findUnique: async () => null },
     channel: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         where.id === channelId ? { ...channel } : null,

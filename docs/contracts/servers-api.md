@@ -102,11 +102,16 @@ que existe una Membership del usuario:
       "id": "uuid",
       "name": "Mi servidor",
       "iconUrl": null,
-      "ownerId": "uuid"
+      "ownerId": "uuid",
+      "status": "active"
     }
   ]
 }
 ```
+
+`status` vale `active` o `suspended`. Un servidor suspendido por el staff se
+sigue listando para que el cliente lo muestre como tal, pero todos sus
+endpoints responden **403** (ver [Suspensión de servidor](#suspensión-de-servidor)).
 
 Sin memberships responde **200** con `{ "data": [] }`. El orden estable es
 `Membership.joinedAt ASC`, seguido por `serverId ASC`. No hay paginación por
@@ -174,9 +179,16 @@ Asigna `revokedAt` y responde **200** con el mismo DTO. La operación es
 idempotente: una segunda revocación conserva el timestamp y no genera otro
 evento. Una invitación de otro servidor se responde como inexistente.
 
-La autorización de ambas operaciones depende de `InvitePermissionChecker`.
-La implementación actual `AllowAllInvitePermissionChecker` permite todo de
-forma explícitamente temporal y debe reemplazarse en la US de roles/permisos.
+La autorización depende de `InvitePermissionChecker`. Su implementación
+`PrismaInvitePermissionChecker` permite **crear** al owner, a miembros con
+ADMINISTRATOR mediante roles o a miembros con CREATE_INVITES en roles/defaults.
+Se exige Membership real para heredar defaults. MANAGE_ROLES no basta.
+Se comprueba antes de generar el código y se revalida dentro de la transacción
+serializable que persiste invitación y outbox, leyendo roles del mismo servidor.
+La revocación conserva su política dummy permisiva anterior: es deuda pendiente,
+no un privilegio concedido por CREATE_INVITES. Preview, join y demás operaciones
+no cambian. Todo el dominio de invitaciones está en Servers; no se agregan
+endpoints internos ni se requiere otro microservicio para esta autorización.
 
 ## Modelo `Invitation`
 
@@ -251,7 +263,8 @@ Comportamiento:
   hasta un máximo de ocho intentos, con espera incremental;
 - para un usuario nuevo, valida revocación, expiración y límite de usos después
   de leer la invitación en cada intento;
-- verifica bans mediante `ServerBanChecker`;
+- verifica bans mediante `ServerBanChecker`, leyendo `ServerBan` dentro de la
+  misma transacción;
 - crea `Membership` apoyándose también en el unique `(serverId, userId)`;
 - incrementa `uses` y persiste `membership.added` en la misma transacción.
 
@@ -274,11 +287,16 @@ Por decisión del equipo, si la Membership ya existe se devuelve
 revocada o agotado sus usos: no se concede acceso nuevo, no se incrementa
 `uses` y no se genera otro evento. Un ban prevalece y responde **403**.
 
-La implementación temporal `NeverBannedServerBanChecker` siempre devuelve
-`false`. Debe reemplazarse al implementar bans/moderación. Si el checker futuro
-requiere I/O remoto, esta integración deberá rediseñarse para no mantener una
-transacción abierta mientras espera una llamada de red. El callback puede
-ejecutarse varias veces: los efectos externos deben pasar por la outbox.
+`PrismaServerBanChecker` consulta `ServerBan` con el cliente transaccional del
+join (`InvitationsTransactionRepository.findBan`), nunca con una conexión
+aparte. Un usuario baneado recibe **403** con cualquier invitación válida, no
+obtiene Membership y no consume `uses`. Como el ban y el join son transacciones
+`Serializable`, un ban concurrente con un join nunca deja al usuario adentro:
+PostgreSQL aborta una de las dos y el retry vuelve a evaluar el estado. Si un
+checker futuro requiere I/O remoto, esta integración deberá rediseñarse para no
+mantener una transacción abierta mientras espera una llamada de red. El
+callback puede ejecutarse varias veces: los efectos externos deben pasar por la
+outbox.
 
 La creación de Membership deja preparado el vínculo para integrar posteriormente
 roles/permisos y el rol por defecto; esta US no asigna roles.
@@ -364,6 +382,136 @@ desconecta todas las sesiones del usuario y no limita la revocación al
 
 ---
 
+### Baneos de un servidor
+
+```http
+POST   /servers/{serverId}/bans
+GET    /servers/{serverId}/bans?limit=50&cursor=<opaque>
+DELETE /servers/{serverId}/bans/{userId}
+```
+
+Los tres requieren el header temporal `X-User-Id`. La autorización se delega en
+`BanPermissionChecker` (`canBan`, `canListBans`, `canRevoke`). Mientras no
+existan roles, la implementación temporal `OwnerOnlyBanPermissionChecker` solo
+autoriza al owner; sin permiso se responde **403**. Al integrar roles se
+reemplaza por un checker basado en el permiso `BAN_MEMBERS` y la jerarquía:
+`canBan` debe rechazar objetivos con rol igual o superior al del actor.
+
+#### Banear
+
+```json
+{ "userId": "uuid", "reason": "spam" }
+```
+
+`reason` es opcional (string o `null`, hasta 512 caracteres); se recortan los
+espacios y un texto vacío equivale a `null`. Campos desconocidos, `userId`
+inválido o `reason` de otro tipo responden **400**.
+
+Reglas, en este orden: servidor inexistente → **404**; sin permiso → **403**;
+banearse a sí mismo → **400**; banear al owner → **409**. Estas dos últimas
+invariantes se mantienen aunque existan roles.
+
+En una única transacción `Serializable` con retries:
+
+- crea el `ServerBan` (`@@unique([serverId, userId])`);
+- cancela con `resolvedAt` la transferencia de ownership `PENDING` hacia el
+  usuario, si existe;
+- elimina su Membership, si existe;
+- persiste `membership.revoked` con `reason: "BANNED"` solo si se eliminó una
+  Membership. Banear a un no miembro impide que se una, sin generar eventos.
+
+Responde **201** con el ban creado. Es idempotente: si el usuario ya estaba
+baneado responde **200** con el ban existente, sin modificar nada ni generar
+eventos. Dos POST concurrentes producen un único ban.
+
+```json
+{
+  "id": "uuid",
+  "serverId": "uuid",
+  "userId": "uuid",
+  "bannedBy": "uuid",
+  "reason": "spam",
+  "createdAt": "2026-09-30T00:00:00.000Z"
+}
+```
+
+#### Listar baneos
+
+Devuelve `{ "data": [Ban], "nextCursor": "string|null" }` ordenado por
+`createdAt` e `id`, con `Cache-Control: private, no-store`. `limit` y `cursor`
+siguen las mismas reglas que el listado de miembros (por defecto `50`, máximo
+`100`, cursor opaco).
+
+#### Revocar baneo
+
+Elimina el `ServerBan` y responde **204**. Si el servidor no existe o el
+usuario no está baneado responde **404**. El usuario puede volver a unirse con
+una invitación válida, pero no se lo re-agrega automáticamente. No genera
+eventos.
+
+UUID inválidos usan **400**, identidad ausente **401** y otros métodos **405**
+(`Allow: GET, POST` en la colección y `Allow: DELETE` en el ban).
+
+---
+
+### Listar servidores de la plataforma (staff)
+
+```http
+GET /staff/servers?q=<texto>&status=<active|suspended>&limit=50&cursor=<opaque>
+Authorization: Bearer <access token con rol staff>
+```
+
+Solo para el staff de la plataforma. El Gateway exige el rol en `/staff/*`; el
+servicio **no confía en headers inyectados** (`X-User-Role` se ignora): como
+`discordia-users` (`get_current_staff_id`), verifica el access token de
+`Authorization` (firma HS256 con `JWT_SECRET`, `type: "access"`, vencimiento),
+la marca de revocación `password_revoked:{userId}` en Redis (`iat <= marca` es
+revocado) y el claim `rol === "staff"`. Token ausente, inválido, vencido o
+revocado: **401**. Rol distinto de staff: **403**. Ambos antes de validar la
+query o el body. Lo mismo aplica a todos los endpoints `/staff/servers/*`.
+
+```json
+{
+  "data": [
+    {
+      "id": "uuid",
+      "name": "Mi servidor",
+      "iconUrl": null,
+      "ownerId": "uuid",
+      "memberCount": 12,
+      "createdAt": "2026-10-01T00:00:00.000Z",
+      "status": "suspended",
+      "suspension": {
+        "id": "uuid",
+        "reason": "Denuncia por spam",
+        "suspendedBy": "uuid-staff",
+        "suspendedAt": "2026-10-16T12:00:00.000Z",
+        "reactivatedBy": null,
+        "reactivatedAt": null
+      }
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+- `memberCount` es la cantidad de Memberships (incluye al owner). Se calcula
+  en la misma consulta del listado, sin una query por servidor, igual que la
+  suspensión vigente.
+- `status` es `active` o `suspended`. `suspension` es la suspensión abierta,
+  o `null` si el servidor está activo.
+- `status` (query, opcional) filtra por estado vigente.
+- `q` es opcional: filtra por nombre que contenga el texto, sin distinguir
+  mayúsculas. Se recortan espacios y un valor vacío equivale a no filtrar.
+  `%`, `_` y `\` se buscan literalmente. Máximo 100 caracteres.
+- Orden estable descendente por `createdAt` e `id` (más nuevos primero).
+  `limit` vale `50` por defecto y admite de `1` a `100`. El cursor es opaco y
+  debe reenviarse con los mismos filtros.
+
+### Suspender, reactivar e historial (staff)
+
+Ver [Suspensión de servidor](#suspensión-de-servidor).
+
 ### Transferir ownership
 
 ```http
@@ -398,6 +546,732 @@ método inválidos usan Problem Details y los códigos documentados en OpenAPI.
 Las resoluciones concurrentes se serializan: una sola transición puede
 confirmarse y los retries observan el estado ganador.
 
+## Listar roles
+
+```http
+GET /servers/{serverId}/roles
+X-User-Id: <UUID>
+```
+
+Cualquier miembro del servidor (o el owner) puede listar los roles. Devuelve
+`200 { "data": [Role] }` ordenados por `position` descendente (el de mayor
+jerarquía primero) y luego por `id`. Un no-miembro recibe `403`; un servidor
+inexistente, `404`. Lo consume el autocompletado de menciones a roles (CA2):
+necesita los ids y nombres de los roles del servidor.
+
+## Listar miembros por rol
+
+`GET /servers/{serverId}/roles/{roleId}/members?limit=50&cursor=...`
+
+Requiere identidad mediante el mecanismo actual de Servers. Pueden consultar el
+owner (incluso sin Membership) y miembros reales con `ADMINISTRATOR` o
+`MANAGE_ROLES` en un rol asignado. No exige poder editar el rol consultado:
+se pueden auditar roles superiores o con permisos fuera del alcance del gestor.
+Defaults y overrides de canal nunca conceden esta autoridad.
+
+Respuesta `200`, con `Cache-Control: private, no-store`:
+
+```json
+{
+  "data": [
+    {
+      "membershipId": "11111111-1111-4111-8111-111111111111",
+      "userId": "22222222-2222-4222-8222-222222222222",
+      "joinedAt": "2026-10-21T12:00:00.000Z"
+    }
+  ],
+  "nextCursor": null,
+  "total": 1
+}
+```
+
+- Solo asignaciones directas `MembershipRole` al rol de ese servidor. Compartir
+  permisos efectivos, defaults o bypass de owner/ADMINISTRATOR no implica tenerlo
+  asignado. Un miembro con varios roles aparece una sola vez.
+- No devuelve nombres, avatares ni datos personales de Users. El cliente resuelve
+  perfiles mediante los contratos existentes.
+- Paginación keyset en PostgreSQL: `joinedAt ASC`, ID de Membership `ASC` como
+  desempate. `limit`: entero entre 1 y 100, 50 por defecto. `cursor`: nextCursor
+  opaco recibido previamente. Se rechazan límites/cursores repetidos o inválidos
+  y parámetros desconocidos. No hay offset ni paginación en memoria.
+- `total` cuenta todas las asignaciones del rol dentro del servidor, no solo las
+  posteriores al cursor. Un rol existente sin asignaciones devuelve
+  `{ "data": [], "nextCursor": null, "total": 0 }`.
+- Página, conteo, existencia y autorización se leen dentro de una transacción
+  serializable con los retries existentes. Cada request refleja un snapshot
+  consistente de datos confirmados; **no hay un snapshot compartido entre páginas**.
+  Ante cambios concurrentes, el total puede variar; asignaciones nuevas anteriores
+  al cursor no aparecerán al continuar. Las eliminaciones dejan de aparecer y no
+  invalidan el cursor aunque se borre la asignación que lo originó. Para una nueva
+  auditoría completa, comenzar sin cursor. El total permite advertir cuántos
+  miembros perderán el rol, pero es informativo y puede cambiar antes de DELETE;
+  no sustituye su validación transaccional. El borrado elimina todas las
+  asignaciones vigentes.
+- No modifica asignaciones, permisos, Membership ni Outbox. No requiere migración.
+
+Errores Problem Details: `400` IDs/query inválidos; `401` identidad ausente o
+inválida; `403` sin autoridad (incluye miembros comunes y usuarios ajenos);
+`404` servidor/rol inexistente o rol de otro servidor para un actor autorizado;
+`405` con `Allow: GET`; `500` genérico. La autorización se comprueba antes de
+consultar las asignaciones del rol.
+
+## Configurar rol predeterminado (opcional)
+
+`PUT /servers/{serverId}/default-role`
+
+Solo el owner puede establecer, cambiar o quitar esta configuración. Un miembro
+con ADMINISTRATOR o MANAGE_ROLES no puede hacerlo por ese permiso. Se valida el
+estado activo del servidor y que el rol exista dentro del mismo servidor.
+
+Body requerido, sin campos adicionales:
+
+```json
+{ "roleId": "11111111-1111-4111-8111-111111111111" }
+```
+
+Para quitarlo se envía explícitamente `{ "roleId": null }`. Omitir roleId es 400.
+Respuesta `200`:
+
+```json
+{
+  "serverId": "22222222-2222-4222-8222-222222222222",
+  "defaultRoleId": "11111111-1111-4111-8111-111111111111"
+}
+```
+
+La respuesta usa `defaultRoleId: null` cuando no hay rol configurado. El mismo
+campo se agrega a `GET /servers/{serverId}/roles/management-context`, sin cambiar
+el listado de roles usado para menciones. No se agrega otro GET redundante.
+El cliente puede usar `actor.isOwner` para ofrecer la configuración; PUT siempre
+revalida ownership. Los errores usan Problem Details: 400 input inválido, 401 sin
+identidad, 403 no-owner/suspendido, 404 servidor/rol inexistente o rol ajeno,
+405 con Allow PUT, 409 si cambió un recurso referenciado, 413/415 para el body y
+500 genérico.
+
+### Asignación y compatibilidad
+
+- No se crea ningún rol automático (@everyone, Miembro, etc.). Es opcional y los
+  servidores existentes y nuevos comienzan con `defaultRoleId = null`.
+- **No es Server.defaultPermissions.** Los defaults siguen siendo permisos base
+  para los miembros; el rol predeterminado es una asignación MembershipRole real.
+  Sus permisos y overrides participan del cálculo existente sin duplicarlos.
+- Solo una Membership realmente nueva recibe el rol, junto con el incremento de
+  usos y `membership.added`, en una única transacción. La PK de MembershipRole
+  evita duplicados. Si falla la asignación o la outbox, todo se revierte.
+- Cambiar/quitar el predeterminado no modifica miembros ni asignaciones previas.
+  Tampoco un join idempotente agrega, reemplaza o recupera roles de un miembro que
+  ya existe. Una asignación puede administrarse después mediante la API actual.
+- Abandonar o ser baneado elimina la Membership y sus roles por cascade. Un
+  reingreso permitido (tras levantar el ban, si corresponde) recibe el
+  predeterminado vigente, no los roles anteriores. Levantar un ban por sí solo
+  no crea una Membership. Transferir ownership tampoco crea ni reactiva miembros.
+- La creación del servidor crea la Membership del owner cuando aún no hay un rol
+  configurable; no crea ni asigna un rol implícito al owner.
+- El join usa `FOR SHARE` sobre la fila concreta de Server dentro de la transacción
+  serializable. Esto bloquea el cambio de defaultRoleId hasta el commit del join,
+  pero permite joins concurrentes. Si el cambio confirma primero, el join lee el
+  nuevo valor o reintenta su snapshot. No hay I/O remoto dentro del lock: si los
+  checkers locales de bans cambian, esta integración debe revisarse.
+- Configurar no emite un evento nuevo. El join mantiene el contrato actual de
+  membership.added, sin agregar campos o consumidores unilateralmente.
+
+### Integridad y eliminación de roles
+
+La migración `20261024000000_server_default_role` agrega el campo nullable y una
+FK compuesta PostgreSQL `(defaultRoleId, id) -> Role(id, serverId)` con NO ACTION.
+Protege contra roles ajenos, referencias inexistentes y borrado del seleccionado,
+incluso mediante SQL. Permite eliminar el servidor completo con sus roles.
+La FK también se representa en Prisma mediante `Server.defaultRole`, de modo que
+Migrate conserva la relación. `20261025000000_default_role_prisma_compatibility`
+agrega generación de UUID v4 en PostgreSQL para Server.id, manteniendo TEXT y los
+IDs existentes: evita que compartir ese campo con la relación opcional dependa
+del default de cliente `uuid()`. No cambia el contrato HTTP ni las asignaciones.
+Aplicar la migración correctiva antes de ejecutar el cliente regenerado. La
+migración original no se modifica y la FK mantiene su nombre y protección.
+
+DELETE comprueba `server.defaultRoleId === role.id` dentro de la misma transacción y
+rechaza con 409 DEFAULT_ROLE_CANNOT_BE_DELETED hasta elegir otro rol o quitar el predeterminado. La FK es la
+última defensa ante carreras entre seleccionar y eliminar, no un reemplazo de
+ese error de negocio explícito. La renumeración/reordenamiento no cambia el ID
+seleccionado. Ver ADR-0006.
+
+## Eliminar rol
+
+```http
+DELETE /servers/{serverId}/roles/{roleId}
+X-User-Id: <UUID del actor>
+```
+
+Respuesta **204 No Content**, sin body. No exige que el rol esté desasignado ni
+un conteo previo. El cliente puede consultar el `total` de GET roles/{roleId}/members
+para confirmar cuántos miembros perderán la asignación; es solo informativo.
+
+- Owner tiene autoridad inherente. ADMINISTRATOR y MANAGE_ROLES deben provenir
+  de roles asignados a una Membership real y solo gestionan roles estrictamente
+  inferiores al suyo. Se reutiliza la política de edición: MANAGE_ROLES sin
+  ADMINISTRATOR tampoco puede eliminar roles con permisos fuera de su alcance.
+- Ningún actor puede borrar el rol predeterminado: **409** con código
+  `DEFAULT_ROLE_CANNOT_BE_DELETED`. Se debe cambiar/quitar esa configuración antes.
+  Rechazar no modifica asignaciones, posiciones ni overrides. No se protege un rol
+  por nombre o posición ni se confunde con Server.defaultPermissions.
+- Una única transacción serializable valida autoridad, rol y predeterminado;
+  incrementa las versiones de los canales afectados, borra el rol y compacta.
+  Las FKs cascade eliminan MembershipRole y ChannelRolePermission. Memberships,
+  canales y otros roles se conservan. Los permisos de otros roles y defaults
+  continúan aplicándose en consultas nuevas.
+- Posiciones restantes: 0..N-1, mismo orden relativo. La compactación puede cambiar
+  posiciones numéricas superiores como excepción estructural; no amplía la
+  autoridad para PUT roles/order. La unicidad diferida existente se conserva.
+- Cada canal que tenía un override del rol (incluso vacío) consume exactamente
+  una versión; los demás no cambian. Un batch con versión anterior recibe
+  **409 CHANNEL_PERMISSIONS_VERSION_CONFLICT**. No cambian los contratos batch.
+  Al agotarse el contador se rechaza todo con **409 CHANNEL_PERMISSIONS_VERSION_EXHAUSTED**.
+- Los retries serializables releen autoridad, predeterminado y overrides. Las
+  escrituras parciales se revierten, incluidos los incrementos. DELETE repetido
+  devuelve 404 sin volver a compactar ni consumir versiones. No se promete una
+  respuesta idempotente ni deduplicación de petición.
+- No existe un evento acordado de eliminación/invalidation de roles: no se
+  publica uno nuevo ni un evento por miembro. Queda pendiente la propagación a
+  Messaging y otros consumidores y la revocación de sesiones WebSocket activas.
+  El protocolo de versión cubre las APIs de Servers, no borrados SQL arbitrarios.
+
+Errores Problem Details: UUID inválido 400, identidad ausente/inválida 401,
+autoridad/jerarquía/alcance insuficiente o suspensión 403, servidor/rol inexistente
+o rol de otro servidor 404. Método incorrecto 405 con Allow DELETE; conflictos
+de negocio/referencias 409; error inesperado 500 genérico. La autorización se
+comprueba antes de revelar el rol. No hay cambios de schema o migraciones.
+Ver ADR-0005 y ADR-0006.
+
+## Crear rol (SCRUM-25)
+
+```http
+POST /servers/{serverId}/roles
+Content-Type: application/json
+X-User-Id: <UUID del actor>
+
+{ "name": "Moderadores" }
+```
+
+El owner y miembros con ADMINISTRATOR o MANAGE_ROLES por roles asignados pueden
+crear roles. Otros miembros o usuarios
+ajenos reciben `403`; servidor inexistente, `404`. Identidad ausente/inválida
+devuelve `401`. UUID, body, nombres vacíos o mayores a 100 caracteres tras trim
+y campos desconocidos devuelven `400`. La colección admite GET y POST
+(`405`, `Allow: GET, POST` para métodos no soportados).
+Los errores usan Problem Details.
+
+Responde `201` con `{ id, serverId, name, position, permissions, createdAt, updatedAt }`.
+Los timestamps son ISO strings. El nombre se persiste con trim; el límite de 100
+sigue la convención de Categories. No se exige unicidad del nombre en esta US.
+
+`Role` tiene esos campos en PostgreSQL; `permissions` es `String[]` (`TEXT[]`),
+compatible con los identificadores de permisos por strings de check-membership.
+El conjunto inicial `DEFAULT_ROLE_PERMISSIONS` está explícitamente vacío (`[]`).
+Esto no define un rol por defecto del servidor. Un rol vacío no aporta permisos
+a check-membership.
+
+La autorización, lectura del máximo y creación se ejecutan dentro de
+`serializableTransaction`, con retries ante conflictos. El primer rol tiene
+posición 0. El owner agrega en `maxPosition + 1`, con la mayor jerarquía.
+Un actor no-owner inserta en la posición anterior de su rol más alto y se incrementan
+en uno las posiciones de ese rol y todos los superiores. El nuevo queda inmediatamente
+debajo del actor, sin modificar el orden relativo de roles existentes. Esta renumeración
+atómica y la compactación tras DELETE son excepciones estructurales a la protección
+de posiciones numéricas; el reordenamiento normal no puede desplazar roles protegidos.
+El rol siempre comienza sin permisos.
+Los roles se eliminan por cascade cuando se elimina su servidor.
+
+SCRUM-26 agrega edición y ADMINISTRATOR para editar permisos; asignaciones y
+reordenamiento aplican las restricciones jerárquicas siguientes. DELETE de roles está disponible según el contrato
+anterior. No se genera `role.created`
+porque no hay un consumidor identificado. Roles permanece preparado en su propio
+módulo para futuras US.
+
+## Roles de un miembro y capacidades del actor
+
+```http
+GET /servers/{serverId}/members/{membershipId}/roles
+X-User-Id: <UUID del actor>
+```
+
+Lectura para los menús «Dar rol» y «Quitar rol». Requiere owner o Membership
+real del actor en el servidor. Un miembro sin gestión puede consultar, pero sus
+capacidades son false. El destinatario debe pertenecer al mismo servidor.
+Devuelve todos los roles del servidor, ordenados por `position DESC, id ASC`:
+
+```json
+{
+  "serverId": "aef94943-279e-46c8-a780-88892745314c",
+  "membershipId": "fe970b28-46dc-45b5-b688-fcf720909975",
+  "roles": [
+    {
+      "roleId": "50163d09-c8c0-4929-af11-c6a0efab2033",
+      "name": "Miembro",
+      "position": 0,
+      "assigned": true,
+      "canAssign": false,
+      "canRemove": true,
+      "assignUnavailableReason": "ROLE_ALREADY_ASSIGNED",
+      "removeUnavailableReason": null
+    }
+  ]
+}
+```
+
+Sin roles: `roles: []`. No se exponen permisos del rol, identidad del destinatario
+ni detalles internos adicionales. Las razones son códigos estables, traducibles
+por el cliente; ambas claves están siempre presentes y son null cuando la acción
+está disponible. Se selecciona una sola razón, con esta prioridad:
+
+| Código                            | Significado                                                          |
+| --------------------------------- | -------------------------------------------------------------------- |
+| `MISSING_MANAGE_ROLES_PERMISSION` | Sin autoridad de gestión por roles asignados.                        |
+| `TARGET_PROTECTED`                | Destinatario owner, el propio actor o miembro de jerarquía superior. |
+| `INSUFFICIENT_ROLE_HIERARCHY`     | Rol de igual o mayor jerarquía que el actor no-owner.                |
+| `ROLE_PERMISSIONS_OUT_OF_SCOPE`   | MANAGE_ROLES sin ADMINISTRATOR no posee todos los permisos del rol.  |
+| `ROLE_ALREADY_ASSIGNED`           | Asignación ya existente; no hay cambio que ofrecer.                  |
+| `ROLE_NOT_ASSIGNED`               | Asignación ausente; no hay remoción que ofrecer.                     |
+
+Owner sin límites de jerarquía o destinatario. Para otros actores se reutiliza
+exactamente la política de PUT/DELETE: ADMINISTRATOR o MANAGE_ROLES por roles
+asignados, jerarquía estrictamente inferior, sin autogestión ni gestión del owner
+o miembros superiores. Los defaults ordinarios participan del alcance de un
+gestor, pero nunca conceden autoridad de gestión. Overrides no participan.
+
+`canAssign`/`canRemove` describen una acción **con efecto** sobre ese destinatario,
+no solo la elegibilidad del rol de `management-context`. Una asignación existente
+deshabilita «Dar rol», y una ausente deshabilita «Quitar rol»; esto no modifica la
+idempotencia de PUT/DELETE: siguen devolviendo 204 en esos casos tras autorizar.
+
+Snapshot serializable, sin escrituras ni eventos Outbox y sin consultas por cada
+rol. `Cache-Control: private, no-store`. Las capacidades son orientativas: una
+mutación posterior revalida todo dentro de su transacción y puede recibir 403
+por cambios concurrentes. No cambia el listado de miembros ni el de menciones.
+
+Errores Problem Details: UUID inválido 400; identidad ausente/inválida 401;
+actor ajeno 403; servidor o Membership inexistente/ajena 404; método incorrecto
+405 con `Allow: GET`; error inesperado 500 genérico. Para actores ajenos se
+rechaza antes de consultar la Membership destinataria.
+
+## Contexto administrativo de roles
+
+```http
+GET /servers/{serverId}/roles/management-context
+X-User-Id: <UUID del actor>
+```
+
+Devuelve `200` con `Cache-Control: private, no-store`. Requiere owner o Membership
+real en ese servidor; un miembro común puede consultar, pero recibe capacidades
+de gestión en false. Falta identidad: `401`; UUID inválido: `400`; servidor ausente:
+`404`; actor ajeno: `403`; otro método: `405`, `Allow: GET`; excepción inesperada:
+`500` genérico. Todos los errores usan Problem Details. La identidad es la misma
+que en los demás endpoints; el frontend usa su integración existente con Gateway,
+no inventa una identidad a partir del body/query.
+
+Respuesta:
+
+```ts
+{
+  serverId: string;
+  actor: {
+    isOwner: boolean;
+    hasAdministratorRole: boolean;
+    hasManageRolesPermission: boolean;
+    highestRolePosition: number | null;
+    canCreateRoles: boolean;
+    grantablePermissions: string[];
+    reorderablePositions: number[];
+  };
+  roles: (RoleResponseDto & {
+    assignedToActor: boolean;
+    capabilities: {
+      canEditPermissions: boolean;
+      selectablePermissions: string[];
+      requiredPermissions: string[];
+      canAssignToEligibleMembers: boolean;
+      canRemoveFromEligibleMembers: boolean;
+      canReorder: boolean;
+    };
+  })[];
+}
+```
+
+`roles` contiene todos los roles del servidor por position DESC e ID ASC, con los
+mismos campos básicos del listado de menciones. No cambia el contrato ni la
+autorización de `GET /servers/{serverId}/roles`: sigue devolviendo `{ data: Role[] }`
+a cualquier miembro/owner y no incluye capacidades administrativas.
+
+### Interpretación para el frontend
+
+- `isOwner` refleja Server.ownerId, incluso sin Membership. Su posición máxima
+  es null si no tiene roles, no una posición artificial infinita.
+- `hasAdministratorRole` y `hasManageRolesPermission` describen permisos explícitos
+  de roles realmente asignados. Un owner puede tener ambos false y administrar;
+  un ADMINISTRATOR puede tener MANAGE_ROLES false y gestionar roles igualmente.
+  Usar las capacidades calculadas, no inferirlas solamente de esos indicadores.
+- `highestRolePosition` es el máximo de todos los roles asignados, aunque el más
+  alto no conceda administración. Roles ajenos al servidor se excluyen.
+- `canCreateRoles` usa la autorización de creación y verifica espacio en el entero
+  de posiciones. Owner crea arriba; los demás debajo de su rol más alto, sin
+  cambiar las reglas actuales de inserción.
+- `grantablePermissions` es todo el catálogo para owner/ADMINISTRATOR; para gestor
+  sin ADMINISTRATOR, su base real de roles/defaults válidos. Para miembro común,
+  `[]`. No indica permisos efectivos de canal ni autoridad administrativa global.
+- `canEditPermissions` combina jerarquía y la política conservadora de permisos
+  **existentes**. No basta con que el rol sea inferior. `selectablePermissions`
+  delimita el nuevo conjunto; es `[]` si el rol no es editable.
+- `requiredPermissions` señala qué permisos propios no pueden quitarse en el PUT
+  de permisos: ADMINISTRATOR, incluso para el owner; MANAGE_ROLES para no-owner.
+  Esos toggles deben permanecer seleccionados. No es una prohibición general de
+  reordenar el rol ni de gestionar sus asignaciones a otros miembros.
+- `canAssignToEligibleMembers` y `canRemoveFromEligibleMembers` solo verifican el
+  **rol**: nivel estrictamente inferior y permisos dentro del alcance del actor,
+  salvo owner. El destinatario todavía debe existir en el servidor y cumplir
+  la política de autogestión, ownership y jerarquía. Que el actor tenga el rol
+  (`assignedToActor`) no impide asignárselo a otro miembro elegible.
+- `reorderablePositions` enumera slots elegibles por posición descendente. Pueden
+  ser discontinuos: por ejemplo `[2, 0]` si el rol de posición 1 está protegido.
+  Esos slots pueden permutarse manteniendo los protegidos inmóviles. `canReorder`
+  es false para todos si hay menos de dos roles movibles. No es un rango ni
+  autoriza cualquier arrastre que desplace roles intermedios.
+
+Ejemplo de capacidades de un gestor en posición 2, con MANAGE_ROLES y VIEW_CHANNEL:
+un rol inferior con VIEW_CHANNEL es editable, selecciona únicamente esos dos
+permisos, y es asignable a **destinatarios elegibles**. Un rol inferior con
+CONNECT_VOICE no es editable, asignable, removible ni movible por ese gestor.
+Un rol igual/superior tampoco lo es. El owner conserva sus facultades actuales.
+
+La consulta comparte lectura de autoridad y helpers con las mutaciones, dentro
+de una transacción serializable: servidor, Membership con roles y listado completo.
+No consulta por cada rol, no accede a otros servicios y no persiste datos ni outbox.
+No devuelve asignaciones de otros miembros ni sustituye una consulta futura de esas
+asignaciones. No hay cambios de modelo o migraciones.
+
+Es un snapshot orientativo, no una autorización reutilizable: toda mutación
+revalida. Cambios concurrentes pueden producir `403`, `404` o invalidar el conjunto
+completo de un reordenamiento (`400`). Refrescar el contexto después de mutaciones
+y ante rechazos; no almacenar estas capacidades en JWT ni usar check-membership
+de un canal para inferir gestión de roles de servidor.
+
+## Jerarquía y reordenamiento de roles
+
+Mayor `Role.position` significa mayor jerarquía. El nivel de un miembro es el
+máximo de todos sus roles asignados (no solo el que concede ADMINISTRATOR).
+Sin roles no tiene nivel administrativo; el owner tiene autoridad inherente.
+
+```http
+PUT /servers/{serverId}/roles/order
+Content-Type: application/json
+X-User-Id: <UUID del actor>
+
+{ "roleIds": ["<rol más alto>", "<rol intermedio>", "<rol más bajo>"] }
+```
+
+El array debe contener todos los roles del servidor exactamente una vez, de mayor
+a menor jerarquía. Devuelve `200` con `{ "data": [RoleResponseDto, ...] }` en ese orden.
+UUIDs/body inválidos, duplicados, roles faltantes o ajenos devuelven `400`;
+sin identidad `401`, sin autoridad o posiciones protegidas `403`, servidor ausente
+`404`, método incorrecto `405` con `Allow: PUT`. Usa Problem Details y los límites
+JSON habituales (`413`/`415`). `[]` solo es válido si el servidor no tiene roles.
+
+El owner puede reordenar todo. Un miembro real con ADMINISTRATOR o MANAGE_ROLES por roles solo
+puede cambiar posiciones estrictamente inferiores a su máximo actual: ninguna
+posición igual/superior puede cambiar, ni puede elevar roles inferiores a ese nivel.
+Un gestor sin ADMINISTRATOR tampoco puede mover un rol con permisos que él no posee,
+incluso si es inferior. Un movimiento indirecto también cuenta: se verifica cada rol
+cuya posición cambia, no solo el que el frontend arrastró.
+Validación, lectura de autoridad y actualización se hacen en una transacción
+serializable con los reintentos existentes. Una única actualización SQL permuta
+las posiciones; la unicidad diferida evita conflictos intermedios al intercambiarlas.
+Si una creación concurrente invalida el conjunto completo enviado, debe recargarse
+el listado y reenviar el orden (puede responder `400` por conjunto incompleto).
+
+La migración `20261021000000_role_hierarchy` normaliza por servidor ordenando
+las posiciones anteriores ASC y desempata por ID ASC, asignando `0..N-1`.
+No cambia permisos ni asignaciones. PostgreSQL exige posición no negativa y
+unicidad `(serverId, position)` mediante una constraint `DEFERRABLE INITIALLY DEFERRED`.
+La deferrabilidad es específica de SQL y no se expresa en Prisma. Las APIs mantienen
+posiciones consecutivas; SQL directo podría introducir huecos, no duplicados.
+Listados de roles y permisos del canal usan position DESC e ID ASC.
+No se emiten eventos ni se invalidan sesiones.
+
+## Asignar y quitar roles a miembros
+
+```http
+PUT /servers/{serverId}/members/{membershipId}/roles/{roleId}
+DELETE /servers/{serverId}/members/{membershipId}/roles/{roleId}
+X-User-Id: <UUID del actor>
+```
+
+Ambos endpoints no requieren body y responden `204` sin contenido. PUT es
+idempotente: asignar otra vez el mismo rol no duplica la relación. DELETE también:
+una relación ya ausente es éxito, siempre que servidor, Membership y Role existan.
+`membershipId` identifica la fila Membership, no el userId externo.
+
+El owner puede administrar cualquier asignación. Otros actores necesitan Membership
+real y ADMINISTRATOR o MANAGE_ROLES por rol asignado: el rol debe ser estrictamente
+inferior al máximo del actor y el destinatario de nivel igual o inferior.
+No pueden asignar roles de su mismo nivel ni gestionar sus propias asignaciones
+o las del owner. Un gestor sin ADMINISTRATOR no puede asignar ni quitar roles
+que contengan algún permiso que él no posee, aunque ya estuvieran asignados.
+Las restricciones son simétricas al asignar y quitar; incumplirlas devuelve `403`.
+Las comprobaciones viven en RolesService dentro de la transacción. La identidad sigue siendo
+`getUserId`/X-User-Id; falta identidad devuelve `401`, UUID inválido `400` y método
+incorrecto `405` con `Allow: PUT, DELETE`. Errores usan Problem Details.
+
+Membership y Role deben pertenecer al servidor de la ruta. Recursos ausentes o
+de otro servidor devuelven `404` (`membership not found` o `role not found`),
+sin escribir. La autorización, las validaciones y la mutación usan la misma
+transacción serializable con retries del módulo. Un cambio de FK durante la
+operación se traduce por el handler HTTP existente a `409`.
+
+`MembershipRole` persiste el vínculo con PK compuesta `(membershipId, roleId)`.
+PUT utiliza `createMany` con `skipDuplicates`; DELETE elimina exclusivamente el
+vínculo indicado. Ambos FKs tienen cascade: eliminar Membership o Role borra
+sus relaciones. El índice `roleId` facilita el cascade y futuras consultas.
+No se elimina el rol ni se afectan otros miembros al quitar una asignación.
+
+Los permisos derivados son la unión de los permisos de los roles asignados.
+`unionRolePermissions` en `src/modules/roles/role-permissions.ts` produce strings
+únicos ordenados, sin mutar los roles. Se puede consultar Membership incluyendo
+`roles: { include: { role: true } }` y pasar sus roles a este helper. Quitar un rol
+conserva un permiso si otro rol todavía lo concede. Sin roles, la unión es `[]`.
+
+La asignación persiste la fuente de permisos; check-membership ya consulta estos
+roles actuales. Aún no hay integración completa con consumidores Voice/Messaging
+ni con Bans. No hay
+rol por defecto. ADMINISTRATOR
+habilita la edición de permisos descrita en SCRUM-26 y concede todo el catálogo
+en check-membership. MANAGE_ROLES habilita gestión acotada de roles, no ese bypass.
+No se emiten eventos Outbox: invalidación de permisos/sesiones deberá definirse
+cuando se integren los consumidores reales.
+
+## Editar permisos de un rol (SCRUM-26)
+
+```http
+PUT /servers/{serverId}/roles/{roleId}/permissions
+Content-Type: application/json
+X-User-Id: <UUID del actor>
+
+{ "permissions": ["VIEW_CHANNEL", "SEND_MESSAGES"] }
+```
+
+El PUT reemplaza todos los permisos y devuelve `200` con RoleResponseDto:
+`{ id, serverId, name, position, permissions, createdAt, updatedAt }`, con fechas
+ISO y updatedAt actualizado por Prisma. `[]` es válido. Duplicados se eliminan
+y el resultado se ordena, como hace el helper de unión de permisos.
+
+El catálogo `VALID_PERMISSIONS` vive en `src/modules/roles/permissions.ts`:
+ADMINISTRATOR, MANAGE_ROLES, CREATE_INVITES, VIEW_CHANNEL, SEND_MESSAGES, CONNECT_VOICE, MENTION_ROLES
+(CA2: mencionar roles con `<@&roleId>`) y MENTION_EVERYONE (CA3: mencionar a todo
+el servidor con `@everyone`). Los nombres son exactos y
+case-sensitive; no se aceptan strings arbitrarios ni campos extra.
+Check-membership usa el mismo catálogo para los permisos de canales y voz,
+sin filtrar por tipo de canal. La migración agrega el CHECK PostgreSQL
+`Role_permissions_valid`, específico de SQL y no representado por Prisma:
+también rechaza strings desconocidos al escribir directamente en la DB.
+Ampliar el catálogo requiere actualizar código, contrato y constraint mediante
+una nueva migración. Si hubiera permisos desconocidos históricos, la migración
+fallará para que se revise su correspondencia; no se borran ni reescriben datos.
+
+La operación autoriza al owner por Server.ownerId, incluso sin Membership;
+en otro caso exige Membership vigente en el servidor y ADMINISTRATOR o MANAGE_ROLES en la unión
+de sus roles actuales. Roles de otro servidor no se incluyen. No confía en
+permisos del cliente ni crea un rol especial para el owner. El administrador
+no-owner únicamente puede editar roles estrictamente inferiores a su rol más alto;
+roles iguales o superiores devuelven `403`.
+
+ADMINISTRATOR puede conceder todo el catálogo. MANAGE_ROLES sin ADMINISTRATOR
+solo puede gestionar permisos que posee en sus roles asignados y defaults válidos
+del servidor; nunca se usan overrides para determinar permisos concedibles.
+La política conservadora exige que **todos los permisos actuales y nuevos** del
+rol estén dentro de ese conjunto: no puede ni limpiar un rol con privilegios
+fuera de su capacidad. Esto protege también asignación, remoción y movimiento.
+No-owner tampoco puede quitar MANAGE_ROLES de un rol propio asignado.
+
+Antes de escribir se verifica que el rol pertenezca al servidor. Si el actor
+tiene ese mismo rol asignado, el rol contiene ADMINISTRATOR y el nuevo conjunto
+lo elimina, responde `403`. La regla aplica incluso al owner y a quien conserva
+ADMINISTRATOR mediante otro rol. Mantenerlo en el rol propio está permitido.
+No se agrega una regla de último administrador global.
+
+Autorización, lectura de asignaciones, CA2 y actualización ocurren dentro de
+la misma transacción serializable con retries, sin locks manuales. No se copian
+permisos a Membership/MembershipRole ni se alteran sus filas: Role.permissions
+es la fuente de verdad. Las siguientes lecturas de todos los miembros asignados
+observan el nuevo conjunto y conservan permisos que también aporta otro rol.
+ADMINISTRATOR adquirido por cualquier rol habilita esta edición inmediatamente;
+si deja de pertenecer a la unión, las siguientes requests son rechazadas.
+
+Errores Problem Details: UUID/body/permiso inválido `400`, identidad ausente
+`401`, falta de autoridad o CA2 `403`, servidor/rol inexistente o rol ajeno `404`,
+método incorrecto `405` (`Allow: PUT`), body demasiado grande `413`, content-type
+incorrecto `415`, error inesperado `500` genérico. Un cambio de FK se maneja
+con el `409` existente del handler HTTP.
+
+La edición no modifica autorización de Voice ni Bans;
+no implementa BAN_MEMBERS ni invalidación de sesiones/cache
+ni eventos Outbox. La aplicación inmediata en esta US se refiere a permisos
+derivados desde roles actuales, a la autorización de este endpoint y a las
+siguientes consultas de check-membership. No invalida conexiones existentes.
+
+## Permisos por defecto de los miembros (CA2)
+
+```http
+GET /servers/{serverId}/permissions
+PUT /servers/{serverId}/permissions
+Content-Type: application/json
+X-User-Id: <UUID del actor>
+
+{ "permissions": ["MENTION_ROLES"] }
+```
+
+`Server.defaultPermissions` son los permisos que **todo miembro** del servidor
+tiene sin necesidad de rol: el equivalente al rol `@everyone` de Discord. El
+valor inicial de todo servidor es
+`["VIEW_CHANNEL", "SEND_MESSAGES", "CONNECT_VOICE", "MENTION_ROLES"]`
+(`DEFAULT_MEMBER_PERMISSIONS` en `src/modules/roles/permissions.ts`): por
+defecto cualquier miembro puede ver y enviar en los canales y mencionar roles.
+`MENTION_EVERYONE` (CA3) es **opt-in**: no viene en el default; se concede
+agregándolo a `defaultPermissions` con este mismo `PUT` o asignándolo a un rol.
+Owner y `ADMINISTRATOR` siempre pueden mencionar a todo el servidor.
+Sin `VIEW_CHANNEL` en esta base, un miembro sin roles no puede abrir canales
+(check-membership responde `allowed: false`).
+
+`GET` devuelve `200 { serverId, permissions, canManage, actorPermissions }` y lo
+puede consultar cualquier miembro (no-miembro `403`, servidor inexistente `404`).
+`canManage` es `true` para el owner y para un miembro con `ADMINISTRATOR` en sus
+permisos base; la UI lo usa para habilitar el toggle sin adivinar.
+`actorPermissions` son los permisos efectivos del actor (defaults ∪ roles, todo
+el catálogo para owner/`ADMINISTRATOR`): el autocompletado ofrece `@everyone`
+solo si incluye `MENTION_EVERYONE`. `PUT` reemplaza el
+conjunto completo con las mismas reglas de body que
+`PUT /servers/{serverId}/roles/{roleId}/permissions` (`[]` válido, duplicados
+normalizados, salida ordenada, permiso desconocido `400`) y exige owner o
+`ADMINISTRATOR` mediante un rol asignado a su Membership real (`403` si no). Devuelve
+`200 { serverId, permissions, canManage: true, actorPermissions }`; quien puede
+editar es owner o `ADMINISTRATOR`, así que `actorPermissions` trae todo el
+catálogo.
+
+Los defaults admiten todos los permisos conocidos **excepto ADMINISTRATOR y MANAGE_ROLES**.
+CREATE_INVITES es válido como default, pero no se agrega automáticamente a servidores.
+El PUT rechaza los dos permisos administrativos con `400 Problem Details`, sin transformar el request.
+Ni los defaults ni los overrides conceden autoridad administrativa: solo el
+owner inherente o ADMINISTRATOR de un rol asignado al miembro real. PostgreSQL
+impide guardar ADMINISTRATOR o MANAGE_ROLES en defaults incluso mediante SQL directo.
+La migración histórica elimina solo ese permiso de defaults y conserva los demás.
+
+### Capacidades de servidor: MANAGE_ROLES y CREATE_INVITES
+
+| Permiso        | Roles | Defaults | Overrides TEXT/VOICE |
+| -------------- | ----- | -------- | -------------------- |
+| ADMINISTRATOR  | Sí    | No       | No                   |
+| MANAGE_ROLES   | Sí    | No       | No                   |
+| CREATE_INVITES | Sí    | Sí       | No                   |
+
+MANAGE_ROLES solo autoriza gestión de roles con límites de jerarquía y concesión.
+No administra defaults ni overrides, no satisface VIEW_CHANNEL, no equivale a
+ADMINISTRATOR ni otorga todos los permisos. CREATE_INVITES solo autoriza creación.
+Ambos aparecen como permisos base en check-membership si el miembro los posee,
+pero no pueden configurarse en un canal. Se mantiene la resolución jerárquica
+por primera regla explícita y el bypass exclusivo de owner/ADMINISTRATOR.
+
+La migración `20261022000000_manage_roles_create_invites` amplía Role_permissions_valid,
+agrega Server_defaultPermissions_valid (conservando no_administrator) y limita los
+CHECKs de catálogo de overrides a capacidades de canal. Mantiene channelType,
+CHECK por tipo, disjunción ALLOW/DENY, FKs compuestas, cascades y unicidad diferida
+de posiciones. No reescribe permisos ni asignaciones históricos. Si había defaults
+desconocidos persistidos por SQL, falla la validación para revisión, sin borrarlos.
+El helper serializable también reintenta los conflictos de SQL raw envueltos como
+Prisma P2010 (SQLSTATE 40001/40P01 o TransactionWriteConflict del adaptador), además
+de P2034. No reintenta errores de validación, unicidad ni SQL arbitrario.
+
+Los permisos base de un miembro son `defaultPermissions ∪ permisos de sus
+roles` (y todo el catálogo para el owner o un `ADMINISTRATOR`). Por eso:
+
+- quitar `MENTION_ROLES` del default le revoca la mención a roles a todos los
+  miembros que no la tengan además por un rol;
+- volver a agregarlo (o dárselo a un rol) la habilita otra vez;
+- `MENTION_EVERYONE` funciona igual pero arranca apagado: agregarlo al default
+  habilita `@everyone` para todos los miembros; quitarlo lo restringe al owner,
+  a los `ADMINISTRATOR` y a quien lo tenga por un rol.
+
+Check-membership y la resolución de menciones usan la misma composición. Estos
+endpoints no emiten eventos Outbox ni invalidan sesiones/cachés.
+
+## Listado público de canales visibles y permisos efectivos
+
+```http
+GET /servers/{serverId}/channels
+```
+
+Devuelve un **array** (sin envelope nuevo) que conserva los campos de Channel y
+agrega `effectivePermissions: string[]`. Incluye exclusivamente canales para los
+que el actor autenticado tiene VIEW_CHANNEL efectivo. Por ejemplo, un canal
+visible de solo lectura:
+
+```json
+[
+  {
+    "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "serverId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    "name": "anuncios",
+    "type": "TEXT",
+    "topic": "Novedades del servidor",
+    "categoryId": null,
+    "position": 2,
+    "createdAt": "2026-10-23T12:00:00.000Z",
+    "effectivePermissions": ["VIEW_CHANNEL"]
+  }
+]
+```
+
+- La identidad se obtiene del `X-User-Id` suministrado por el Gateway después de
+  autenticar al usuario, igual que en los demás endpoints públicos. Servers valida
+  el UUID; no verifica un JWT adicional. Un `userId` en query no cambia al actor.
+- Sin identidad válida: 401; no miembro (incluidos baneados cuya Membership se
+  elimina al banear): 403; servidor inexistente: 404; suspendido: 403. Owner no
+  requiere Membership. Un miembro sin canales visibles recibe `200 []`.
+- `effectivePermissions` coincide con `permissions` del check-membership interno
+  para el mismo actor y canal: defaults válidos ∪ roles, después overrides
+  jerárquicos. La primera regla explícita del rol de mayor posición gana; INHERIT
+  continúa al siguiente. **No se vuelve a ALLOW-siempre-gana**: un DENY superior
+  vence a un ALLOW inferior. Owner y ADMINISTRATOR por rol reciben todo el catálogo.
+- La visibilidad depende solo de VIEW_CHANNEL; SEND_MESSAGES no es obligatorio
+  para listar/leer un canal. Los clientes deben comprobar SEND_MESSAGES para
+  publicación y usar también `type` para distinguir TEXT/VOICE. Este array contiene
+  permisos efectivos completos, no solamente los configurables como overrides.
+- Conserva orden por categoryId (null primero), posición e ID. Las posiciones son
+  las persistidas: al ocultar canales no se renumeran y pueden verse huecos.
+  No expone nombres, temas, IDs ni overrides de canales ocultos en este endpoint.
+- Lecturas agrupadas de canales, Membership/roles y overrides aplicables. Una sola
+  transacción serializable mantiene un snapshot consistente; no hay consultas por
+  cada canal. El bypass no necesita leer overrides. No hay escrituras ni eventos.
+- `Cache-Control: private, no-store`. Es un snapshot de la consulta, no una
+  suscripción: los clientes deben refrescar al recuperar foco, tras cambios de
+  permisos y después de un 403. No se introduce invalidación distribuida de sockets.
+
+### Compatibilidad y adaptación de clientes
+
+Web/Core y Mobile pueden seguir consumiendo el mismo array y campos de navegación.
+Para reflejar autorización deben tipar `effectivePermissions`, bloquear envío y
+reintentos cuando falte SEND_MESSAGES, y validar la selección/URL contra este
+listado una vez cargado correctamente. Un error de red no equivale a `[]` ni a una
+concesión. Si un canal activo desaparece del snapshot, deben retirar su historial
+y volver al servidor. No deben consultar el endpoint interno ni repetir su lógica.
+
+POST/PATCH de canales mantienen sus respuestas Channel actuales (sin este campo
+derivado); refrescar el listado tras mutaciones para obtener permisos. PATCH y
+reordenamiento de canales admiten al owner o a un miembro real con ADMINISTRATOR
+asignado por rol; creación, borrado y operaciones de categorías siguen siendo
+owner-only. Las categorías y sus operaciones no cambian. Messaging Search ya
+consulta este listado con la identidad del actor y tolera campos adicionales;
+el subconjunto filtrado es compatible con sus comprobaciones posteriores.
+
+Los borrados administrativos/staff obtienen todos los canales mediante repositorios
+internos y no se filtran por este contrato. No se crea un `includeHidden` público
+ni un nuevo endpoint administrativo porque los consumidores actuales no lo necesitan.
+
 ## Endpoint interno de membresía
 
 Endpoint implementado para la integración con Messaging:
@@ -410,16 +1284,48 @@ Respuesta permitida:
 
 ```json
 {
-  "allowed": true
+  "allowed": true,
+  "serverId": "11111111-1111-4111-8111-111111111111",
+  "channelType": "VOICE",
+  "permissions": ["VIEW_CHANNEL", "SEND_MESSAGES", "CONNECT_VOICE"]
 }
 ```
 
-Devuelve `200` con `allowed: true` si el usuario es propietario o miembro del
-servidor al que pertenece el canal. Para usuarios ajenos devuelve `200` con
-`allowed: false`. Consulta la membresía actual sin caché, con
-`Cache-Control: private, no-store`. Comparte la regla de acceso de las consultas
-públicas de canales. Aplica a `TEXT` y `VOICE`; no comprueba permisos de envío de
-mensajes ni garantiza acceso futuro después de una baja o eliminación.
+Devuelve permisos efectivos reales leyendo ownership, Membership, MembershipRole
+y Role.permissions, más ChannelRolePermission de los roles asignados para el
+canal concreto, dentro de la misma transacción serializable. Incluye siempre
+`serverId` y `channelType` (`TEXT` | `VOICE`) del canal consultado.
+
+- Owner: todos los permisos del catálogo, aun sin Membership.
+- Miembro con ADMINISTRATOR en cualquiera de sus roles: todo el catálogo.
+- Miembro común: unión de defaults y roles, con la primera regla explícita por permiso según jerarquía del canal.
+- Miembro sin roles: hereda `Server.defaultPermissions`.
+- Usuario sin Membership y que no sea owner: `permissions: []`.
+- Servidor **suspendido**: `allowed: false` y `permissions: []`, aun para
+  miembros y owner. Se mantiene `200` (y no `403` u otro código) porque Messaging
+  y Voice solo interpretan `200`/`403` como decisión de acceso y cualquier otro
+  código lo tratan como falla del servicio.
+
+`allowed` significa exactamente `permissions.includes('VIEW_CHANNEL')`. Por ejemplo,
+`permissions: ['SEND_MESSAGES']` devuelve `allowed: false`, conservando ese permiso
+en la respuesta. Los defaults solo se aplican a miembros reales. Si están vacíos,
+un miembro sin roles recibe `[]`. No se implementa un rol especial @everyone.
+Los permisos base siguen siendo globales: no se filtra SEND_MESSAGES ni
+CONNECT_VOICE del resultado según el tipo de canal.
+
+Los helpers puros `roles/effective-permissions.ts` y
+`roles/effective-channel-permissions.ts` reutilizan unionRolePermissions y
+ALL_PERMISSIONS derivado de VALID_PERMISSIONS. Las queries
+de ChannelsRepository se acotan por serverId y userId y filtran roles del mismo
+servidor. No consulta Users ni usa caché: `Cache-Control: private, no-store`.
+Editar Role.permissions o quitar una asignación se refleja en el siguiente check
+sin copiar permisos a Membership/MembershipRole ni producir eventos Outbox.
+
+La forma del contrato v2 no cambia, pero sí su semántica: antes Membership bastaba
+para allowed=true; ahora se requiere VIEW_CHANNEL después de aplicar overrides
+Role+Channel. No hay overrides por categoría ni usuario. Los GET públicos de canales/categorías
+conservan sus reglas de pertenencia actuales; filtrarlos por permisos es otro alcance.
+No se invalidan sesiones existentes ni se garantiza autorización futura.
 
 `channelId` y `userId` deben ser UUID. `userId` debe aparecer exactamente una vez;
 no se aceptan parámetros adicionales. No requiere cuerpo ni `X-User-Id`: el
@@ -434,6 +1340,9 @@ Errores mediante las abstracciones HTTP compartidas y Problem Details:
 
 Messaging debe habilitar el acceso únicamente ante `200` con `allowed: true`.
 Un timeout o error no equivale a una autorización.
+Además, cada consumidor deberá exigir el permiso de su operación: SEND_MESSAGES
+para enviar; para voz, allowed=true, channelType=VOICE y CONNECT_VOICE. Esta US
+no modifica Messaging ni Voice ni confirma que ya hagan esas comprobaciones.
 
 **Autenticación pendiente:** todavía no se autentica al servicio llamante. El
 prefijo `/internal` no impone aislamiento por sí solo. Este endpoint debe
@@ -444,6 +1353,215 @@ arbitrario enviado por el cliente. El contrato debe coordinarse y versionarse
 en `discordia-docs` con los consumidores.
 
 La llamada es síncrona porque se necesita una respuesta inmediata antes de habilitar la conexión realtime.
+
+## Channel permissions por rol
+
+```http
+GET /servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}
+PUT /servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}
+DELETE /servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}
+```
+
+Solo el owner o un miembro real con ADMINISTRATOR mediante **roles asignados** puede
+consultar/configurar/resetear overrides. Esta autoridad no depende de permisos
+concedidos por overrides. La identidad es X-User-Id/getUserId.
+GET y PUT devuelven `200` con `{ channelId, roleId, allow, deny }`.
+DELETE devuelve `204` sin body y es idempotente; si faltan servidor/canal/rol
+continúa respondiendo `404`. La configuración es sparse: crear un canal no crea
+filas. GET sin override devuelve allow=[] y deny=[] sin persistir. Ausencia de fila
+significa INHERIT. Un PUT vacío puede persistir una fila equivalente a INHERIT.
+
+PUT reemplaza completamente ambos arrays, que son obligatorios:
+
+```json
+{ "allow": ["VIEW_CHANNEL"], "deny": ["SEND_MESSAGES"] }
+```
+
+Acepta [] y strings exactos del catálogo central aplicables al tipo de canal:
+
+- TEXT: VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE.
+- VOICE: VIEW_CHANNEL, CONNECT_VOICE.
+- ADMINISTRATOR no es configurable en ningún canal.
+
+Requests incompatibles devuelven `400`, nunca se convierten automáticamente. Normaliza
+duplicados y ordena; rechaza intersección allow/deny y campos extra con `400`.
+UUID inválido también devuelve `400`, identidad ausente `401`, actor sin autoridad
+`403`, recursos inexistentes o de otro servidor `404`. Otros métodos: `405` y
+`Allow: GET, PUT, DELETE`. PUT usa los `413`/`415` de JSON existentes; fallos
+inesperados usan `500` genérico y cambios de FK el `409` existente. Todos usan
+Problem Details. Validaciones y mutación se hacen en una transacción serializable.
+
+El algoritmo para cada consulta check-membership es:
+
+1. Owner obtiene ALL_PERMISSIONS directamente.
+2. Leer Membership y roles del mismo servidor. Sin Membership: []; sin roles hereda defaults.
+3. Unir defaults y Role.permissions. Si los roles asignados contienen ADMINISTRATOR, obtener todo el
+   catálogo sin aplicar overrides (un DENY nunca bloquea ese bypass).
+4. Para los demás, leer únicamente overrides del canal y roles asignados.
+5. Ordenar overrides por Role.position DESC. Para cada permiso, usar la primera regla explícita ALLOW o DENY; INHERIT continúa hacia roles inferiores. Sin regla se conserva la base.
+6. Devolver strings únicos ordenados y allowed = permissions.includes(VIEW_CHANNEL).
+
+Esto reemplaza deliberadamente la semántica anterior de ALLOW-siempre-gana.
+Por ejemplo, Moderador (position 5) DENY SEND_MESSAGES vence a Miembro (position 2)
+ALLOW SEND_MESSAGES. Si Moderador hereda ese permiso, se aplica el ALLOW inferior.
+Permisos no mencionados conservan la base y el orden incidental de SQL no influye.
+Los overrides de un canal no afectan otro. No se filtra por TEXT/VOICE ni se quitan
+SEND_MESSAGES/CONNECT_VOICE cuando falta VIEW_CHANNEL: el consumidor debe comprobar
+allowed además del permiso específico y channelType cuando corresponda.
+
+ADMINISTRATOR está en el catálogo global para roles, pero está prohibido en
+defaults y en allow/deny. El bypass del miembro requiere ese permiso desde un
+rol asignado; nunca desde defaults. El owner conserva autoridad inherente.
+
+`ChannelRolePermission` tiene PK (channelId, roleId), serverId, channelType interno,
+allow TEXT[] y deny TEXT[]. La FK compuesta hacia Channel(id, serverId, type)
+garantiza que el tipo redundante coincida con el canal. Se conserva la FK hacia
+Role(id, serverId), ambas con cascade. Índices únicos compuestos en Channel y Role
+permiten esas FKs sin cambiar sus IDs públicos. Esto impide cruces de servidor
+incluso mediante SQL directo. CHECKs PostgreSQL validan catálogo e intersección;
+no se expresan en Prisma y se mantienen en migraciones como Role_permissions_valid.
+Un CHECK adicional limita los arrays según channelType. Un cambio de Channel.type
+se propaga por ON UPDATE CASCADE y se rechaza atómicamente si dejaría overrides
+incompatibles; también se protege SQL concurrente. No se usan triggers ni locks
+manuales. El cliente nunca envía channelType en el PUT.
+Al ampliar el catálogo habrá que actualizar estos CHECKs además del de Role y
+los helpers centrales. Role.permissions mantiene el catálogo global completo.
+Eliminar Role o Channel limpia sus overrides automáticamente; resetear uno no
+elimina roles, canales ni configuraciones de otras parejas.
+
+Cambiar la base o asignar/quitar roles se refleja en el siguiente check sin cache,
+sin copiar permisos y sin reescribir overrides. No hay eventos Outbox ni
+invalidación de sesiones abiertas. Categorías, usuarios específicos, @everyone,
+rol por defecto y frontend no se implementan aquí. Messaging y Voice conservan
+su integración actual y deben comprobar cada permiso relevante.
+
+### Listado agregado para administración
+
+El GET incluye ahora `version`, inicial 0. Para guardar varios roles con control
+optimista existe `PUT .../permissions/batch`; ver el [contrato batch](channel-permissions-batch.md).
+PUT/DELETE individuales conservan sus respuestas y actualizan internamente la
+misma versión cuando cambia la configuración persistida.
+
+`GET /servers/{serverId}/channels/{channelId}/permissions` requiere la misma
+autoridad owner/administrador por rol y devuelve `200`:
+
+```json
+{
+  "channelId": "uuid",
+  "channelType": "TEXT",
+  "version": 0,
+  "availablePermissions": ["VIEW_CHANNEL", "SEND_MESSAGES", "MENTION_ROLES", "MENTION_EVERYONE"],
+  "data": [
+    {
+      "channelId": "uuid",
+      "roleId": "uuid",
+      "name": "Miembro",
+      "position": 0,
+      "configured": false,
+      "allow": [],
+      "deny": []
+    }
+  ]
+}
+```
+
+Incluye todos los roles del servidor, con orden actual position **DESC** e id
+**ASC**, coherente con la jerarquía usada en el cálculo. Sin roles, data=[].
+configured=false significa ausencia de fila; true identifica una configuración
+explícita, incluso si ambos arrays están vacíos. No crea ni modifica datos y no
+expone el channelType redundante por rol. Permite la vista simple y la avanzada
+sin requests por cada rol. Errores Problem Details: 400/401/403/404/500; método
+no soportado, 405 con Allow: GET. Se conserva el GET individual por rol.
+
+### Limpieza histórica e integridad
+
+La migración `20261020000000_scope_channel_and_default_permissions` es posterior
+a las de menciones/defaults; no las modifica. Quita ADMINISTRATOR de defaults
+sin eliminar otros permisos. En overrides TEXT mantiene menciones; en VOICE las
+elimina. En ambos elimina ADMINISTRATOR.
+
+Convierte CONNECT_VOICE→SEND_MESSAGES en TEXT y SEND_MESSAGES→CONNECT_VOICE en
+VOICE solo si el compatible no existe en **ninguna** lista. Si ya existe, su
+estado ALLOW/DENY prevalece y se descarta el incompatible. Se conserva el estado
+de las conversiones, el orden de primera aparición y las filas vacías; se
+normalizan duplicados sin introducir intersecciones. Role.permissions,
+MembershipRole y memberships no se modifican.
+
+Esta conversión es exclusiva de datos históricos, no una equivalencia funcional
+entre permisos. Requests nuevos incompatibles se rechazan con 400. El CHECK de
+defaults prohíbe ADMINISTRATOR; las FKs compuestas y CHECKs de canal garantizan
+tipo, catálogo, disjunción y mismo servidor incluso mediante SQL directo.
+
+## Endpoint interno de validación de menciones
+
+Endpoint para la integración con Messaging (US de menciones — CA1 usuarios y CA2
+roles):
+
+```http
+GET /internal/servers/{serverId}/mentions?userIds={csv}&roleIds={csv}&everyone=true
+X-User-Id: <UUID del autor>        # opcional; necesario para roles y @everyone
+```
+
+Respuesta permitida:
+
+```json
+{
+  "userIds": ["11111111-1111-4111-8111-111111111111"],
+  "roleIds": ["77777777-7777-4777-8777-777777777777"],
+  "everyone": false
+}
+```
+
+- `userIds` (`<@userId>`): **intersección** entre los `userIds` pedidos y los
+  miembros reales del servidor. Los ids que no son miembros (o no existen) se
+  filtran. El owner también califica porque tiene su propia `Membership`.
+- `roleIds` (`<@&roleId>`, CA2): roles **aceptados**. Un rol se acepta solo si
+  pertenece al servidor y el actor (`X-User-Id`) tiene `MENTION_ROLES` en sus
+  permisos base (`defaultPermissions ∪ roles`; el owner y los `ADMINISTRATOR`
+  siempre). Los roles aceptados se **expanden a sus miembros**, que se suman a
+  `userIds`.
+- `everyone=true` (`@everyone`, CA3): se acepta solo si el actor tiene
+  `MENTION_EVERYONE` (opt-in: owner/`ADMINISTRATOR` o un rol que lo conceda) y se
+  **expande a todos los miembros del servidor**. La respuesta devuelve
+  `everyone: true`; sin el permiso devuelve `everyone: false` y no expande nada.
+- `userIds` devuelve primero los usuarios pedidos (en el orden pedido), después
+  los miembros de los roles aceptados y por último los miembros agregados por
+  `@everyone`, sin repetidos, con tope `MAX_RESOLVED_MENTION_USERS` (1000). El
+  request acepta hasta `MAX_MENTION_IDS` (100) ids por parámetro.
+
+`userIds`, `roleIds` y `everyone` son opcionales pero al menos uno debe venir.
+Cada lista es una única cadena separada por comas de UUID, sin entradas vacías,
+deduplicada y normalizada a minúsculas. `everyone`, si viene, debe valer
+exactamente `true`; su ausencia equivale a `false` y cualquier otro valor es
+`400`.
+
+**Fail-soft (nunca 403):** sin `X-User-Id`, con un actor que no es miembro, sin
+el permiso correspondiente o con roles de otro servidor, los roles y `@everyone`
+simplemente no se aceptan ni se expanden (`roleIds: []`, `everyone: false`).
+Messaging persiste el mensaje igual y el token queda como texto plano. Un
+`X-User-Id` malformado se ignora (se trata como ausente).
+
+Consulta la membresía actual sin caché, con `Cache-Control: private, no-store`.
+`serverId` debe ser UUID.
+
+Errores mediante las abstracciones HTTP compartidas y Problem Details:
+
+- `400`: `serverId`, `userIds`, `roleIds`, `everyone` o query inválidos.
+- `404`: servidor inexistente.
+- `405`: método distinto de GET, con `Allow: GET`.
+- `500`: error interno, sin exponer detalles de persistencia.
+
+Messaging lo llama al enviar un mensaje para validar los tokens `<@userId>` y
+`<@&roleId>` del `content` antes de publicarlos como `mentions` y
+`mentionedRoles` (ver
+`discordia-messaging/docs/contracts/mensajeria.contract.md`). La validación es
+**fail-soft**: ante timeout o error, Messaging persiste el mensaje con `mentions`
+y `mentionedRoles` vacíos en lugar de fallar el envío.
+
+**Autenticación pendiente:** igual que el endpoint de membresía, todavía no se
+autentica al servicio llamante; debe restringirse a la red interna y excluirse del
+Gateway público. `x-user-id` es el autor del mensaje, no una identidad verificada
+por este servicio.
 
 ## Eventos de dominio iniciales
 
@@ -490,8 +1608,11 @@ servidor se crea sin ícono.
 
 ### `membership.revoked`
 
-Se persiste una sola vez por abandono efectivo. No se genera cuando
-`leftNow=false` ni al cancelar la transferencia por sí sola.
+Se persiste una sola vez por abandono efectivo (`reason: "LEFT"`) o por un ban
+que elimina una Membership (`reason: "BANNED"`). No se genera cuando
+`leftNow=false`, al repetir un ban existente, al banear a un no miembro ni al
+cancelar la transferencia por sí sola. Los consumidores deben tolerar valores
+nuevos de `reason`.
 
 ```json
 {
@@ -503,7 +1624,7 @@ Se persiste una sola vez por abandono efectivo. No se genera cuando
     "serverId": "uuid",
     "userId": "uuid",
     "revokedAt": "2026-09-25T00:00:00.000Z",
-    "reason": "LEFT"
+    "reason": "LEFT | BANNED"
   }
 }
 ```
@@ -598,7 +1719,8 @@ la operación completa hasta ocho veces en total.
 El evento contiene `serverId`, `deletedBy` y `deletedAt` (ISO), además de su ID
 y fecha de ocurrencia. Los demás servidores no se modifican.
 
-Mensajes y roles no están modelados en este repositorio. El publicador envía los
+Mensajes no están modelados en este repositorio. Roles se persisten desde SCRUM-25,
+con asignación a miembros y unión de permisos de roles, aún sin integrarlos a la autorización. El publicador envía los
 eventos al exchange topic durable `discordia.servers` (configurable mediante
 `RABBITMQ_SERVERS_EXCHANGE`) usando el tipo como routing key. Espera publisher
 confirms, usa mensajes persistentes y exige ruteo a una cola (`mandatory`).
@@ -606,13 +1728,168 @@ Sin una cola suscripta, o ante error, reintenta con el mismo `eventId` y backoff
 de hasta cinco minutos; `publishedAt` solo se escribe después de la confirmación.
 La entrega es al menos una vez y puede ocurrir fuera de orden.
 
-`channel.deleted` contiene `{ serverId, channelId, deletedBy, deletedAt }`.
+`channel.deleted` contiene `{ serverId, channelId, deletedBy, deletedAt, channelCreatedAt }`.
+`channelCreatedAt` (ISO 8601) es aditivo: Messaging lo usa para acotar los buckets
+mensuales que purga; los consumidores que no lo conocen lo ignoran. Se incluye
+también al borrar un canal suelto (`DELETE /servers/{serverId}/channels/{channelId}`).
 En el JSON de RabbitMQ los campos se incluyen tanto en `payload` como en la raíz,
 compatibles con los consumidores existentes de Messaging. El envelope conserva
 `eventId`, `type` y `occurredAt` (ISO 8601).
 
-El borrado local y el registro/publicación del evento no demuestran limpieza
-remota: el consumidor actual de Messaging solo marca el canal como eliminado.
-La eliminación física de mensajes, índices y reacciones requiere cambios allí.
-Por eso CA 1 completo queda pendiente de verificar esa limpieza remota.
+Después del commit, y fuera de la transacción, se borran los eventos **ya
+publicados** del servidor (`server.created` guarda su nombre e ícono). Los
+pendientes se conservan porque todavía tienen que salir. Va fuera de la
+transacción `Serializable` porque el filtro por `payload` recorre la tabla y
+tomaría un predicate lock sobre toda la outbox, chocando con los eventos de
+cualquier otro servidor. Es best effort: si falla se loguea y el borrado ya
+quedó confirmado.
+
+Consumidores: Messaging purga físicamente los mensajes, el índice por id y las
+reacciones de cada canal al consumir `channel.deleted` (ver su contrato); voice
+cierra las salas, notifications cierra la proyección y emite `server.deleted`
+al socket, y el realtime de servers cierra las suscripciones STOMP del servidor.
+Es consistencia eventual: el 204 no espera esa limpieza remota.
 El endpoint puede ser usado por Web y Mobile; este workspace solo contiene Web.
+
+## Eliminación por el staff
+
+```http
+DELETE /staff/servers/{serverId}
+Authorization: Bearer <access token con rol staff>
+Content-Type: application/json
+
+{ "reason": "Incumple los términos", "confirmationName": "Nombre exacto" }
+```
+
+Para servidores que incumplen los términos de la plataforma, sin depender de sus
+administradores. La autenticación es la misma que la de suspensión: el servicio
+verifica el JWT (firma, `type: access`, vencimiento, revocación en Redis y
+`rol: staff`) antes de mirar el body. No confía en `X-User-Role`.
+
+- Funciona esté el servidor activo o **suspendido** (es el paso natural después
+  de investigarlo). El owner, en cambio, no puede borrar un servidor suspendido.
+- `reason` es obligatorio (1 a 512 caracteres tras recortar espacios) y
+  `confirmationName` debe ser el nombre exacto, como en el borrado del owner.
+- En una transacción `Serializable` con retries: inserta la auditoría en
+  `StaffServerDeletion`, borra canales y categorías y borra el servidor
+  (membresías, invitaciones, bans, transferencias de ownership y suspensiones
+  caen en cascada; los roles también lo harán cuando se integre `feat/rol`,
+  porque `Role` y `MembershipRole` usan `ON DELETE CASCADE`). Agrega a la outbox
+  los mismos eventos que el borrado del owner, con `deletedBy` = id del staff.
+  El motivo **no** viaja en los eventos.
+- Si cualquier paso falla se revierte todo, auditoría incluida.
+
+Respuestas: `204` sin cuerpo; `400` UUID, motivo o nombre inválidos; `401` token
+ausente, inválido, vencido o revocado; `403` sin rol staff; `404` servidor
+inexistente (también al repetir el borrado); `405` con `Allow: DELETE`; `415`
+sin `application/json`.
+
+### Auditoría `StaffServerDeletion`
+
+`{ id, serverId, serverName, ownerId, reason, deletedBy, deletedAt }`. **No tiene
+FK a `Server`** a propósito: el servidor se borra físicamente y el registro tiene
+que sobrevivirlo. Guarda solo lo necesario para identificar qué se borró (nombre y
+owner), nada de su contenido. El historial de suspensiones se borra en cascada
+con el servidor. Todavía no hay endpoint para consultarla.
+
+# Suspensión de servidor
+
+El staff de la plataforma puede suspender un servidor para bloquear su actividad
+mientras se investiga una denuncia, **sin borrar nada**: membresías, canales,
+categorías, invitaciones, baneos, transferencias pendientes y mensajes quedan
+intactos. Al reactivarlo, los miembros recuperan el acceso con las mismas filas.
+
+## Modelo
+
+- `Server.suspendedAt` (nullable): estado vigente. No nulo = suspendido. Es lo
+  único que leen los chequeos de acceso.
+- `ServerSuspension`: historial (`reason`, `suspendedBy`, `suspendedAt`,
+  `reactivatedBy`, `reactivatedAt`). Un índice único parcial
+  (`WHERE "reactivatedAt" IS NULL`) garantiza a lo sumo una suspensión abierta
+  por servidor. Ambos se escriben en la misma transacción `Serializable`.
+
+## Endpoints (solo staff, `Authorization: Bearer`)
+
+```http
+POST /staff/servers/{serverId}/suspend
+Content-Type: application/json
+
+{ "reason": "Denuncia por spam" }
+```
+
+`reason` es obligatorio (se recortan espacios; vacío o más de 512 caracteres
+es **400**; campos extra son **400**). Responde **200** con el `StaffServer`
+(`status: "suspended"`, `suspension` con el motivo). **404** si no existe,
+**409** `server is already suspended` si ya estaba suspendido.
+
+```http
+POST /staff/servers/{serverId}/reactivate
+```
+
+Sin body. Responde **200** con `status: "active"` y `suspension: null`. **404**
+si no existe, **409** `server is not suspended` si no estaba suspendido.
+
+```http
+GET /staff/servers/{serverId}/suspensions
+```
+
+Historial completo, la más reciente primero: `{ "data": [StaffServerSuspension] }`.
+
+## Efecto sobre los miembros
+
+Mientras `suspendedAt` no es nulo, toda operación de un miembro **o del owner**
+sobre el servidor responde **403** `server is suspended`: lecturas (canales,
+categorías, miembros, baneos, preview de invitación), escrituras (canales,
+categorías, invitaciones, baneos, borrar el servidor), abandonarlo, unirse por
+invitación y crear/aceptar/rechazar/cancelar transferencias de ownership. Las
+transferencias `PENDING` **siguen pendientes** y se pueden retomar al reactivar.
+
+El chequeo se hace **después** de los de existencia y permisos: alguien ajeno al
+servidor sigue recibiendo su error habitual (`404`/`403`) y no se entera de la
+suspensión. La regla vive en `src/modules/servers/server-suspension.ts`.
+
+- `GET /servers/me` lo sigue listando con `status: "suspended"`.
+- `GET /internal/channels/{channelId}/membership` → `200 { allowed: false }`.
+- `GET /servers/{serverId}/realtime` → **403** y los callbacks de RabbitMQ niegan.
+- Otros servidores del mismo usuario no se ven afectados.
+
+## Eventos
+
+Se publican por la outbox en `discordia.servers` (routing key = tipo), con los
+campos también en la raíz como el resto de los eventos.
+
+`server.suspended`:
+
+```json
+{
+  "serverId": "uuid",
+  "suspensionId": "uuid",
+  "suspendedBy": "uuid-staff",
+  "suspendedAt": "2026-10-16T12:00:00.000Z",
+  "reason": "Denuncia por spam",
+  "channelIds": ["uuid-canal-1", "uuid-canal-2"]
+}
+```
+
+`channelIds` viaja porque Messaging no tiene la relación canal → servidor (igual
+que con `channel.deleted`). Voice usa `serverId` y cierra las salas del servidor.
+
+`server.reactivated`:
+
+```json
+{
+  "serverId": "uuid",
+  "suspensionId": "uuid",
+  "reactivatedBy": "uuid-staff",
+  "reactivatedAt": "2026-10-16T13:00:00.000Z"
+}
+```
+
+Ambos están en el set de avisos de tiempo real: antes de publicarlos se cierran
+las suscripciones STOMP del servidor que ya no están autorizadas (todas, si está
+suspendido) y los clientes reciben `server.order.updated` para volver a pedir el
+estado por REST.
+
+Como los eventos se publican con `mandatory: true`, necesitan al menos una cola
+suscripta (Messaging, Voice o Notifications); si no hay ninguna quedan
+pendientes y se reintentan.

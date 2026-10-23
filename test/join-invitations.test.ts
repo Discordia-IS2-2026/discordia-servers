@@ -20,6 +20,7 @@ test('POST invitation join HTTP contract', async (t) => {
   let uses = 0;
   let membership: { id: string; serverId: string; userId: string; joinedAt: Date } | null = null;
   let bannedUser: string | null = null;
+  let suspendedAt: Date | null = null;
   let transactionCalls = 0;
   const outboxEvents: Array<{ type: string; payload: Record<string, unknown> }> = [];
   const invitation = {
@@ -34,6 +35,8 @@ test('POST invitation join HTTP contract', async (t) => {
     createdAt: joinedAt,
   };
   const tx = {
+    $queryRaw: async () => [{ id: serverId, suspendedAt, defaultRoleId: null }],
+    server: { findUnique: async () => ({ id: serverId, suspendedAt }) },
     membership: {
       findUnique: async ({ where }: { where: { serverId_userId: { userId: string } } }) =>
         membership?.userId === where.serverId_userId.userId ? membership : null,
@@ -122,6 +125,21 @@ test('POST invitation join HTTP contract', async (t) => {
   });
   assert.equal(membership?.userId, userId);
 
+  // Suspendido: nadie entra ni se confirma como miembro, y no se consume la invitación.
+  bannedUser = null;
+  suspendedAt = joinedAt;
+  for (const candidate of [userId, otherUserId]) {
+    await assertProblemDetails(await join(candidate), {
+      status: 403,
+      detail: 'server is suspended',
+      instance: path,
+    });
+  }
+  assert.equal(membership?.userId, userId);
+  assert.equal(uses, 0);
+  assert.equal(outboxEvents.length, 1);
+  suspendedAt = null;
+
   const beforeMalformed = transactionCalls;
   await assertProblemDetails(await join(userId, '/invites/invalid/join'), {
     status: 404,
@@ -142,4 +160,74 @@ test('POST invitation join HTTP contract', async (t) => {
     status: 401,
     instance: path,
   });
+});
+
+test('default ban checker reads ServerBan through the join transaction', async (t) => {
+  let uses = 0;
+  const createdMemberships: unknown[] = [];
+  const banQueries: unknown[] = [];
+  const tx = {
+    $queryRaw: async () => [{ id: serverId, suspendedAt: null, defaultRoleId: null }],
+    server: { findUnique: async () => ({ id: serverId, suspendedAt: null }) },
+    invitation: {
+      findUnique: async () => ({
+        id: invitationId,
+        serverId,
+        code,
+        createdBy: userId,
+        expiresAt: null,
+        maxUses: 5,
+        uses,
+        revokedAt: null,
+        createdAt: joinedAt,
+      }),
+      update: async () => {
+        uses++;
+      },
+    },
+    membership: {
+      findUnique: async () => null,
+      createMany: async (query: unknown) => {
+        createdMemberships.push(query);
+        return { count: 1 };
+      },
+    },
+    serverBan: {
+      findUnique: async (query: { where: { serverId_userId: { userId: string } } }) => {
+        banQueries.push(query);
+        return query.where.serverId_userId.userId === otherUserId ? { id: invitationId } : null;
+      },
+    },
+  };
+  // Solo el cliente transaccional expone serverBan: una consulta fuera de la transacción fallaría.
+  const db = {
+    $transaction: async (work: (transaction: typeof tx) => unknown) => work(tx),
+  } as unknown as PrismaClient;
+  const app = createApp(db);
+  app.listen(0, '127.0.0.1');
+  await once(app, 'listening');
+  t.after(
+    () =>
+      new Promise<void>((resolve, reject) =>
+        app.close((error) => (error ? reject(error) : resolve())),
+      ),
+  );
+  const path = `/invites/${code}/join`;
+  const response = await fetch(`http://127.0.0.1:${(app.address() as AddressInfo).port}${path}`, {
+    method: 'POST',
+    headers: { 'x-user-id': otherUserId },
+  });
+  await assertProblemDetails(response, {
+    status: 403,
+    detail: 'user is banned from this server',
+    instance: path,
+  });
+  assert.deepEqual(banQueries, [
+    {
+      where: { serverId_userId: { serverId, userId: otherUserId } },
+      select: { id: true },
+    },
+  ]);
+  assert.equal(uses, 0);
+  assert.deepEqual(createdMemberships, []);
 });

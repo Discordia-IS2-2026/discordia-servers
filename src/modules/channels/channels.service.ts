@@ -1,49 +1,379 @@
+import { effectivePermissions, hasAdministratorRole } from '../roles/effective-permissions.js';
+import { effectiveChannelPermissions } from '../roles/effective-channel-permissions.js';
+import {
+  PERMISSION_ADMINISTRATOR,
+  PERMISSION_VIEW_CHANNEL,
+  areChannelPermissionsCompatible,
+  permissionsForChannelType,
+} from '../roles/permissions.js';
+import type {
+  ChannelRolePermissionsInput,
+  ChannelRolePermissionsResponseDto,
+  ChannelPermissionsResponseDto,
+} from './dtos/channel-role-permissions.dto.js';
 import { channelDeletedEvent } from '../outbox/deletion-events.js';
+import { serverOrderUpdatedEvent } from '../outbox/server-order-events.js';
 import {
   BadRequestError,
   ConflictError,
   ForbiddenError,
   NotFoundError,
 } from '../../http/errors.js';
+import { assertServerNotSuspended, isServerSuspended } from '../servers/server-suspension.js';
 import type { ChannelsRepository, ChannelsTransactionRepository } from './channels.repository.js';
 import type {
   CheckMembershipInput,
   CheckMembershipResponseDto,
 } from './dtos/check-membership.dto.js';
-import { toChannelResponse, type ChannelResponseDto } from './dtos/channel-response.dto.js';
+import {
+  toChannelResponse,
+  type ChannelResponseDto,
+  type VisibleChannelResponseDto,
+} from './dtos/channel-response.dto.js';
 import type { CreateChannelInput } from './dtos/create-channel.dto.js';
 import type { UpdateChannelInput } from './dtos/update-channel.dto.js';
+import {
+  MAX_PERMISSIONS_VERSION,
+  type BatchChannelPermissionsInput,
+} from './dtos/batch-channel-permissions.dto.js';
+
+const versionConflict = () =>
+  new ConflictError(
+    'channel permissions changed; reload the configuration before saving',
+    'CHANNEL_PERMISSIONS_VERSION_CONFLICT',
+  );
+const samePermissions = (a: readonly string[], b: readonly string[]): boolean =>
+  JSON.stringify([...new Set(a)].sort()) === JSON.stringify([...new Set(b)].sort());
 
 export class ChannelsService {
   constructor(private readonly repository: ChannelsRepository) {}
 
-  private async canViewChannels(
+  /**
+   * Structural channel administration is deliberately narrower than role
+   * management: only the owner or a real member with ADMINISTRATOR may do it.
+   * Defaults and channel overrides never confer this authority.
+   */
+  private async requireChannelAdministration(
     repository: ChannelsTransactionRepository,
     serverId: string,
     userId: string,
-  ): Promise<boolean> {
+  ) {
     const server = await repository.findServer(serverId);
     if (!server) throw new NotFoundError('server not found');
-    return (
-      server.ownerId === userId || (await repository.findMembership(serverId, userId)) !== null
-    );
+    if (server.ownerId !== userId) {
+      const membership = await repository.findMembershipWithRoles(serverId, userId);
+      if (!membership || !hasAdministratorRole(membership.roles.map(({ role }) => role)))
+        throw new ForbiddenError('only the server owner or an administrator can manage channels');
+    }
+    assertServerNotSuspended(server);
+    return server;
   }
 
+  private async requirePermissionAdministration(
+    repository: ChannelsTransactionRepository,
+    serverId: string,
+    userId: string,
+    channelId: string,
+    roleId?: string,
+  ) {
+    await this.requireChannelAdministration(repository, serverId, userId);
+    const channel = await repository.findChannel(channelId);
+    if (!channel || channel.serverId !== serverId) throw new NotFoundError('channel not found');
+    if (roleId !== undefined) {
+      const role = await repository.findRole(roleId);
+      if (!role || role.serverId !== serverId) throw new NotFoundError('role not found');
+    }
+    return channel;
+  }
+
+  listRolePermissions(
+    serverId: string,
+    channelId: string,
+    userId: string,
+  ): Promise<ChannelPermissionsResponseDto> {
+    return this.repository.transaction(async (repository) => {
+      const channel = await this.requirePermissionAdministration(
+        repository,
+        serverId,
+        userId,
+        channelId,
+      );
+      return this.permissionsSnapshot(
+        repository,
+        serverId,
+        channelId,
+        channel.type,
+        channel.permissionsVersion,
+      );
+    });
+  }
+
+  private async permissionsSnapshot(
+    repository: ChannelsTransactionRepository,
+    serverId: string,
+    channelId: string,
+    channelType: 'TEXT' | 'VOICE',
+    version: number,
+  ): Promise<ChannelPermissionsResponseDto> {
+    const roles = await repository.listRolesWithChannelPermissions(serverId, channelId);
+    return {
+      channelId,
+      channelType,
+      version,
+      availablePermissions: permissionsForChannelType(channelType),
+      data: roles.map((role) => ({
+        channelId,
+        roleId: role.id,
+        name: role.name,
+        position: role.position,
+        configured: role.channelPermissions.length > 0,
+        allow: role.channelPermissions[0]?.allow ?? [],
+        deny: role.channelPermissions[0]?.deny ?? [],
+      })),
+    };
+  }
+
+  private validateChannelPermissions(type: 'TEXT' | 'VOICE', input: ChannelRolePermissionsInput) {
+    if (!areChannelPermissionsCompatible(type, [...input.allow, ...input.deny]))
+      throw new BadRequestError(
+        `allow and deny may only contain ${permissionsForChannelType(type).join(', ')} for ${type} channels`,
+      );
+  }
+
+  private async advanceVersion(
+    repository: ChannelsTransactionRepository,
+    channelId: string,
+    version: number,
+  ) {
+    if (version >= MAX_PERMISSIONS_VERSION)
+      throw new ConflictError(
+        'channel permissions version is exhausted',
+        'CHANNEL_PERMISSIONS_VERSION_EXHAUSTED',
+      );
+    if ((await repository.advancePermissionsVersion(channelId, version)).count !== 1)
+      throw versionConflict();
+    return version + 1;
+  }
+
+  batchRolePermissions(
+    serverId: string,
+    channelId: string,
+    userId: string,
+    input: BatchChannelPermissionsInput,
+  ): Promise<ChannelPermissionsResponseDto> {
+    return this.repository.transaction(async (repository) => {
+      const channel = await this.requirePermissionAdministration(
+        repository,
+        serverId,
+        userId,
+        channelId,
+      );
+      if (channel.permissionsVersion !== input.expectedVersion) throw versionConflict();
+      const roleIds = input.changes.map((change) => change.roleId);
+      const roles = await repository.findRoles(serverId, roleIds);
+      if (roles.length !== roleIds.length) throw new NotFoundError('role not found');
+      for (const change of input.changes) {
+        if (!('reset' in change)) this.validateChannelPermissions(channel.type, change);
+      }
+      const existing = await repository.findChannelRolePermissions(channelId, serverId, roleIds);
+      const byRole = new Map(existing.map((row) => [row.roleId, row]));
+      const changes = input.changes.filter((change) => {
+        const current = byRole.get(change.roleId);
+        return 'reset' in change
+          ? current !== undefined
+          : !current ||
+              !samePermissions(current.allow, change.allow) ||
+              !samePermissions(current.deny, change.deny);
+      });
+      let version = channel.permissionsVersion;
+      if (changes.length > 0) {
+        // CAS is shared with individual writers. Serializable retries reread authorization/version.
+        version = await this.advanceVersion(repository, channelId, version);
+        for (const change of changes) {
+          if ('reset' in change)
+            await repository.deleteRolePermissionOverride(channelId, change.roleId);
+          else
+            await repository.putRolePermissionOverride(
+              channelId,
+              change.roleId,
+              serverId,
+              { allow: change.allow, deny: change.deny },
+              channel.type,
+            );
+        }
+      }
+      return this.permissionsSnapshot(repository, serverId, channelId, channel.type, version);
+    });
+  }
+
+  getRolePermissions(
+    serverId: string,
+    channelId: string,
+    roleId: string,
+    userId: string,
+  ): Promise<ChannelRolePermissionsResponseDto> {
+    return this.repository.transaction(async (repository) => {
+      await this.requirePermissionAdministration(repository, serverId, userId, channelId, roleId);
+      const override = await repository.findRolePermissionOverride(channelId, roleId);
+      return { channelId, roleId, allow: override?.allow ?? [], deny: override?.deny ?? [] };
+    });
+  }
+
+  putRolePermissions(
+    serverId: string,
+    channelId: string,
+    roleId: string,
+    userId: string,
+    input: ChannelRolePermissionsInput,
+  ): Promise<ChannelRolePermissionsResponseDto> {
+    return this.repository.transaction(async (repository) => {
+      const channel = await this.requirePermissionAdministration(
+        repository,
+        serverId,
+        userId,
+        channelId,
+        roleId,
+      );
+      this.validateChannelPermissions(channel.type, input);
+      const current = await repository.findRolePermissionOverride(channelId, roleId);
+      if (
+        current &&
+        samePermissions(current.allow, input.allow) &&
+        samePermissions(current.deny, input.deny)
+      )
+        return { channelId, roleId, allow: input.allow, deny: input.deny };
+      await this.advanceVersion(repository, channelId, channel.permissionsVersion);
+      const override = await repository.putRolePermissionOverride(
+        channelId,
+        roleId,
+        serverId,
+        input,
+        channel.type,
+      );
+      return { channelId, roleId, allow: override.allow, deny: override.deny };
+    });
+  }
+
+  deleteRolePermissions(
+    serverId: string,
+    channelId: string,
+    roleId: string,
+    userId: string,
+  ): Promise<void> {
+    return this.repository.transaction(async (repository) => {
+      const channel = await this.requirePermissionAdministration(
+        repository,
+        serverId,
+        userId,
+        channelId,
+        roleId,
+      );
+      if (await repository.findRolePermissionOverride(channelId, roleId)) {
+        await this.advanceVersion(repository, channelId, channel.permissionsVersion);
+        await repository.deleteRolePermissionOverride(channelId, roleId);
+      }
+    });
+  }
+
+  private async findServerForMember(
+    repository: ChannelsTransactionRepository,
+    serverId: string,
+    userId: string,
+  ) {
+    const server = await repository.findServer(serverId);
+    if (!server) throw new NotFoundError('server not found');
+    const isOwner = server.ownerId === userId;
+    const membership = isOwner ? null : await repository.findMembershipWithRoles(serverId, userId);
+    return { server, isMember: isOwner || membership !== null, isOwner, membership };
+  }
+
+  // Lo consultan messaging (REST y handshake WS) y voice. Un servidor suspendido
+  // responde 200 { allowed: false }: esos clientes solo entienden 200/403, y un
+  // código nuevo los haría fallar con 5xx en vez de negar el acceso.
   checkMembership(input: CheckMembershipInput): Promise<CheckMembershipResponseDto> {
     return this.repository.transaction(async (repository) => {
       const channel = await repository.findChannel(input.channelId);
       if (!channel) throw new NotFoundError('channel not found');
-      return { allowed: await this.canViewChannels(repository, channel.serverId, input.userId) };
+      const server = await repository.findServer(channel.serverId);
+      if (!server) throw new NotFoundError('server not found');
+      const isOwner = server.ownerId === input.userId;
+      const membership = isOwner
+        ? null
+        : await repository.findMembershipWithRoles(channel.serverId, input.userId);
+      // Los defaults del servidor son para sus miembros, no para cualquiera que
+      // conozca el channelId. Sin membership (y sin ser owner) no hay acceso.
+      if ((!isOwner && !membership) || isServerSuspended(server)) {
+        return {
+          allowed: false,
+          serverId: channel.serverId,
+          channelType: channel.type,
+          permissions: [],
+        };
+      }
+      const basePermissions = effectivePermissions({
+        isOwner,
+        roles: membership?.roles.map(({ role }) => role) ?? [],
+        serverDefaults: server.defaultPermissions,
+      });
+      const roleIds = membership?.roles.map(({ role }) => role.id) ?? [];
+      const overrides =
+        !isOwner && !basePermissions.includes(PERMISSION_ADMINISTRATOR) && roleIds.length > 0
+          ? await repository.findChannelRolePermissions(input.channelId, channel.serverId, roleIds)
+          : [];
+      const permissions = effectiveChannelPermissions({
+        isOwner,
+        basePermissions,
+        channelRolePermissions: overrides,
+      });
+      return {
+        allowed: permissions.includes(PERMISSION_VIEW_CHANNEL),
+        serverId: channel.serverId,
+        channelType: channel.type,
+        permissions,
+      };
     });
   }
 
-  list(serverId: string, userId: string): Promise<ChannelResponseDto[]> {
+  list(serverId: string, userId: string): Promise<VisibleChannelResponseDto[]> {
     return this.repository.transaction(async (repository) => {
-      if (!(await this.canViewChannels(repository, serverId, userId))) {
-        throw new ForbiddenError('only server members can view channels');
+      const { server, isMember, isOwner, membership } = await this.findServerForMember(
+        repository,
+        serverId,
+        userId,
+      );
+      if (!isMember) throw new ForbiddenError('only server members can view channels');
+      assertServerNotSuspended(server);
+      const roles = membership?.roles.map(({ role }) => role) ?? [];
+      const basePermissions = effectivePermissions({
+        isOwner,
+        roles,
+        serverDefaults: server.defaultPermissions,
+      });
+      const [channels, overrides] = await Promise.all([
+        repository.list(serverId),
+        !isOwner && !basePermissions.includes(PERMISSION_ADMINISTRATOR) && roles.length > 0
+          ? repository.findServerChannelRolePermissions(
+              serverId,
+              roles.map((role) => role.id),
+            )
+          : [],
+      ]);
+      const byChannel = new Map<string, typeof overrides>();
+      for (const override of overrides) {
+        const grouped = byChannel.get(override.channelId) ?? [];
+        grouped.push(override);
+        byChannel.set(override.channelId, grouped);
       }
-      const channels = await repository.list(serverId);
-      return channels.map(toChannelResponse);
+      return channels.flatMap((channel) => {
+        const permissions = effectiveChannelPermissions({
+          isOwner,
+          basePermissions,
+          channelRolePermissions: byChannel.get(channel.id) ?? [],
+        });
+        return permissions.includes(PERMISSION_VIEW_CHANNEL)
+          ? [{ ...toChannelResponse(channel), effectivePermissions: permissions }]
+          : [];
+      });
     });
   }
 
@@ -53,6 +383,7 @@ export class ChannelsService {
       if (!server) throw new NotFoundError('server not found');
       if (server.ownerId !== userId)
         throw new ForbiddenError('only the server owner can delete channels');
+      assertServerNotSuspended(server);
       const channel = await repository.findChannel(channelId);
       if (!channel || channel.serverId !== serverId) throw new NotFoundError('channel not found');
       await repository.delete(channelId);
@@ -60,7 +391,9 @@ export class ChannelsService {
         { serverId, categoryId: channel.categoryId },
         channel.position,
       );
-      await outbox.append([channelDeletedEvent(serverId, channelId, userId, new Date())]);
+      await outbox.append([
+        channelDeletedEvent(serverId, channelId, userId, new Date(), channel.createdAt),
+      ]);
     });
   }
 
@@ -70,12 +403,8 @@ export class ChannelsService {
     userId: string,
     input: UpdateChannelInput,
   ): Promise<ChannelResponseDto> {
-    return this.repository.transaction(async (repository) => {
-      const server = await repository.findServer(serverId);
-      if (!server) throw new NotFoundError('server not found');
-      if (server.ownerId !== userId) {
-        throw new ForbiddenError('only the server owner can edit channels');
-      }
+    return this.repository.transaction(async (repository, outbox) => {
+      await this.requireChannelAdministration(repository, serverId, userId);
       const channel = await repository.findChannel(channelId);
       if (!channel || channel.serverId !== serverId) throw new NotFoundError('channel not found');
       const categoryId = input.categoryId === undefined ? channel.categoryId : input.categoryId;
@@ -96,15 +425,32 @@ export class ChannelsService {
         }
       }
       if (moving) {
-        const position = ((await repository.maxPosition({ serverId, categoryId })) ?? -1) + 1;
-        if (position > 2147483647) throw new ConflictError('channel positions are exhausted');
+        const endPosition = ((await repository.maxPosition({ serverId, categoryId })) ?? -1) + 1;
+        if (endPosition > 2147483647) throw new ConflictError('channel positions are exhausted');
+        const position = input.position ?? endPosition;
+        if (position > endPosition)
+          throw new BadRequestError(`position must be between 0 and ${endPosition}`);
         await repository.closePositionGap(
           { serverId, categoryId: channel.categoryId },
           channel.position,
         );
-        return toChannelResponse(await repository.update(channelId, { ...input, position }));
+        if (position < endPosition)
+          await repository.shiftPositions({ serverId, categoryId }, position);
+        const updated = await repository.update(channelId, { ...input, position });
+        await outbox.append([serverOrderUpdatedEvent(serverId)]);
+        return toChannelResponse(updated);
       }
-      return toChannelResponse(await repository.update(channelId, input));
+      if (input.position !== undefined && input.position !== channel.position) {
+        const endPosition = (await repository.maxPosition({ serverId, categoryId })) ?? 0;
+        if (input.position > endPosition)
+          throw new BadRequestError(`position must be between 0 and ${endPosition}`);
+        await repository.shiftRange({ serverId, categoryId }, channel.position, input.position);
+      }
+      const updated = await repository.update(channelId, input);
+      if (input.position !== undefined && input.position !== channel.position) {
+        await outbox.append([serverOrderUpdatedEvent(serverId)]);
+      }
+      return toChannelResponse(updated);
     });
   }
 
@@ -114,6 +460,7 @@ export class ChannelsService {
       if (!server) throw new NotFoundError('server not found');
       if (server.ownerId !== userId)
         throw new ForbiddenError('only the server owner can create channels');
+      assertServerNotSuspended(server);
       if (input.categoryId !== null) {
         const category = await repository.findCategory(input.categoryId);
         if (!category || category.serverId !== serverId) {
