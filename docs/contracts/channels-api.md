@@ -148,9 +148,10 @@ de mensajes, índices y reacciones debe completarse en ese servicio.
 
 `PATCH /servers/{serverId}/channels/{channelId}`
 
-Requiere `X-User-Id` y `Content-Type: application/json`. Por ahora, como no
-existen roles, únicamente el propietario del servidor puede editar canales.
-Los demás usuarios reciben `403`; no se confía en permisos enviados en el cuerpo.
+Requiere `X-User-Id` y `Content-Type: application/json`. Puede editar el owner
+o un miembro real con `ADMINISTRATOR` concedido por un rol asignado. Defaults,
+overrides de canal y `MANAGE_ROLES` por sí solos no conceden esta autoridad. Los
+demás usuarios reciben `403`; no se confía en permisos enviados en el cuerpo.
 
 ```json
 { "name": "anuncios", "topic": "Novedades del servidor" }

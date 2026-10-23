@@ -1759,7 +1759,7 @@ export const openapi = {
         operationId: 'updateChannel',
         summary: 'Editar nombre, tema o categoría de un canal',
         description:
-          'Solo el propietario del servidor puede editar el canal mientras no existan roles. Los campos omitidos se conservan. topic admite null o texto vacío para quitar el tema. Los nombres son únicos por servidor y categoría y distinguen mayúsculas.',
+          'El owner o un miembro real con ADMINISTRATOR mediante un rol asignado puede editar y reordenar el canal. MANAGE_ROLES, defaults y overrides no conceden esta autoridad. Los campos omitidos se conservan. topic admite null o texto vacío para quitar el tema. Los nombres son únicos por servidor y categoría y distinguen mayúsculas.',
         security: [{ MockUserId: [] }],
         parameters: ['serverId', 'channelId'].map((name) => ({
           name,
@@ -1796,7 +1796,7 @@ export const openapi = {
           },
           '400': errorResponse('UUID, JSON o campos inválidos'),
           '401': errorResponse('Identidad ausente o inválida'),
-          '403': errorResponse('Solo el propietario puede editar canales'),
+          '403': errorResponse('Requiere owner o ADMINISTRATOR por rol asignado'),
           '404': errorResponse('Servidor o canal inexistente en ese servidor'),
           '405': {
             ...errorResponse('Método no permitido'),

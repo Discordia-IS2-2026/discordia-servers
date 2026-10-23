@@ -48,6 +48,27 @@ const samePermissions = (a: readonly string[], b: readonly string[]): boolean =>
 export class ChannelsService {
   constructor(private readonly repository: ChannelsRepository) {}
 
+  /**
+   * Structural channel administration is deliberately narrower than role
+   * management: only the owner or a real member with ADMINISTRATOR may do it.
+   * Defaults and channel overrides never confer this authority.
+   */
+  private async requireChannelAdministration(
+    repository: ChannelsTransactionRepository,
+    serverId: string,
+    userId: string,
+  ) {
+    const server = await repository.findServer(serverId);
+    if (!server) throw new NotFoundError('server not found');
+    if (server.ownerId !== userId) {
+      const membership = await repository.findMembershipWithRoles(serverId, userId);
+      if (!membership || !hasAdministratorRole(membership.roles.map(({ role }) => role)))
+        throw new ForbiddenError('only the server owner or an administrator can manage channels');
+    }
+    assertServerNotSuspended(server);
+    return server;
+  }
+
   private async requirePermissionAdministration(
     repository: ChannelsTransactionRepository,
     serverId: string,
@@ -55,16 +76,7 @@ export class ChannelsService {
     channelId: string,
     roleId?: string,
   ) {
-    const server = await repository.findServer(serverId);
-    if (!server) throw new NotFoundError('server not found');
-    if (server.ownerId !== userId) {
-      const membership = await repository.findMembershipWithRoles(serverId, userId);
-      if (!membership || !hasAdministratorRole(membership.roles.map(({ role }) => role)))
-        throw new ForbiddenError(
-          'only the server owner or an administrator can manage channel permissions',
-        );
-    }
-    assertServerNotSuspended(server);
+    await this.requireChannelAdministration(repository, serverId, userId);
     const channel = await repository.findChannel(channelId);
     if (!channel || channel.serverId !== serverId) throw new NotFoundError('channel not found');
     if (roleId !== undefined) {
@@ -392,12 +404,7 @@ export class ChannelsService {
     input: UpdateChannelInput,
   ): Promise<ChannelResponseDto> {
     return this.repository.transaction(async (repository, outbox) => {
-      const server = await repository.findServer(serverId);
-      if (!server) throw new NotFoundError('server not found');
-      if (server.ownerId !== userId) {
-        throw new ForbiddenError('only the server owner can edit channels');
-      }
-      assertServerNotSuspended(server);
+      await this.requireChannelAdministration(repository, serverId, userId);
       const channel = await repository.findChannel(channelId);
       if (!channel || channel.serverId !== serverId) throw new NotFoundError('channel not found');
       const categoryId = input.categoryId === undefined ? channel.categoryId : input.categoryId;

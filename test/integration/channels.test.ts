@@ -357,4 +357,46 @@ test('channel creation against PostgreSQL', async (t) => {
       );
     },
   );
+  await t.test('an assigned ADMINISTRATOR can edit and reorder channels', async () => {
+    const administratorId = randomUUID();
+    const membership = await prisma.membership.create({
+      data: { serverId, userId: administratorId },
+    });
+    const role = await prisma.role.create({
+      data: {
+        serverId,
+        name: 'Channel administrator',
+        position: 0,
+        permissions: ['ADMINISTRATOR'],
+      },
+    });
+    await prisma.membershipRole.create({ data: { membershipId: membership.id, roleId: role.id } });
+    const first = await create({ name: 'admin-reorder-first', type: 'TEXT' });
+    const second = await create({ name: 'admin-reorder-second', type: 'TEXT' });
+
+    const response = await fetch(`${baseUrl}/servers/${serverId}/channels/${second.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', 'x-user-id': administratorId },
+      body: JSON.stringify({
+        name: 'admin-edited',
+        topic: 'Managed by an administrator',
+        position: first.position,
+      }),
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(
+      (await group(null))
+        .filter((channel) => channel.id === first.id || channel.id === second.id)
+        .map((channel) => [channel.id, channel.position]),
+      [
+        [second.id, first.position],
+        [first.id, first.position + 1],
+      ],
+    );
+    assert.equal(
+      (await prisma.channel.findUniqueOrThrow({ where: { id: second.id } })).topic,
+      'Managed by an administrator',
+    );
+  });
 });

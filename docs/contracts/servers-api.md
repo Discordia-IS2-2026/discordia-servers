@@ -1261,9 +1261,10 @@ concesión. Si un canal activo desaparece del snapshot, deben retirar su histori
 y volver al servidor. No deben consultar el endpoint interno ni repetir su lógica.
 
 POST/PATCH de canales mantienen sus respuestas Channel actuales (sin este campo
-derivado); refrescar el listado tras mutaciones para obtener permisos. Administración
-y reordenamiento de canales siguen siendo owner-only y reciben todos los canales
-por su bypass. Las categorías y sus operaciones no cambian. Messaging Search ya
+derivado); refrescar el listado tras mutaciones para obtener permisos. PATCH y
+reordenamiento de canales admiten al owner o a un miembro real con ADMINISTRATOR
+asignado por rol; creación, borrado y operaciones de categorías siguen siendo
+owner-only. Las categorías y sus operaciones no cambian. Messaging Search ya
 consulta este listado con la identidad del actor y tolera campos adicionales;
 el subconjunto filtrado es compatible con sus comprobaciones posteriores.
 

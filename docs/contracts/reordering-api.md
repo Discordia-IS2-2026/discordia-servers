@@ -2,8 +2,10 @@
 
 ## Confirmar un cambio
 
-El cliente confirma el cambio enviando un PATCH autenticado. Solo el owner puede
-reordenar: el modelo actual no tiene roles de administrador para otros miembros.
+El cliente confirma el cambio enviando un PATCH autenticado. El owner o un
+miembro real con `ADMINISTRATOR` asignado por un rol puede reordenar canales.
+`MANAGE_ROLES`, defaults y overrides de canal no conceden esta autoridad. El
+reordenamiento de categorías continúa siendo exclusivo del owner.
 
 ```http
 PATCH /servers/{serverId}/channels/{channelId}
@@ -40,7 +42,8 @@ otros grupos de canales. Un fallo revierte todos los cambios.
 - 400: campos desconocidos, posicion no entera, negativa o fuera de rango, UUID
   invalido o categoria destino ajena al servidor.
 - 401: identidad ausente o invalida.
-- 403: usuario distinto del owner; no se modifica el orden.
+- 403: actor que no es owner ni ADMINISTRATOR por rol asignado; no se modifica
+  el orden.
 - 404: servidor o elemento inexistente en el servidor indicado.
 - 409: nombre duplicado en el grupo destino o conflicto de persistencia.
 - 405, 413, 415 y 500: errores HTTP comunes del servicio.
