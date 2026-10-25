@@ -1,12 +1,26 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
 import { serializableTransaction } from '../../infra/database/transaction.js';
 import type { OutboxEventRepository } from '../outbox/outbox-event.repository.js';
+import type { BanAuthorityReader, BanMemberRoles } from './ban-permission-checker.js';
 import { PrismaOutboxEventRepository } from '../outbox/prisma-outbox-event.repository.js';
 import type { CreateBanDto } from './dtos/create-ban.dto.js';
 import type { ListBansInput } from './dtos/list-bans.dto.js';
 
-export class BansTransactionRepository {
+export class BansTransactionRepository implements BanAuthorityReader {
   constructor(private readonly tx: Prisma.TransactionClient) {}
+
+  async findMemberRoles(serverId: string, userId: string): Promise<BanMemberRoles> {
+    const membership = await this.tx.membership.findUnique({
+      where: { serverId_userId: { serverId, userId } },
+      select: {
+        roles: {
+          where: { role: { serverId } },
+          select: { role: { select: { position: true, permissions: true } } },
+        },
+      },
+    });
+    return membership ? membership.roles.map(({ role }) => role) : null;
+  }
 
   findServer(serverId: string) {
     return this.tx.server.findUnique({
@@ -50,8 +64,21 @@ export class BansTransactionRepository {
   }
 }
 
-export class BansRepository {
+export class BansRepository implements BanAuthorityReader {
   constructor(private readonly db: PrismaClient) {}
+
+  async findMemberRoles(serverId: string, userId: string): Promise<BanMemberRoles> {
+    const membership = await this.db.membership.findUnique({
+      where: { serverId_userId: { serverId, userId } },
+      select: {
+        roles: {
+          where: { role: { serverId } },
+          select: { role: { select: { position: true, permissions: true } } },
+        },
+      },
+    });
+    return membership ? membership.roles.map(({ role }) => role) : null;
+  }
 
   findServer(serverId: string) {
     return this.db.server.findUnique({

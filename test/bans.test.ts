@@ -4,7 +4,10 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import type { OwnershipTransfer, PrismaClient, ServerBan } from '../src/generated/prisma/client.js';
-import type { BanPermissionChecker } from '../src/modules/bans/index.js';
+import {
+  BAN_TARGET_ROLE_TOO_HIGH_DETAIL,
+  type BanPermissionChecker,
+} from '../src/modules/bans/index.js';
 import { OwnerOnlyBanPermissionChecker } from '../src/modules/bans/owner-only-ban-permission-checker.js';
 import { assertProblemDetails } from './helpers/problem-details.js';
 
@@ -14,12 +17,14 @@ const { createApp } = await import('../src/app.js');
 
 type Where = { serverId_userId: { serverId: string; userId: string } };
 type OutboxRow = { id: string; type: string; payload: Record<string, unknown>; occurredAt: Date };
+type FakeRole = { position: number; permissions: string[] };
+type FakeMembership = { id: string; roles?: FakeRole[] };
 
 const createFakeDb = (serverId: string, ownerId: string) => {
   const state = {
     serverExists: true,
     bans: [] as ServerBan[],
-    memberships: new Map<string, { id: string }>(),
+    memberships: new Map<string, FakeMembership>(),
     transfers: [] as OwnershipTransfer[],
     outbox: [] as OutboxRow[],
     banQueries: [] as unknown[],
@@ -59,8 +64,12 @@ const createFakeDb = (serverId: string, ownerId: string) => {
       },
     },
     membership: {
-      findUnique: async ({ where }: { where: Where }) =>
-        state.memberships.get(where.serverId_userId.userId) ?? null,
+      findUnique: async ({ where }: { where: Where }) => {
+        const membership = state.memberships.get(where.serverId_userId.userId);
+        return membership
+          ? { id: membership.id, roles: (membership.roles ?? []).map((role) => ({ role })) }
+          : null;
+      },
       deleteMany: async ({ where }: { where: { id: string } }) => {
         for (const [userId, membership] of state.memberships) {
           if (membership.id === where.id) {
@@ -279,7 +288,7 @@ test('ban invariants hold even when the permission checker allows the action', a
   const allowAll: BanPermissionChecker = {
     canBan: async (...args) => {
       calls.push(['canBan', ...args]);
-      return true;
+      return { allowed: true };
     },
     canListBans: async () => true,
     canRevoke: async () => true,
@@ -304,7 +313,14 @@ test('ban invariants hold even when the permission checker allows the action', a
     instance: path,
   });
   assert.equal(state.bans.length, 0);
-  assert.deepEqual(calls[0], ['canBan', moderatorId, ownerId, { id: serverId, ownerId }]);
+  assert.deepEqual(calls[0]?.slice(0, 4), [
+    'canBan',
+    moderatorId,
+    ownerId,
+    { id: serverId, ownerId },
+  ]);
+  // El checker recibe el repositorio de la transacción para leer roles.
+  assert.equal(typeof (calls[0]?.[4] as { findMemberRoles?: unknown }).findMemberRoles, 'function');
 
   const target = randomUUID();
   assert.equal((await ban(target)).status, 201);
@@ -450,10 +466,90 @@ test('OwnerOnlyBanPermissionChecker only authorizes the server owner', async () 
   const checker = new OwnerOnlyBanPermissionChecker();
   const server = { id: randomUUID(), ownerId: randomUUID() };
   const other = randomUUID();
-  assert.equal(await checker.canBan(server.ownerId, other, server), true);
-  assert.equal(await checker.canBan(other, randomUUID(), server), false);
+  assert.deepEqual(await checker.canBan(server.ownerId, other, server), { allowed: true });
+  assert.deepEqual(await checker.canBan(other, randomUUID(), server), {
+    allowed: false,
+    reason: 'MISSING_PERMISSION',
+  });
   assert.equal(await checker.canListBans(server.ownerId, server), true);
   assert.equal(await checker.canListBans(other, server), false);
   assert.equal(await checker.canRevoke(server.ownerId, server), true);
   assert.equal(await checker.canRevoke(other, server), false);
+});
+
+test('members with an ADMINISTRATOR role moderate within the role hierarchy', async (t) => {
+  const serverId = randomUUID();
+  const ownerId = randomUUID();
+  const adminId = randomUUID();
+  const { db, state } = createFakeDb(serverId, ownerId);
+  const admin: FakeRole = { position: 5, permissions: ['ADMINISTRATOR'] };
+  state.memberships.set(adminId, { id: randomUUID(), roles: [admin] });
+  const base = await startApp(t, db);
+  const path = `/servers/${serverId}/bans`;
+  const ban = (userId: string) =>
+    fetch(base + path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-user-id': adminId },
+      body: JSON.stringify({ userId }),
+    });
+  const member = (roles: FakeRole[] = []) => {
+    const userId = randomUUID();
+    state.memberships.set(userId, { id: randomUUID(), roles });
+    return userId;
+  };
+
+  await t.test('bans a member without roles or with a lower role', async () => {
+    const plain = member();
+    const lower = member([{ position: 4, permissions: ['MANAGE_ROLES'] }]);
+    assert.equal((await ban(plain)).status, 201);
+    assert.equal((await ban(lower)).status, 201);
+    assert.equal(state.memberships.has(plain), false);
+    assert.equal(state.memberships.has(lower), false);
+    assert.equal(state.bans.at(-1)?.bannedBy, adminId);
+    assert.equal(state.outbox.at(-1)?.type, 'membership.revoked');
+  });
+
+  await t.test('rejects a target with an equal or higher role', async () => {
+    for (const position of [5, 6]) {
+      const target = member([{ position, permissions: [] }]);
+      const bansBefore = state.bans.length;
+      await assertProblemDetails(await ban(target), {
+        status: 403,
+        detail: BAN_TARGET_ROLE_TOO_HIGH_DETAIL,
+        instance: path,
+      });
+      assert.equal(state.bans.length, bansBefore);
+      assert.equal(state.memberships.has(target), true);
+    }
+  });
+
+  await t.test('never bans the owner', async () => {
+    await assertProblemDetails(await ban(ownerId), {
+      status: 403,
+      detail: BAN_TARGET_ROLE_TOO_HIGH_DETAIL,
+      instance: path,
+    });
+  });
+
+  await t.test('lists and revokes bans', async () => {
+    const list = await fetch(base + path, { headers: { 'x-user-id': adminId } });
+    assert.equal(list.status, 200);
+    const unbanned = state.bans[0]!.userId;
+    const revoke = await fetch(`${base}${path}/${unbanned}`, {
+      method: 'DELETE',
+      headers: { 'x-user-id': adminId },
+    });
+    assert.equal(revoke.status, 204);
+  });
+
+  await t.test('losing the ADMINISTRATOR permission removes the authority', async () => {
+    admin.permissions = ['MANAGE_ROLES'];
+    await assertProblemDetails(await ban(member()), {
+      status: 403,
+      detail: 'missing permission to ban members of this server',
+      instance: path,
+    });
+    const list = await fetch(base + path, { headers: { 'x-user-id': adminId } });
+    assert.equal(list.status, 403);
+  });
 });

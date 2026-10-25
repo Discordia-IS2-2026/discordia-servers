@@ -1516,7 +1516,7 @@ export const openapi = {
         operationId: 'listServerBans',
         summary: 'Listar baneos de un servidor',
         description:
-          'Requiere permiso para ver baneos. Mientras no existan roles solo el owner lo tiene (OwnerOnlyBanPermissionChecker). Ordenado de forma estable por createdAt e id.',
+          'Requiere moderar el servidor: el owner o un miembro con un rol que tenga ADMINISTRATOR (RoleBanPermissionChecker). Ordenado de forma estable por createdAt e id.',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -1571,7 +1571,7 @@ export const openapi = {
         operationId: 'banServerMember',
         summary: 'Banear a un usuario del servidor',
         description:
-          'Requiere permiso de moderación; mientras no existan roles solo el owner lo tiene. Nadie puede banearse a sí mismo (400) y el owner no puede ser baneado (409). En una transacción serializable crea el ServerBan, elimina la Membership si existe, cancela la transferencia de ownership PENDING hacia el usuario y registra membership.revoked con reason BANNED (solo si existía Membership). Mientras el ban exista, el usuario no puede unirse con ninguna invitación. Es idempotente: si el usuario ya estaba baneado devuelve 200 con el ban existente, sin efectos ni eventos.',
+          'Requiere moderar el servidor: el owner, o un miembro con un rol que tenga ADMINISTRATOR. Un administrador solo banea a quien tenga un rol más alto estrictamente menor que el suyo (sin roles cuenta como el más bajo); si no, 403 con detail "target has an equal or higher role", que también recibe al intentar banear al owner. Los roles se leen en la misma transacción que el ban. Nadie puede banearse a sí mismo (400) y el owner no puede ser baneado (409). En una transacción serializable crea el ServerBan, elimina la Membership si existe, cancela la transferencia de ownership PENDING hacia el usuario y registra membership.revoked con reason BANNED (solo si existía Membership). Mientras el ban exista, el usuario no puede unirse con ninguna invitación. Es idempotente: si el usuario ya estaba baneado devuelve 200 con el ban existente, sin efectos ni eventos.',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -1605,7 +1605,9 @@ export const openapi = {
           },
           '400': errorResponse('UUID, cuerpo inválido o intento de auto-ban'),
           '401': errorResponse('X-User-Id ausente o inválido'),
-          '403': errorResponse('Sin permiso para banear en el servidor'),
+          '403': errorResponse(
+            'Sin permiso para banear en el servidor, o el objetivo tiene un rol igual o superior al del actor',
+          ),
           '404': errorResponse('Servidor inexistente'),
           '405': {
             ...errorResponse('Método no permitido'),
@@ -1624,7 +1626,7 @@ export const openapi = {
         operationId: 'revokeServerBan',
         summary: 'Revocar el baneo de un usuario',
         description:
-          'Requiere permiso de moderación; mientras no existan roles solo el owner lo tiene. Elimina el ServerBan: el usuario puede volver a unirse con una invitación válida, pero no se lo re-agrega automáticamente. No genera eventos.',
+          'Requiere moderar el servidor: el owner o un miembro con un rol que tenga ADMINISTRATOR, sin importar quién creó el ban. Elimina el ServerBan: el usuario puede volver a unirse con una invitación válida, pero no se lo re-agrega automáticamente. No genera eventos.',
         security: [{ MockUserId: [] }],
         parameters: [
           {

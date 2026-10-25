@@ -1,11 +1,20 @@
-import type { BanPermissionChecker, BanServerContext } from './ban-permission-checker.js';
+import type {
+  BanDecision,
+  BanPermissionChecker,
+  BanServerContext,
+} from './ban-permission-checker.js';
 
-// TODO(roles, Checkpoint 2): reemplazar por un checker basado en el permiso BAN_MEMBERS
-// y la jerarquía de roles (el rol del objetivo debe ser estrictamente menor que el rol más alto del actor).
+/** Política previa a los roles: solo el owner modera. El default es RoleBanPermissionChecker. */
 export class OwnerOnlyBanPermissionChecker implements BanPermissionChecker {
-  async canBan(actorId: string, targetUserId: string, server: BanServerContext): Promise<boolean> {
+  async canBan(
+    actorId: string,
+    targetUserId: string,
+    server: BanServerContext,
+  ): Promise<BanDecision> {
     void targetUserId;
-    return actorId === server.ownerId;
+    return actorId === server.ownerId
+      ? { allowed: true }
+      : { allowed: false, reason: 'MISSING_PERMISSION' };
   }
 
   async canListBans(actorId: string, server: BanServerContext): Promise<boolean> {
