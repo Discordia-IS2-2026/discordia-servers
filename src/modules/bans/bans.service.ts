@@ -17,6 +17,9 @@ import {
   type ListBansResponseDto,
 } from './dtos/list-bans.dto.js';
 
+/** detail del 403 cuando el actor modera pero el objetivo tiene un rol igual o superior. */
+export const BAN_TARGET_ROLE_TOO_HIGH_DETAIL = 'target has an equal or higher role';
+
 export interface CreateBanResult {
   ban: BanResponseDto;
   created: boolean;
@@ -32,8 +35,18 @@ export class BansService {
     return this.repository.transaction(async (repository, outbox) => {
       const server = await repository.findServer(serverId);
       if (!server) throw new NotFoundError('server not found');
-      if (!(await this.permissionChecker.canBan(actorId, input.userId, server))) {
-        throw new ForbiddenError('missing permission to ban members of this server');
+      const decision = await this.permissionChecker.canBan(
+        actorId,
+        input.userId,
+        server,
+        repository,
+      );
+      if (!decision.allowed) {
+        throw new ForbiddenError(
+          decision.reason === 'INSUFFICIENT_ROLE_HIERARCHY'
+            ? BAN_TARGET_ROLE_TOO_HIGH_DETAIL
+            : 'missing permission to ban members of this server',
+        );
       }
       assertServerNotSuspended(server);
       // Invariantes que valen con o sin roles: nadie se banea a sí mismo ni banea al owner.
@@ -71,7 +84,7 @@ export class BansService {
     return this.repository.transaction(async (repository) => {
       const server = await repository.findServer(serverId);
       if (!server) throw new NotFoundError('server not found');
-      if (!(await this.permissionChecker.canRevoke(actorId, server))) {
+      if (!(await this.permissionChecker.canRevoke(actorId, server, repository))) {
         throw new ForbiddenError('missing permission to revoke bans of this server');
       }
       assertServerNotSuspended(server);
@@ -88,7 +101,7 @@ export class BansService {
   ): Promise<ListBansResponseDto> {
     const server = await this.repository.findServer(serverId);
     if (!server) throw new NotFoundError('server not found');
-    if (!(await this.permissionChecker.canListBans(actorId, server))) {
+    if (!(await this.permissionChecker.canListBans(actorId, server, this.repository))) {
       throw new ForbiddenError('missing permission to view bans of this server');
     }
     assertServerNotSuspended(server);
