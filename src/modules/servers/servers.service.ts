@@ -3,6 +3,7 @@ import { BadRequestError, ForbiddenError, NotFoundError } from '../../http/error
 import type { InitialServerDomainEvent } from '../outbox/domain-event.js';
 import { serverDeletionEvents } from '../outbox/deletion-events.js';
 import type { CreateServerDto } from './dtos/create-server.dto.js';
+import type { CommonServersResponseDto } from './dtos/common-servers-response.dto.js';
 import type { ServerListResponseDto } from './dtos/server-list-response.dto.js';
 import type { ServerResponseDto } from './dtos/server-response.dto.js';
 import { assertServerNotSuspended, serverStatus } from './server-suspension.js';
@@ -42,6 +43,15 @@ export class ServersService {
         status: serverStatus({ suspendedAt }),
       })),
     };
+  }
+
+  /** Servidores en comun entre el viewer y otro usuario (CA1). */
+  async listCommonWith(
+    viewerId: string,
+    targetUserId: string,
+  ): Promise<CommonServersResponseDto> {
+    const rows = await this.repository.listCommonServers(viewerId, targetUserId);
+    return { data: rows.map(({ server }) => server) };
   }
 
   create(userId: string, input: CreateServerDto): Promise<ServerResponseDto> {
