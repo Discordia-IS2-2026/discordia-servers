@@ -4,6 +4,7 @@ import { getUserId, isUuid } from '../../http/identity.js';
 import { readJson, sendJson } from '../../http/json.js';
 import type { ChannelsService } from './channels.service.js';
 import { parseCheckMembership } from './dtos/check-membership.dto.js';
+import { parseChannelVisibility } from './dtos/channel-visibility.dto.js';
 import { parseChannelRolePermissions } from './dtos/channel-role-permissions.dto.js';
 import { parseCreateChannel } from './dtos/create-channel.dto.js';
 import { parseUpdateChannel } from './dtos/update-channel.dto.js';
@@ -86,6 +87,18 @@ export class ChannelsController {
     const query = new URL(req.url ?? '/', 'http://localhost').searchParams;
     const input = parseCheckMembership(channelId, query);
     const result = await this.service.checkMembership(input);
+    res.setHeader('Cache-Control', 'private, no-store');
+    sendJson(res, 200, result);
+  }
+
+  async channelVisibility(
+    req: IncomingMessage,
+    res: ServerResponse,
+    channelId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'POST') throw new MethodNotAllowedError(['POST']);
+    const input = parseChannelVisibility(channelId, await readJson(req));
+    const result = await this.service.channelVisibility(input);
     res.setHeader('Cache-Control', 'private, no-store');
     sendJson(res, 200, result);
   }

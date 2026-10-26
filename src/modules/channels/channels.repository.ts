@@ -122,6 +122,19 @@ export class ChannelsTransactionRepository {
     });
   }
 
+  findMembershipsWithRoles(serverId: string, userIds: readonly string[]) {
+    return this.tx.membership.findMany({
+      where: { serverId, userId: { in: [...userIds] } },
+      select: {
+        userId: true,
+        roles: {
+          where: { role: { serverId } },
+          select: { role: { select: { id: true, permissions: true } } },
+        },
+      },
+    });
+  }
+
   list(serverId: string) {
     return this.tx.channel.findMany({
       where: { serverId },

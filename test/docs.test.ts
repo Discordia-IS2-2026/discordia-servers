@@ -39,6 +39,7 @@ test('Swagger documentation is available without database access', async (t) => 
   ]);
   assert.deepEqual(Object.keys(spec.paths).sort(), [
     '/internal/channels/{channelId}/membership',
+    '/internal/channels/{channelId}/visibility',
     '/internal/servers/{serverId}/mentions',
     '/invites/{code}',
     '/invites/{code}/join',

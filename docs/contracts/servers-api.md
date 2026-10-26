@@ -1344,6 +1344,43 @@ Además, cada consumidor deberá exigir el permiso de su operación: SEND_MESSAG
 para enviar; para voz, allowed=true, channelType=VOICE y CONNECT_VOICE. Esta US
 no modifica Messaging ni Voice ni confirma que ya hagan esas comprobaciones.
 
+## Endpoint interno de visibilidad en lote
+
+Para Notifications (preferencias de notificación, #64/#65): antes de avisar de un
+mensaje pregunta qué destinatarios pueden ver el canal, en una sola llamada.
+
+```http
+POST /internal/channels/{channelId}/visibility
+Content-Type: application/json
+
+{ "userIds": ["44444444-4444-4444-8444-444444444444", "55555555-5555-4555-8555-555555555555"] }
+```
+
+```json
+{
+  "channelId": "33333333-3333-4333-8333-333333333333",
+  "serverId": "11111111-1111-4111-8111-111111111111",
+  "visibleUserIds": ["44444444-4444-4444-8444-444444444444"]
+}
+```
+
+Mismas reglas que `/membership`, por usuario: owner y ADMINISTRATOR ven todo, sin
+Membership no se ve, y con el servidor suspendido nadie lo ve (`200` con
+`visibleUserIds: []`). `visibleUserIds` es el subconjunto de los pedidos con
+VIEW_CHANNEL, deduplicado, en minúscula y en el orden pedido. Lee las memberships
+con sus roles en una query y los overrides del canal para la unión de roles en
+otra, dentro de una transacción serializable.
+
+`userIds` admite hasta 400 UUID (lo que entra en el límite de 16 KiB del body);
+el caller parte en lotes. Como el resto de `/internal/*`, exige `x-internal-token`
+si `INTERNAL_SERVICE_TOKEN` está definido.
+
+- `400`: `channelId` o body inválidos (campos desconocidos, ids no UUID, más de 400).
+- `401`: `x-internal-token` ausente o inválido.
+- `404`: canal o servidor inexistente (Notifications lo toma como "nadie lo ve").
+- `405`: método distinto de POST, con `Allow: POST`.
+- `413` / `415`: body mayor a 16 KiB o sin `application/json`.
+
 **Autenticación pendiente:** todavía no se autentica al servicio llamante. El
 prefijo `/internal` no impone aislamiento por sí solo. Este endpoint debe
 restringirse mediante la red interna y excluirse del Gateway público; antes de

@@ -25,6 +25,10 @@ import type {
   CheckMembershipInput,
   CheckMembershipResponseDto,
 } from './dtos/check-membership.dto.js';
+import type {
+  ChannelVisibilityInput,
+  ChannelVisibilityResponseDto,
+} from './dtos/channel-visibility.dto.js';
 import {
   toChannelResponse,
   type ChannelResponseDto,
@@ -331,6 +335,61 @@ export class ChannelsService {
         channelType: channel.type,
         permissions,
       };
+    });
+  }
+
+  // checkMembership para muchos usuarios a la vez (lo usa notifications antes de
+  // avisar de un mensaje). Mismas reglas: sin membership o con el servidor
+  // suspendido no se ve; owner y ADMINISTRATOR ven todo.
+  channelVisibility(input: ChannelVisibilityInput): Promise<ChannelVisibilityResponseDto> {
+    return this.repository.transaction(async (repository) => {
+      const channel = await repository.findChannel(input.channelId);
+      if (!channel) throw new NotFoundError('channel not found');
+      const server = await repository.findServer(channel.serverId);
+      if (!server) throw new NotFoundError('server not found');
+      const result = { channelId: channel.id, serverId: channel.serverId };
+      if (input.userIds.length === 0 || isServerSuspended(server)) {
+        return { ...result, visibleUserIds: [] };
+      }
+
+      const memberships = await repository.findMembershipsWithRoles(
+        channel.serverId,
+        input.userIds.filter((userId) => userId !== server.ownerId),
+      );
+      const members = new Map(
+        memberships.map(({ userId, roles }) => {
+          const memberRoles = roles.map(({ role }) => role);
+          const basePermissions = effectivePermissions({
+            isOwner: false,
+            roles: memberRoles,
+            serverDefaults: server.defaultPermissions,
+          });
+          return [userId, { basePermissions, roleIds: memberRoles.map((role) => role.id) }];
+        }),
+      );
+      // Una sola lectura de overrides para la unión de roles de los que no son admin.
+      const roleIds = new Set(
+        [...members.values()].flatMap(({ basePermissions, roleIds }) =>
+          basePermissions.includes(PERMISSION_ADMINISTRATOR) ? [] : roleIds,
+        ),
+      );
+      const overrides =
+        roleIds.size > 0
+          ? await repository.findChannelRolePermissions(channel.id, channel.serverId, [...roleIds])
+          : [];
+
+      const visibleUserIds = input.userIds.filter((userId) => {
+        if (userId === server.ownerId) return true;
+        const member = members.get(userId);
+        if (!member) return false;
+        const memberRoles = new Set(member.roleIds);
+        return effectiveChannelPermissions({
+          isOwner: false,
+          basePermissions: member.basePermissions,
+          channelRolePermissions: overrides.filter((override) => memberRoles.has(override.roleId)),
+        }).includes(PERMISSION_VIEW_CHANNEL);
+      });
+      return { ...result, visibleUserIds };
     });
   }
 

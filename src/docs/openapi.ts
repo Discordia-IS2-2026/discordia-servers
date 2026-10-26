@@ -15,6 +15,7 @@ import {
   MAX_MEMBERS_LIMIT,
 } from '../modules/memberships/dtos/list-members.dto.js';
 import { MAX_MENTION_IDS } from '../modules/memberships/dtos/resolve-mentions.dto.js';
+import { MAX_VISIBILITY_USER_IDS } from '../modules/channels/dtos/channel-visibility.dto.js';
 import {
   DEFAULT_STAFF_SERVERS_LIMIT,
   MAX_STAFF_SERVERS_LIMIT,
@@ -1200,6 +1201,103 @@ export const openapi = {
             ...errorResponse('Método no permitido'),
             headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
           },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/internal/channels/{channelId}/visibility': {
+      post: {
+        tags: ['Canales'],
+        operationId: 'checkChannelVisibility',
+        summary: 'Comprobar qué usuarios pueden ver un canal',
+        description:
+          'Consulta interna en lote para Notifications: devuelve los `userIds` pedidos que tienen VIEW_CHANNEL en el canal, con las mismas reglas que /internal/channels/{channelId}/membership (owner y ADMINISTRATOR por rol ven todo; sin Membership no se ve; con el servidor suspendido nadie lo ve). Los ids se deduplican y se devuelven en minúscula, en el orden pedido; los que no son miembros simplemente no aparecen. Si INTERNAL_SERVICE_TOKEN está configurado exige x-internal-token, como el resto de /internal/*.',
+        security: [],
+        parameters: [
+          {
+            name: 'channelId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['userIds'],
+                properties: {
+                  userIds: {
+                    type: 'array',
+                    maxItems: MAX_VISIBILITY_USER_IDS,
+                    items: { type: 'string', format: 'uuid' },
+                    description: `Hasta ${MAX_VISIBILITY_USER_IDS} ids distintos por request (cabe en el límite de 16 KiB del body).`,
+                  },
+                },
+              },
+              examples: {
+                batch: {
+                  value: {
+                    userIds: [
+                      '44444444-4444-4444-8444-444444444444',
+                      '55555555-5555-4555-8555-555555555555',
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Los usuarios pedidos que pueden ver el canal.',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['channelId', 'serverId', 'visibleUserIds'],
+                  properties: {
+                    channelId: { type: 'string', format: 'uuid' },
+                    serverId: {
+                      type: 'string',
+                      format: 'uuid',
+                      description: 'Servidor al que pertenece el canal.',
+                    },
+                    visibleUserIds: {
+                      type: 'array',
+                      items: { type: 'string', format: 'uuid' },
+                      description: 'Subconjunto de userIds con VIEW_CHANNEL.',
+                    },
+                  },
+                },
+                examples: {
+                  batch: {
+                    value: {
+                      channelId: '33333333-3333-4333-8333-333333333333',
+                      serverId: '11111111-1111-4111-8111-111111111111',
+                      visibleUserIds: ['44444444-4444-4444-8444-444444444444'],
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '400': errorResponse('UUID o body inválidos'),
+          '401': errorResponse('x-internal-token ausente o inválido'),
+          '404': errorResponse('Canal o servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Se requiere application/json'),
           '500': errorResponse('Error interno'),
         },
       },
