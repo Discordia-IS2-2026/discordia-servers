@@ -70,6 +70,25 @@ export class ServersRepository {
     });
   }
 
+  /** Servidores activos donde estan ambos usuarios (interseccion, CA1). */
+  listCommonServers(viewerId: string, targetUserId: string) {
+    return this.db.membership.findMany({
+      where: {
+        userId: viewerId,
+        server: {
+          suspendedAt: null,
+          memberships: { some: { userId: targetUserId } },
+        },
+      },
+      orderBy: [{ joinedAt: 'asc' }, { serverId: 'asc' }],
+      select: {
+        server: {
+          select: { id: true, name: true, iconUrl: true },
+        },
+      },
+    });
+  }
+
   transaction<T>(
     work: (repository: ServersTransactionRepository, outbox: OutboxEventRepository) => Promise<T>,
   ): Promise<T> {

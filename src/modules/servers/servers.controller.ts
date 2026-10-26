@@ -32,6 +32,18 @@ export class ServersController {
     sendJson(res, 200, await this.service.listForUser(userId));
   }
 
+  async listCommon(
+    req: IncomingMessage,
+    res: ServerResponse,
+    targetUserId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'GET') throw new MethodNotAllowedError(['GET']);
+    if (!isUuid(targetUserId)) throw new BadRequestError('userId must be a UUID');
+
+    const viewerId = getUserId(req.headers);
+    sendJson(res, 200, await this.service.listCommonWith(viewerId, targetUserId));
+  }
+
   async create(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method !== 'POST') {
       throw new MethodNotAllowedError(['POST']);

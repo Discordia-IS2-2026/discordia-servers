@@ -249,6 +249,12 @@ export const createApp = (
         return;
       }
 
+      const commonServersRoute = /^\/servers\/common\/([^/]+)\/?$/.exec(pathname);
+      if (commonServersRoute) {
+        await serversController.listCommon(req, res, commonServersRoute[1]);
+        return;
+      }
+
       const leaveServerRoute = /^\/servers\/([^/]+)\/members\/me\/?$/.exec(pathname);
       if (leaveServerRoute) {
         await membershipsController.leave(req, res, leaveServerRoute[1]);

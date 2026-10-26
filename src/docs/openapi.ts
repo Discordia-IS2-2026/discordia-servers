@@ -1479,6 +1479,41 @@ export const openapi = {
         },
       },
     },
+    '/servers/common/{userId}': {
+      get: {
+        tags: ['Servidores'],
+        operationId: 'listCommonServers',
+        summary: 'Listar servidores en común con otro usuario',
+        description:
+          'Devuelve únicamente los servidores activos donde el usuario autenticado y userId son miembros. No expone la lista completa de servidores del otro usuario. Si no comparten ninguno, data queda vacío. Los servidores suspendidos se excluyen.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'userId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Intersección de servidores activos entre ambos usuarios',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/CommonServersResponse' },
+              },
+            },
+          },
+          '400': errorResponse('userId inválido'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/servers/me': {
       get: {
         tags: ['Servidores'],
@@ -2850,6 +2885,27 @@ export const openapi = {
           data: {
             type: 'array',
             items: { $ref: '#/components/schemas/ServerListItem' },
+          },
+        },
+      },
+      CommonServer: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'name', 'iconUrl'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          iconUrl: { type: 'string', nullable: true },
+        },
+      },
+      CommonServersResponse: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['data'],
+        properties: {
+          data: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/CommonServer' },
           },
         },
       },
