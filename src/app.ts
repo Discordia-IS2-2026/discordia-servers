@@ -198,6 +198,14 @@ export const createApp = (
         return;
       }
 
+      const channelVisibilityRoute = /^\/internal\/channels\/([^/]+)\/visibility\/?$/.exec(
+        pathname,
+      );
+      if (channelVisibilityRoute) {
+        await channelsController.channelVisibility(req, res, channelVisibilityRoute[1]);
+        return;
+      }
+
       const membershipRoute = /^\/internal\/channels\/([^/]+)\/membership\/?$/.exec(pathname);
       if (membershipRoute) {
         await channelsController.checkMembership(req, res, membershipRoute[1]);
