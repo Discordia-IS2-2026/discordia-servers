@@ -46,10 +46,7 @@ export class ServersService {
   }
 
   /** Servidores en comun entre el viewer y otro usuario (CA1). */
-  async listCommonWith(
-    viewerId: string,
-    targetUserId: string,
-  ): Promise<CommonServersResponseDto> {
+  async listCommonWith(viewerId: string, targetUserId: string): Promise<CommonServersResponseDto> {
     const rows = await this.repository.listCommonServers(viewerId, targetUserId);
     return { data: rows.map(({ server }) => server) };
   }
