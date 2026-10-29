@@ -1,5 +1,6 @@
-import { effectivePermissions, hasAdministratorRole } from '../roles/effective-permissions.js';
+import { effectivePermissions } from '../roles/effective-permissions.js';
 import { effectiveChannelPermissions } from '../roles/effective-channel-permissions.js';
+import { requireServerAdministration } from '../roles/server-administration.js';
 import {
   PERMISSION_ADMINISTRATOR,
   PERMISSION_VIEW_CHANNEL,
@@ -52,25 +53,18 @@ const samePermissions = (a: readonly string[], b: readonly string[]): boolean =>
 export class ChannelsService {
   constructor(private readonly repository: ChannelsRepository) {}
 
-  /**
-   * Structural channel administration is deliberately narrower than role
-   * management: only the owner or a real member with ADMINISTRATOR may do it.
-   * Defaults and channel overrides never confer this authority.
-   */
-  private async requireChannelAdministration(
+  /** Same owner-or-ADMINISTRATOR rule as the server settings (see requireServerAdministration). */
+  private requireChannelAdministration(
     repository: ChannelsTransactionRepository,
     serverId: string,
     userId: string,
   ) {
-    const server = await repository.findServer(serverId);
-    if (!server) throw new NotFoundError('server not found');
-    if (server.ownerId !== userId) {
-      const membership = await repository.findMembershipWithRoles(serverId, userId);
-      if (!membership || !hasAdministratorRole(membership.roles.map(({ role }) => role)))
-        throw new ForbiddenError('only the server owner or an administrator can manage channels');
-    }
-    assertServerNotSuspended(server);
-    return server;
+    return requireServerAdministration(
+      repository,
+      serverId,
+      userId,
+      'only the server owner or an administrator can manage channels',
+    );
   }
 
   private async requirePermissionAdministration(

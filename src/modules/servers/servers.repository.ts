@@ -3,6 +3,7 @@ import { serializableTransaction } from '../../infra/database/transaction.js';
 import type { OutboxEventRepository } from '../outbox/outbox-event.repository.js';
 import { PrismaOutboxEventRepository } from '../outbox/prisma-outbox-event.repository.js';
 import { pruneDeletedServerEvents } from '../outbox/prune-deleted-server-events.js';
+import type { UpdateServerDto } from './dtos/update-server.dto.js';
 
 export interface DefaultChannelData {
   name: string;
@@ -38,6 +39,22 @@ export class ServersTransactionRepository {
     return this.tx.server.create({ data: { name, ownerId, iconUrl } });
   }
 
+  findMembershipWithRoles(serverId: string, userId: string) {
+    return this.tx.membership.findUnique({
+      where: { serverId_userId: { serverId, userId } },
+      include: {
+        roles: {
+          where: { role: { serverId } },
+          include: { role: { select: { id: true, permissions: true } } },
+        },
+      },
+    });
+  }
+
+  updateServer(serverId: string, data: UpdateServerDto) {
+    return this.tx.server.update({ where: { id: serverId }, data });
+  }
+
   createMembership(serverId: string, userId: string) {
     return this.tx.membership.create({ data: { serverId, userId } });
   }
@@ -62,6 +79,7 @@ export class ServersRepository {
             id: true,
             name: true,
             iconUrl: true,
+            bannerUrl: true,
             ownerId: true,
             suspendedAt: true,
           },

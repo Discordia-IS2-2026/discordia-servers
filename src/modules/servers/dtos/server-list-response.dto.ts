@@ -4,6 +4,7 @@ export interface ServerListItemDto {
   id: string;
   name: string;
   iconUrl: string | null;
+  bannerUrl: string | null;
   ownerId: string;
   status: ServerStatus;
 }

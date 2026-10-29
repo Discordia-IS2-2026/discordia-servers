@@ -20,6 +20,10 @@ export interface AppConfig {
     exchange: string;
     managementUrl: string;
   };
+  media: {
+    /** Base of media's public URLs (its STORAGE_PUBLIC_BASE_URL), without a trailing slash. */
+    publicBaseUrl: string;
+  };
 }
 
 const intFromEnv = (name: string, fallback: number): number => {
@@ -49,6 +53,27 @@ const requiredEnv = (name: string): string => {
   return value;
 };
 
+/**
+ * Server icons and banners must live under this base. Normalized with the WHATWG
+ * URL parser so it compares with the stored URLs the same way (host case, port).
+ */
+export const parseMediaPublicBaseUrl = (raw: string): string => {
+  const url = URL.parse(raw);
+  if (
+    !url ||
+    (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error(
+      `Invalid value for MEDIA_PUBLIC_BASE_URL: expected an http(s) URL without credentials, query or fragment, got "${raw}"`,
+    );
+  }
+  return url.href.replace(/\/+$/, '');
+};
+
 export const config: AppConfig = {
   nodeEnv: NODE_ENV,
   logLevel: process.env.LOG_LEVEL ?? 'info',
@@ -65,5 +90,8 @@ export const config: AppConfig = {
     url: requiredEnv('RABBITMQ_URL'),
     exchange: process.env.RABBITMQ_SERVERS_EXCHANGE ?? 'discordia.servers',
     managementUrl: process.env.RABBITMQ_MANAGEMENT_URL ?? 'http://localhost:15672',
+  },
+  media: {
+    publicBaseUrl: parseMediaPublicBaseUrl(requiredEnv('MEDIA_PUBLIC_BASE_URL')),
   },
 };

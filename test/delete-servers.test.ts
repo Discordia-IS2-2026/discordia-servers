@@ -101,7 +101,7 @@ test('server deletion requires owner and exact explicit confirmation', async (t)
   );
   const wrongMethod = await request(undefined, ownerId, 'GET');
   await assertProblemDetails(wrongMethod, { status: 405 });
-  assert.equal(wrongMethod.headers.get('allow'), 'DELETE');
+  assert.equal(wrongMethod.headers.get('allow'), 'PATCH, DELETE');
   assert.deepEqual(calls, []);
   assert.equal(exists, true);
   const response = await request({ confirmationName: 'Study' });

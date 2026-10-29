@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:net';
 import test from 'node:test';
 import { prisma } from '../../src/infra/database/prisma.js';
+import { mediaUrl } from '../helpers/media.js';
 import { assertProblemDetails } from '../helpers/problem-details.js';
 
 const availablePort = async (): Promise<number> => {
@@ -203,6 +204,7 @@ test('built application serves critical flows through a real process and Postgre
         id: createdServer.id,
         name: createdServer.name,
         iconUrl: createdServer.iconUrl,
+        bannerUrl: null,
         ownerId,
         status: 'active',
       },
@@ -288,11 +290,46 @@ test('built application serves critical flows through a real process and Postgre
         id: createdServer.id,
         name: createdServer.name,
         iconUrl: createdServer.iconUrl,
+        bannerUrl: null,
         ownerId,
         status: 'active',
       },
     ],
   });
+
+  // SCRUM-53: the owner edits the settings and the joined member sees them.
+  const bannerUrl = mediaUrl('server_banner/e2e.webp');
+  const updateResponse = await request(`${baseUrl}/servers/${createdServer.id}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', 'x-user-id': ownerId },
+    body: JSON.stringify({ name: 'E2E renamed', bannerUrl }),
+  });
+  const updated = await updateResponse.json();
+  assert.equal(updateResponse.status, 200, JSON.stringify(updated));
+  assert.equal(updated.bannerUrl, bannerUrl);
+  const forbiddenUpdate = await request(`${baseUrl}/servers/${createdServer.id}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', 'x-user-id': joiningUserId },
+    body: JSON.stringify({ name: 'Not allowed' }),
+  });
+  assert.equal(forbiddenUpdate.status, 403);
+  const joinedAfterUpdate = await request(`${baseUrl}/servers/me`, {
+    headers: { 'x-user-id': joiningUserId },
+  });
+  assert.deepEqual((await joinedAfterUpdate.json()).data[0], {
+    id: createdServer.id,
+    name: 'E2E renamed',
+    iconUrl: createdServer.iconUrl,
+    bannerUrl,
+    ownerId,
+    status: 'active',
+  });
+  assert.equal(
+    await prisma.outboxEvent.count({
+      where: { type: 'server.updated', payload: { path: ['serverId'], equals: createdServer.id } },
+    }),
+    1,
+  );
 
   const revokeResponse = await request(
     `${baseUrl}/servers/${createdServer.id}/invites/${invitation.id}`,

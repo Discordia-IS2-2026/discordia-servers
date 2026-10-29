@@ -12,6 +12,8 @@ concurrency:
 env:
   DATABASE_URL: postgresql://discordia:discordia@localhost:5432/discordia_servers
   RABBITMQ_URL: amqp://unused
+  # Same base media uses locally (discordia-infra docker-compose.yml).
+  MEDIA_PUBLIC_BASE_URL: http://localhost:9000/discordia-media
 
 jobs:
   static-checks:

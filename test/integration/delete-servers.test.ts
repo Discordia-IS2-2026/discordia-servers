@@ -93,7 +93,9 @@ test('server deletion is permanent, isolated and atomic against PostgreSQL', asy
   assert.deepEqual(await counts(serverId), [0, 0, 0, 0, 0]);
   assert.deepEqual(await counts(otherId), [1, 2, 1, 2, 1]);
   assert.deepEqual(await service.listForUser(memberId), {
-    data: [{ id: otherId, ownerId, name: 'Study', iconUrl: null, status: 'active' }],
+    data: [
+      { id: otherId, ownerId, name: 'Study', iconUrl: null, bannerUrl: null, status: 'active' },
+    ],
   });
   const events = await prisma.outboxEvent.findMany({
     where: { type: 'server.deleted', payload: { path: ['serverId'], equals: serverId } },

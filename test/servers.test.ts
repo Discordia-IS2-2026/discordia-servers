@@ -9,6 +9,7 @@ import { assertProblemDetails } from './helpers/problem-details.js';
 process.env.DATABASE_URL ??= 'postgresql://test:test@localhost:5432/test';
 process.env.RABBITMQ_URL ??= 'amqp://localhost';
 const { createApp } = await import('../src/app.js');
+const { mediaUrl } = await import('./helpers/media.js');
 
 const userId = '22222222-2222-4222-8222-222222222222';
 const createdAt = new Date('2026-09-15T12:00:00.000Z');
@@ -196,7 +197,7 @@ test('POST servers HTTP contract', async (t) => {
   });
 
   await t.test('persists, returns and emits an optional icon URL', async () => {
-    const iconUrl = 'https://media.discordia.test/server-icon.png';
+    const iconUrl = mediaUrl('server_icon/server-icon.png');
     const response = await request({ name: 'Icon server', iconUrl: ` ${iconUrl} ` });
     assert.equal(response.status, 201);
     assert.equal((await response.json()).iconUrl, iconUrl);
@@ -205,6 +206,21 @@ test('POST servers HTTP contract', async (t) => {
     assert.ok(event);
     assert.equal(event.payload.iconUrl, iconUrl);
   });
+
+  await t.test(
+    'rejects an icon outside the media storage with 400 and no server (D3)',
+    async () => {
+      const before = { transactions: transactionCalls, servers: servers.length };
+      await assertProblemDetails(
+        await request({ name: 'External icon', iconUrl: 'https://evil.example/icon.png' }),
+        {
+          status: 400,
+          detail: `iconUrl must be a URL from the Discordia media service (${mediaUrl('...')})`,
+        },
+      );
+      assert.deepEqual({ transactions: transactionCalls, servers: servers.length }, before);
+    },
+  );
 
   await t.test('rejects invalid bodies without opening a transaction', async () => {
     const before = transactionCalls;
@@ -218,6 +234,7 @@ test('POST servers HTTP contract', async (t) => {
       { name: 'ok', iconUrl: '' },
       { name: 'ok', iconUrl: '   ' },
       { name: 'ok', iconUrl: 1 },
+      { name: 'ok', iconUrl: 'https://evil.example/server_icon/x.png' },
       { name: 'ok', id: 'x' },
     ]) {
       assert.equal((await request(body)).status, 400);

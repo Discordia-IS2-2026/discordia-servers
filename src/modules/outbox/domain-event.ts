@@ -17,6 +17,25 @@ export type ServerCreatedPayload = {
   createdAt: string;
 };
 
+/**
+ * Snapshot after a server settings edit. `changedFields` lists what this edit
+ * changed; name/iconUrl/bannerUrl always carry the current values so a consumer
+ * can apply the newest event (by `updatedAt`) without merging partial patches.
+ */
+export type ServerUpdatedPayload = {
+  serverId: string;
+  name: string;
+  iconUrl: string | null;
+  bannerUrl: string | null;
+  changedFields: ('name' | 'iconUrl' | 'bannerUrl')[];
+  updatedBy: string;
+  updatedAt: string;
+};
+
+export type ServerUpdatedEvent = DomainEvent<ServerUpdatedPayload> & {
+  type: 'server.updated';
+};
+
 export type MembershipAddedPayload = {
   membershipId: string;
   serverId: string;

@@ -1,11 +1,19 @@
 import { randomUUID } from 'node:crypto';
+import type { Logger } from 'pino';
 import { BadRequestError, ForbiddenError, NotFoundError } from '../../http/errors.js';
-import type { InitialServerDomainEvent } from '../outbox/domain-event.js';
+import type { InitialServerDomainEvent, ServerUpdatedEvent } from '../outbox/domain-event.js';
+import { requireServerAdministration } from '../roles/server-administration.js';
 import { serverDeletionEvents } from '../outbox/deletion-events.js';
 import type { CreateServerDto } from './dtos/create-server.dto.js';
 import type { CommonServersResponseDto } from './dtos/common-servers-response.dto.js';
 import type { ServerListResponseDto } from './dtos/server-list-response.dto.js';
 import type { ServerResponseDto } from './dtos/server-response.dto.js';
+import {
+  UPDATABLE_SERVER_FIELDS,
+  type UpdatableServerField,
+  type UpdateServerDto,
+} from './dtos/update-server.dto.js';
+import { canUseServerBanner } from './server-banner.js';
 import { assertServerNotSuspended, serverStatus } from './server-suspension.js';
 import type { DefaultChannelData, ServersRepository } from './servers.repository.js';
 
@@ -14,8 +22,88 @@ const DEFAULT_CHANNELS: readonly DefaultChannelData[] = [
   { name: 'general-voice', type: 'VOICE', position: 1, categoryId: null },
 ];
 
+type ServerRow = {
+  id: string;
+  name: string;
+  iconUrl: string | null;
+  bannerUrl: string | null;
+  ownerId: string;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+const toServerResponse = (server: ServerRow): ServerResponseDto => ({
+  id: server.id,
+  name: server.name,
+  iconUrl: server.iconUrl,
+  bannerUrl: server.bannerUrl,
+  ownerId: server.ownerId,
+  createdAt: server.createdAt.toISOString(),
+  updatedAt: server.updatedAt.toISOString(),
+});
+
+const serverUpdatedEvent = (
+  server: ServerRow,
+  changedFields: UpdatableServerField[],
+  updatedBy: string,
+): ServerUpdatedEvent => ({
+  eventId: randomUUID(),
+  type: 'server.updated',
+  occurredAt: server.updatedAt,
+  payload: {
+    serverId: server.id,
+    name: server.name,
+    iconUrl: server.iconUrl,
+    bannerUrl: server.bannerUrl,
+    changedFields,
+    updatedBy,
+    updatedAt: server.updatedAt.toISOString(),
+  },
+});
+
 export class ServersService {
-  constructor(private readonly repository: ServersRepository) {}
+  constructor(
+    private readonly repository: ServersRepository,
+    private readonly logger: Pick<Logger, 'info'> = { info: () => undefined },
+  ) {}
+
+  /**
+   * Partial settings edit (SCRUM-53). Same authority as channel administration:
+   * owner or ADMINISTRATOR, and not while suspended. A no-op edit (same values)
+   * writes nothing and publishes nothing.
+   */
+  async update(
+    serverId: string,
+    userId: string,
+    input: UpdateServerDto,
+  ): Promise<ServerResponseDto> {
+    const { server, changedFields } = await this.repository.transaction(
+      async (repository, outbox) => {
+        const current = await requireServerAdministration(
+          repository,
+          serverId,
+          userId,
+          'only the server owner or an administrator can edit the server',
+        );
+        if (input.bannerUrl && !canUseServerBanner(current))
+          throw new ForbiddenError('custom banners are not available for this server');
+        const changed = UPDATABLE_SERVER_FIELDS.filter(
+          (field) => input[field] !== undefined && input[field] !== current[field],
+        );
+        if (!changed.length) return { server: current, changedFields: changed };
+        const updated = await repository.updateServer(
+          serverId,
+          Object.fromEntries(changed.map((field) => [field, input[field]])),
+        );
+        await outbox.append([serverUpdatedEvent(updated, changed, userId)]);
+        return { server: updated, changedFields: changed };
+      },
+    );
+    // After commit: a retried serializable transaction must not log twice.
+    if (changedFields.length)
+      this.logger.info({ serverId, userId, changedFields }, 'server settings updated');
+    return toServerResponse(server);
+  }
 
   async delete(serverId: string, userId: string, confirmationName: string): Promise<void> {
     await this.repository.transaction(async (repository, outbox) => {
@@ -84,14 +172,7 @@ export class ServersService {
       ];
       await outbox.append(events);
 
-      return {
-        id: server.id,
-        name: server.name,
-        iconUrl: server.iconUrl,
-        ownerId: server.ownerId,
-        createdAt: server.createdAt.toISOString(),
-        updatedAt: server.updatedAt.toISOString(),
-      };
+      return toServerResponse(server);
     });
   }
 }

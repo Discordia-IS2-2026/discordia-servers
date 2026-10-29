@@ -38,7 +38,7 @@ Request:
 ```json
 {
   "name": "Mi servidor",
-  "iconUrl": "https://media.discordia.test/server-icon.png"
+  "iconUrl": "http://localhost:9000/discordia-media/server_icon/uuid.png"
 }
 ```
 
@@ -48,11 +48,14 @@ externos. El máximo de 100 es una decisión del equipo para US 6; no estaba
 definido numéricamente en el enunciado original. No se aceptan campos
 desconocidos.
 
-`iconUrl` es opcional y admite un string no vacío o `null`. Este servicio solo
-persiste la referencia. El upload y la validación real de formato MIME, tamaño
-y contenido corresponden a `discordia-media` mediante presigned upload cuando
-esa integración esté disponible. Por ahora no se presupone un formato URL más
-específico.
+`iconUrl` es opcional y admite `null` o una URL de nuestro almacenamiento de
+media: tiene que empezar con `MEDIA_PUBLIC_BASE_URL` seguido de `/` (la base de
+las URLs públicas de `discordia-media`, su `STORAGE_PUBLIC_BASE_URL`). La
+comparación se hace con la URL normalizada, así que `..`, otro host u otro
+puerto no la evaden. Cualquier otra URL → **400**
+`iconUrl must be a URL from the Discordia media service (<base>/...)`. Este
+servicio solo persiste la referencia; formato MIME y tamaño los valida
+`discordia-media` en el presigned upload.
 
 Comportamiento:
 
@@ -75,14 +78,17 @@ Responde **201** con un DTO independiente de Prisma:
 {
   "id": "uuid",
   "name": "Mi servidor",
-  "iconUrl": "https://media.discordia.test/server-icon.png",
+  "iconUrl": "http://localhost:9000/discordia-media/server_icon/uuid.png",
+  "bannerUrl": null,
   "ownerId": "uuid",
   "createdAt": "2026-09-15T12:00:00.000Z",
   "updatedAt": "2026-09-15T12:00:00.000Z"
 }
 ```
 
-Si se omite el ícono, `iconUrl` se devuelve como `null`.
+Si se omite el ícono, `iconUrl` se devuelve como `null`. Al crear no se acepta
+`bannerUrl`: un servidor nuevo nace sin banner (`null`) y se edita con
+[Editar servidor](#editar-servidor).
 
 ### Listar servidores del usuario actual
 
@@ -102,6 +108,7 @@ que existe una Membership del usuario:
       "id": "uuid",
       "name": "Mi servidor",
       "iconUrl": null,
+      "bannerUrl": null,
       "ownerId": "uuid",
       "status": "active"
     }
@@ -118,11 +125,88 @@ Sin memberships responde **200** con `{ "data": [] }`. El orden estable es
 decisión del alcance actual. La consulta no modifica Membership ni genera
 eventos. Sin identidad responde **401** mediante Problem Details.
 
+### Editar servidor
+
+```http
+PATCH /servers/{serverId}
+Content-Type: application/json
+X-User-Id: <uuid>
+```
+
+Edición parcial de la configuración general (SCRUM-53). Request, con al menos
+un campo:
+
+```json
+{
+  "name": "Nuevo nombre",
+  "iconUrl": "http://localhost:9000/discordia-media/server_icon/uuid.png",
+  "bannerUrl": null
+}
+```
+
+- `name`: mismas reglas que al crear (entre 1 y 100 caracteres después de
+  quitar los espacios externos).
+- `iconUrl` / `bannerUrl`: misma validación que el `iconUrl` del crear (URL
+  bajo `MEDIA_PUBLIC_BASE_URL`, se guarda sin espacios externos) o `null` para
+  quitar la imagen.
+  Los clientes obtienen la URL en `discordia-media` (`POST /media/presign` con
+  `purpose` `server_icon` o `server_banner`, que validan formato JPEG/PNG/WebP y
+  tamaño de hasta 5 MB); este servicio solo persiste la URL.
+- Un campo ausente no se toca. Campos desconocidos o cuerpo vacío → **400**.
+- Si algún campo es inválido no se guarda nada.
+- El banner personalizado es, según la consigna, un beneficio del nivel 2 de
+  boost. Mientras no exista monetización está habilitado para todo servidor;
+  el único punto de chequeo es `canUseServerBanner` en
+  `src/modules/servers/server-banner.ts`.
+
+Permiso: el owner o un miembro con un rol que tenga `ADMINISTRATOR` (la misma
+regla que la administración de canales, `requireServerAdministration`). Los
+permisos por defecto, `MANAGE_ROLES` y `CREATE_INVITES` no alcanzan.
+
+Responde **200** con el servidor vigente:
+
+```json
+{
+  "id": "uuid",
+  "name": "Nuevo nombre",
+  "iconUrl": "http://localhost:9000/discordia-media/server_icon/uuid.png",
+  "bannerUrl": null,
+  "ownerId": "uuid",
+  "createdAt": "2026-09-15T12:00:00.000Z",
+  "updatedAt": "2026-10-29T15:00:00.000Z"
+}
+```
+
+Si el cambio se guarda, en la misma transacción se persiste
+[`server.updated`](#serverupdated) en la outbox. Si los valores enviados son
+iguales a los actuales responde **200** sin escribir, sin evento y sin cambiar
+`updatedAt`.
+
+Errores (Problem Details):
+
+| Status | Cuándo                                                 | `detail`                                                                                      |
+| ------ | ------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| 400    | `serverId` no es UUID                                  | `serverId must be a UUID`                                                                     |
+| 400    | JSON inválido                                          | `invalid JSON body`                                                                           |
+| 400    | cuerpo que no es objeto                                | `body must be a JSON object`                                                                  |
+| 400    | cuerpo vacío o campos desconocidos                     | `body must contain name, iconUrl or bannerUrl and no unknown fields`                          |
+| 400    | nombre vacío o de más de 100                           | `name must contain between 1 and 100 characters`                                              |
+| 400    | imagen inválida                                        | `iconUrl must be a non-empty string or null` / `bannerUrl must be a non-empty string or null` |
+| 400    | imagen fuera del almacenamiento de media               | `iconUrl must be a URL from the Discordia media service (<base>/...)` (ídem `bannerUrl`)      |
+| 401    | sin identidad                                          | —                                                                                             |
+| 403    | no es owner ni `ADMINISTRATOR`, incluido un no miembro | `only the server owner or an administrator can edit the server`                               |
+| 403    | servidor suspendido (después del chequeo de permiso)   | `server is suspended`                                                                         |
+| 404    | servidor inexistente                                   | `server not found`                                                                            |
+| 405    | otro método (`Allow: PATCH, DELETE`)                   | —                                                                                             |
+| 413    | cuerpo mayor a 16 KiB                                  | —                                                                                             |
+| 415    | `Content-Type` distinto de `application/json`          | —                                                                                             |
+
 ## Modelo `Server`
 
 - `id`: UUID generado por el servicio;
 - `name`: `VARCHAR(100)`, obligatorio;
 - `iconUrl`: `TEXT NULL`, referencia opcional a media;
+- `bannerUrl`: `TEXT NULL`, referencia opcional a media (purpose `server_banner`);
 - `ownerId`: referencia externa al usuario owner;
 - `createdAt` y `updatedAt`: timestamps administrados por persistencia.
 
@@ -1617,7 +1701,7 @@ dependa de ellos.
   "payload": {
     "serverId": "uuid",
     "name": "Mi servidor",
-    "iconUrl": "https://media.discordia.test/server-icon.png",
+    "iconUrl": "http://localhost:9000/discordia-media/server_icon/uuid.png",
     "ownerId": "uuid",
     "createdAt": "2026-09-16T12:00:00.000Z"
   }
@@ -1626,6 +1710,47 @@ dependa de ellos.
 
 En `server.created`, `iconUrl` también se incluye como `null` cuando el
 servidor se crea sin ícono.
+
+### `server.updated`
+
+Se persiste en la misma transacción que un `PATCH /servers/{serverId}` que
+cambió algo; nunca si la edición fue rechazada o no cambió ningún valor. Se
+publica en `discordia.servers` con routing key `server.updated` y, como el
+resto, con los campos también en la raíz del mensaje.
+
+```json
+{
+  "eventId": "uuid",
+  "type": "server.updated",
+  "occurredAt": "2026-10-29T15:00:00.000Z",
+  "payload": {
+    "serverId": "uuid",
+    "name": "Nuevo nombre",
+    "iconUrl": "http://localhost:9000/discordia-media/server_icon/uuid.png",
+    "bannerUrl": null,
+    "changedFields": ["name", "iconUrl"],
+    "updatedBy": "uuid",
+    "updatedAt": "2026-10-29T15:00:00.000Z"
+  }
+}
+```
+
+- `changedFields`: los campos que cambió esta edición (subconjunto de
+  `name`, `iconUrl`, `bannerUrl`, en ese orden).
+- `name`, `iconUrl`, `bannerUrl`: valores vigentes después de la edición, no
+  solo los cambiados. Así un consumidor aplica el evento más nuevo sin tener
+  que combinar parches parciales.
+- `updatedAt` (igual a `occurredAt`) es el `Server.updatedAt` guardado: crece
+  con cada escritura del servidor y sirve para ordenar. Un consumidor debe
+  descartar un evento cuyo `updatedAt` no sea posterior al último aplicado, y
+  deduplicar por `eventId` (entrega al menos una vez).
+- `updatedBy`: quien editó (owner o administrador).
+
+No forma parte del set de avisos STOMP (`server.order.updated`): la
+propagación en vivo a los clientes la hace `discordia-notifications` por la
+room `server:{serverId}`. Mientras ningún consumidor tenga una cola enlazada a
+`server.updated`, la publicación (`mandatory: true`) se difiere con backoff,
+igual que cualquier evento sin ruta.
 
 ### `membership.added`
 
