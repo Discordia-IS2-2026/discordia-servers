@@ -110,6 +110,15 @@ exclusivo de pruebas.
 
 Pruebas: `npm test`, `npm run test:integration` (PostgreSQL) y
 `npm run test:messaging` (PostgreSQL + RabbitMQ; crea y elimina un schema aislado).
+Los scripts de prueba cargan `test/setup-env.ts`, que define `MEDIA_PUBLIC_BASE_URL`
+con la base local de media si no viene del entorno.
+
+## Imágenes del servidor
+
+`MEDIA_PUBLIC_BASE_URL` (obligatoria, se valida al arrancar) es la base de las URLs
+públicas de discordia-media (su `STORAGE_PUBLIC_BASE_URL`). `iconUrl` y `bannerUrl`,
+al crear o editar un servidor, solo se aceptan si empiezan con esa base; si no,
+**400**. `null` sigue quitando la imagen.
 
 `npm run test:realtime` prueba el stack real de gateway, Servers y RabbitMQ Web
 STOMP. Requiere `JWT_SECRET` igual al del stack y `DATABASE_URL` apuntando a su

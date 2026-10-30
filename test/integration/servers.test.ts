@@ -7,6 +7,7 @@ import { createApp } from '../../src/app.js';
 import { prisma } from '../../src/infra/database/prisma.js';
 import { SERVER_NAME_MAX_LENGTH } from '../../src/modules/servers/servers.constants.js';
 import { ServersRepository } from '../../src/modules/servers/servers.repository.js';
+import { mediaUrl } from '../helpers/media.js';
 
 test('server creation against PostgreSQL', async (t) => {
   const ownerId = randomUUID();
@@ -111,7 +112,7 @@ test('server creation against PostgreSQL', async (t) => {
   assert.ok(serverCreated.createdAt instanceof Date);
   assert.ok(membershipAdded.createdAt instanceof Date);
 
-  const iconUrl = 'https://media.discordia.test/integration-icon.png';
+  const iconUrl = mediaUrl('server_icon/integration-icon.png');
   const iconResponse = await request({ name: 'Server with icon', iconUrl });
   const iconBody = await iconResponse.json();
   assert.equal(iconResponse.status, 201, JSON.stringify(iconBody));
@@ -128,6 +129,15 @@ test('server creation against PostgreSQL', async (t) => {
   const iconServerCreated = iconEvents.find((event) => event.type === 'server.created');
   assert.ok(iconServerCreated);
   assert.equal((iconServerCreated.payload as { iconUrl?: unknown }).iconUrl, iconUrl);
+
+  // D3: an icon outside our media storage is 400 and creates nothing.
+  const serversBefore = await prisma.server.count({ where: { ownerId } });
+  const externalIcon = await request({
+    name: 'Server with external icon',
+    iconUrl: 'https://evil.example/icon.png',
+  });
+  assert.equal(externalIcon.status, 400);
+  assert.equal(await prisma.server.count({ where: { ownerId } }), serversBefore);
 
   const maximumName = 'm'.repeat(SERVER_NAME_MAX_LENGTH);
   const maximumResponse = await request({ name: maximumName });

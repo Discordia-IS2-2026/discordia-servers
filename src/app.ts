@@ -287,7 +287,8 @@ export const createApp = (
 
       const serverDetailRoute = /^\/servers\/([^/]+)\/?$/.exec(pathname);
       if (serverDetailRoute) {
-        await serversController.delete(req, res, serverDetailRoute[1]);
+        if (req.method === 'PATCH') await serversController.update(req, res, serverDetailRoute[1]);
+        else await serversController.delete(req, res, serverDetailRoute[1]);
         return;
       }
 

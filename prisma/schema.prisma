@@ -12,6 +12,7 @@ model Server {
   id        String   @id @default(dbgenerated("(gen_random_uuid())::text"))
   name      String   @db.VarChar(100)
   iconUrl   String?
+  bannerUrl String?
   ownerId   String
   // Optional automatic assignment on future joins, separate from defaultPermissions.
   defaultRoleId String?

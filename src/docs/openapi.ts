@@ -939,6 +939,61 @@ export const openapi = {
       },
     },
     '/servers/{serverId}': {
+      patch: {
+        tags: ['Servidores'],
+        operationId: 'updateServer',
+        summary: 'Editar la configuración general del servidor (owner o ADMINISTRATOR)',
+        description:
+          'Edición parcial de name, iconUrl y bannerUrl (SCRUM-53). Debe venir al menos un campo; los ausentes no se tocan y null en iconUrl o bannerUrl quita la imagen. name e iconUrl/bannerUrl usan las mismas reglas que al crear (las URLs se obtienen antes en discordia-media con los purposes server_icon y server_banner). Requiere ser el owner o un miembro con un rol ADMINISTRATOR, la misma regla que la administración de canales. Si algún campo es inválido no se guarda nada. Si el cambio se guarda se registra server.updated en la outbox, en la misma transacción; repetir los valores actuales responde 200 sin evento y sin cambiar updatedAt.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/UpdateServerRequest' },
+              examples: {
+                rename: { value: { name: 'Nuevo nombre' } },
+                images: {
+                  value: {
+                    iconUrl: 'http://localhost:9000/discordia-media/server_icon/uuid.png',
+                    bannerUrl: 'http://localhost:9000/discordia-media/server_banner/uuid.webp',
+                  },
+                },
+                removeBanner: { value: { bannerUrl: null } },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Servidor con los valores vigentes',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Server' } } },
+          },
+          '400': errorResponse(
+            `UUID, JSON o campos inválidos: cuerpo vacío o con campos desconocidos, name fuera de 1 a ${SERVER_NAME_MAX_LENGTH} caracteres, o iconUrl/bannerUrl que no son null ni una URL bajo MEDIA_PUBLIC_BASE_URL`,
+          ),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse(
+            'No es el owner ni tiene ADMINISTRATOR (también si no es miembro), o el servidor está suspendido',
+          ),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PATCH, DELETE'] } } },
+          },
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno; se revierte la transacción'),
+        },
+      },
       delete: {
         tags: ['Servidores'],
         operationId: 'deleteServer',
@@ -983,7 +1038,7 @@ export const openapi = {
           '404': errorResponse('Servidor inexistente'),
           '405': {
             ...errorResponse('Método no permitido'),
-            headers: { Allow: { schema: { type: 'string', enum: ['DELETE'] } } },
+            headers: { Allow: { schema: { type: 'string', enum: ['PATCH, DELETE'] } } },
           },
           '413': errorResponse('Cuerpo mayor a 16 KiB'),
           '415': errorResponse('Content-Type debe ser application/json'),
@@ -1441,7 +1496,7 @@ export const openapi = {
         tags: ['Servidores'],
         operationId: 'createServer',
         summary: 'Crear un servidor',
-        description: `Crea atómicamente el servidor, la membresía del owner y los canales iniciales general (TEXT) y general-voice (VOICE). El nombre se guarda sin espacios externos y admite hasta ${SERVER_NAME_MAX_LENGTH} caracteres por decisión del equipo. iconUrl es solo una referencia opcional ya obtenida desde el servicio de media. El cuerpo admite hasta 16 KiB.`,
+        description: `Crea atómicamente el servidor, la membresía del owner y los canales iniciales general (TEXT) y general-voice (VOICE). El nombre se guarda sin espacios externos y admite hasta ${SERVER_NAME_MAX_LENGTH} caracteres por decisión del equipo. iconUrl es una referencia opcional ya obtenida desde el servicio de media: tiene que empezar con MEDIA_PUBLIC_BASE_URL (la base pública de discordia-media). El cuerpo admite hasta 16 KiB.`,
         security: [{ MockUserId: [] }],
         requestBody: {
           required: true,
@@ -1453,7 +1508,7 @@ export const openapi = {
                 withIcon: {
                   value: {
                     name: 'Mi servidor',
-                    iconUrl: 'https://media.discordia.test/server-icon.png',
+                    iconUrl: 'http://localhost:9000/discordia-media/server-icon.png',
                   },
                 },
               },
@@ -1466,7 +1521,7 @@ export const openapi = {
             content: { 'application/json': { schema: { $ref: '#/components/schemas/Server' } } },
           },
           '400': errorResponse(
-            `JSON o campos inválidos; el nombre debe contener entre 1 y ${SERVER_NAME_MAX_LENGTH} caracteres e iconUrl debe ser un string no vacío o null`,
+            `JSON o campos inválidos; el nombre debe contener entre 1 y ${SERVER_NAME_MAX_LENGTH} caracteres e iconUrl debe ser null o una URL bajo MEDIA_PUBLIC_BASE_URL`,
           ),
           '401': errorResponse('X-User-Id ausente o inválido'),
           '405': {
@@ -2845,17 +2900,45 @@ export const openapi = {
             minLength: 1,
             nullable: true,
             description:
-              'Referencia opcional persistida sin validar MIME, tamaño ni contenido del archivo.',
+              'URL bajo MEDIA_PUBLIC_BASE_URL (almacenamiento de discordia-media) o null. Formato y tamaño los valida media en el presigned upload.',
+          },
+        },
+      },
+      UpdateServerRequest: {
+        type: 'object',
+        additionalProperties: false,
+        minProperties: 1,
+        properties: {
+          name: {
+            type: 'string',
+            minLength: 1,
+            maxLength: SERVER_NAME_MAX_LENGTH,
+            description: 'Mismas reglas que al crear; se quitan los espacios externos.',
+          },
+          iconUrl: {
+            type: 'string',
+            minLength: 1,
+            nullable: true,
+            description:
+              'URL pública del purpose server_icon de media (tiene que empezar con MEDIA_PUBLIC_BASE_URL); null quita el ícono.',
+          },
+          bannerUrl: {
+            type: 'string',
+            minLength: 1,
+            nullable: true,
+            description:
+              'URL pública del purpose server_banner de media (tiene que empezar con MEDIA_PUBLIC_BASE_URL); null quita el banner. La consigna lo asocia al nivel 2 de boost: hoy está habilitado para todo servidor (único punto de chequeo: canUseServerBanner).',
           },
         },
       },
       Server: {
         type: 'object',
-        required: ['id', 'name', 'iconUrl', 'ownerId', 'createdAt', 'updatedAt'],
+        required: ['id', 'name', 'iconUrl', 'bannerUrl', 'ownerId', 'createdAt', 'updatedAt'],
         properties: {
           id: { type: 'string', format: 'uuid' },
           name: { type: 'string' },
           iconUrl: { type: 'string', nullable: true },
+          bannerUrl: { type: 'string', nullable: true },
           ownerId: { type: 'string', format: 'uuid' },
           createdAt: { type: 'string', format: 'date-time' },
           updatedAt: { type: 'string', format: 'date-time' },
@@ -2864,11 +2947,12 @@ export const openapi = {
       ServerListItem: {
         type: 'object',
         additionalProperties: false,
-        required: ['id', 'name', 'iconUrl', 'ownerId', 'status'],
+        required: ['id', 'name', 'iconUrl', 'bannerUrl', 'ownerId', 'status'],
         properties: {
           id: { type: 'string', format: 'uuid' },
           name: { type: 'string' },
           iconUrl: { type: 'string', nullable: true },
+          bannerUrl: { type: 'string', nullable: true },
           ownerId: { type: 'string', format: 'uuid' },
           status: {
             type: 'string',
