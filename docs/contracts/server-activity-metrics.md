@@ -1,7 +1,8 @@
 # Metricas de actividad del servidor
 
-Estado: CA1 implementado. El endpoint y los clientes muestran los tres
-contadores; el estado sin actividad específico de CA2 se abordará después.
+Estado: CA1, CA2 y CA3 implementados. El endpoint devuelve los tres contadores y
+`hasActivity`; Web y Mobile muestran un mensaje explicito cuando no hubo
+actividad en el periodo seleccionado, en lugar de mostrar contadores vacios.
 
 ## Consulta prevista
 
@@ -12,7 +13,10 @@ contadores; el estado sin actividad específico de CA2 se abordará después.
   semiabierto `[from, to)` en UTC.
 - `serverId` debe ser UUID. La respuesta no debe almacenarse en cache compartida.
 - Solo el owner o un miembro con rol `ADMINISTRATOR` puede consultar. La
-  autorizacion debe resolverse en el servicio de servidores, no solo en la UI.
+  autorizacion se resuelve en el servicio de servidores, no solo en la UI.
+  Un miembro sin ese rol (incluso con `MANAGE_ROLES`) y un no miembro reciben
+  `403`; una solicitud sin identidad recibe `401`. No se consulta actividad
+  antes de autorizar. Web y Mobile ocultan el panel cuando `canManage` es falso.
 
 Respuesta prevista (`200`):
 
@@ -39,7 +43,9 @@ Respuesta prevista (`200`):
   luego el usuario salio. Requiere conservar el historial de altas, no basta
   contar las membresias actuales.
 - `hasActivity`: `true` si cualquiera de los tres contadores es mayor que cero.
-  Con los tres en cero, los clientes mostraran el estado sin actividad de CA2.
+  Con los tres en cero, los clientes muestran "No hubo actividad en este período."
+  El mensaje se oculta al seleccionar otro periodo con actividad y no reemplaza
+  los estados de carga o error.
 
 Las altas posteriores a la migración se conservan en `MembershipJoin` aunque
 el usuario salga o sea vetado. Se recuperan las membresías todavía existentes

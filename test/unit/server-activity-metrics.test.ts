@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
+import { createApp } from '../../src/app.js';
 import type { PrismaClient } from '../../src/generated/prisma/client.js';
 import { ForbiddenError } from '../../src/http/errors.js';
 import { MetricsService } from '../../src/modules/metrics/metrics.service.js';
@@ -100,4 +103,62 @@ test('activity metrics refuse a non-administrator before reading activity data',
     ForbiddenError,
   );
   assert.equal(queried, false);
+});
+
+test('activity metrics deny non-members and members without ADMINISTRATOR', async (t) => {
+  const actorId = '66666666-6666-4666-8666-666666666666';
+  for (const roles of [null, [], [{ role: { permissions: ['MANAGE_ROLES'] } }]]) {
+    await t.test(roles === null ? 'non-member' : roles.length === 0 ? 'member' : 'role manager', async () => {
+      let activityReads = 0;
+      const db = {
+        server: { findUnique: async () => ({ id: serverId, ownerId, suspendedAt: null }) },
+        membership: { findUnique: async () => roles === null ? null : { roles } },
+        channel: { findMany: async () => { activityReads++; return []; } },
+        $queryRaw: async () => { activityReads++; return [{ count: 0n }]; },
+      } as unknown as PrismaClient;
+      let messagingCalls = 0;
+      const request = (async () => { messagingCalls++; return new Response(); }) as typeof fetch;
+      await assert.rejects(
+        new MetricsService(db, 'http://messaging:4030', 'secret', request).get(serverId, actorId, '7d'),
+        (error: unknown) => error instanceof ForbiddenError && error.status === 403,
+      );
+      assert.equal(activityReads, 0);
+      assert.equal(messagingCalls, 0);
+    });
+  }
+});
+
+test('activity metrics allow a member with ADMINISTRATOR', async () => {
+  const actorId = '66666666-6666-4666-8666-666666666666';
+  const db = {
+    server: { findUnique: async () => ({ id: serverId, ownerId, suspendedAt: null }) },
+    membership: { findUnique: async () => ({ roles: [{ role: { permissions: ['ADMINISTRATOR'] } }] }) },
+    channel: { findMany: async () => [] },
+    $queryRaw: async () => [{ count: 0n }],
+  } as unknown as PrismaClient;
+  const request = (async () => new Response(JSON.stringify({
+    messagesSent: 0, messageIds: [], activeUserIds: [],
+  }))) as typeof fetch;
+  const result = await new MetricsService(db, 'http://messaging:4030', 'secret', request)
+    .get(serverId, actorId, '7d');
+  assert.equal(result.hasActivity, false);
+});
+
+test('activity metrics HTTP route rejects missing identity and non-admins', async (t) => {
+  const actorId = '66666666-6666-4666-8666-666666666666';
+  const db = {
+    server: { findUnique: async () => ({ id: serverId, ownerId, suspendedAt: null }) },
+    membership: { findUnique: async () => ({ roles: [] }) },
+  } as unknown as PrismaClient;
+  const app = createApp(db);
+  app.listen(0, '127.0.0.1');
+  t.after(async () => { await new Promise<void>((resolve) => app.close(() => resolve())); });
+  await once(app, 'listening');
+  const url = `http://127.0.0.1:${(app.address() as AddressInfo).port}/servers/${serverId}/activity-metrics?period=7d`;
+
+  const anonymous = await fetch(url);
+  assert.equal(anonymous.status, 401);
+  const regularMember = await fetch(url, { headers: { 'x-user-id': actorId } });
+  assert.equal(regularMember.status, 403);
+  assert.equal(regularMember.headers.get('content-type')?.includes('application/problem+json'), true);
 });
