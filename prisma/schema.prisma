@@ -30,6 +30,7 @@ model Server {
   suspendedAt DateTime?
 
   memberships        Membership[]
+  membershipJoins    MembershipJoin[]
   invitations        Invitation[]
   channels           Channel[]
   categories         Category[]
@@ -125,6 +126,18 @@ model Membership {
 
   @@unique([serverId, userId])
   @@index([userId])
+}
+
+// Append-only join history survives leave and ban; removed with its server.
+model MembershipJoin {
+  id       String   @id
+  serverId String
+  userId   String
+  joinedAt DateTime
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@index([serverId, joinedAt])
 }
 
 model MembershipRole {

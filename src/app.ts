@@ -19,6 +19,8 @@ import { createServersController } from './modules/servers/index.js';
 import { createOwnershipController } from './modules/ownership/index.js';
 import { createStaffController } from './modules/staff/index.js';
 import { createMembershipsController } from './modules/memberships/index.js';
+import { MetricsController } from './modules/metrics/metrics.controller.js';
+import { MetricsService } from './modules/metrics/metrics.service.js';
 import { createRolesController } from './modules/roles/index.js';
 import { config } from './config/index.js';
 import { issueSubscription, type RevocationCheck } from './realtime/protocol.js';
@@ -38,6 +40,7 @@ export const createApp = (
   const serversController = createServersController(db);
   const ownershipController = createOwnershipController(db);
   const membershipsController = createMembershipsController(db);
+  const metricsController = new MetricsController(new MetricsService(db));
   const rolesController = createRolesController(db);
   const bansController = createBansController(db, banDependencies);
   const staffController = createStaffController(
@@ -81,6 +84,12 @@ export const createApp = (
             realtimeDependencies.isRevoked,
           ),
         );
+        return;
+      }
+
+      const activityMetricsRoute = /^\/servers\/([^/]+)\/activity-metrics\/?$/.exec(pathname);
+      if (activityMetricsRoute) {
+        await metricsController.get(req, res, activityMetricsRoute[1]);
         return;
       }
 

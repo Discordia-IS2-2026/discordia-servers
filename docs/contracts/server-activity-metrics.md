@@ -1,7 +1,7 @@
 # Metricas de actividad del servidor
 
-Estado: base del contrato. El endpoint y la interfaz todavia no estan habilitados;
-se implementaran en CA1, CA2 y CA3.
+Estado: CA1 implementado. El endpoint y los clientes muestran los tres
+contadores; el estado sin actividad específico de CA2 se abordará después.
 
 ## Consulta prevista
 
@@ -41,7 +41,15 @@ Respuesta prevista (`200`):
 - `hasActivity`: `true` si cualquiera de los tres contadores es mayor que cero.
   Con los tres en cero, los clientes mostraran el estado sin actividad de CA2.
 
-La implementacion de CA1 debera conservar eventos historicos o agregados con
-deduplicacion de mensajes y altas. No debe inferir actividad historica a partir
-de las membresias o mensajes actualmente existentes si eso pierde bajas o
-eliminaciones.
+Las altas posteriores a la migración se conservan en `MembershipJoin` aunque
+el usuario salga o sea vetado. Se recuperan las membresías todavía existentes
+al migrar; las altas de quienes ya habían salido no se pueden reconstruir.
+Los mensajes nuevos se registran además en un historial por servidor que
+permanece al borrar mensajes o canales; la consulta combina ese historial con
+las particiones de canales existentes y elimina duplicados. No se pueden
+reconstruir mensajes de canales purgados antes de desplegar este historial. El
+historial de altas previo a la migración también puede estar incompleto.
+
+La consulta de mensajes usa `POST /internal/activity-messages` en messaging,
+protegido con `ACTIVITY_SERVICE_TOKEN` y no expuesto por el gateway. Ambos
+servicios deben tener el mismo token y servers necesita `MESSAGING_SERVICE_URL`.
