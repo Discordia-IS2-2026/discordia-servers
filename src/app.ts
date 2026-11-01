@@ -19,6 +19,7 @@ import { createServersController } from './modules/servers/index.js';
 import { createOwnershipController } from './modules/ownership/index.js';
 import { createStaffController } from './modules/staff/index.js';
 import { createMembershipsController } from './modules/memberships/index.js';
+import { createReportsController, type ReportsDependencies } from './modules/reports/index.js';
 import { createRolesController } from './modules/roles/index.js';
 import { config } from './config/index.js';
 import { issueSubscription, type RevocationCheck } from './realtime/protocol.js';
@@ -31,6 +32,7 @@ export const createApp = (
   banDependencies: BansDependencies = {},
   realtimeDependencies: { secret?: string; isRevoked?: RevocationCheck } = {},
   staffDependencies: { secret?: string; isSessionRevoked?: SessionRevocationCheck } = {},
+  reportDependencies: ReportsDependencies = {},
 ): http.Server => {
   const channelsController = createChannelsController(db);
   const categoriesController = createCategoriesController(db);
@@ -40,6 +42,7 @@ export const createApp = (
   const membershipsController = createMembershipsController(db);
   const rolesController = createRolesController(db);
   const bansController = createBansController(db, banDependencies);
+  const reportsController = createReportsController(db, reportDependencies);
   const staffController = createStaffController(
     db,
     createStaffAuthenticator(
@@ -277,6 +280,18 @@ export const createApp = (
       if (serverBansRoute) {
         if (req.method === 'GET') await bansController.list(req, res, serverBansRoute[1]);
         else await bansController.create(req, res, serverBansRoute[1]);
+        return;
+      }
+
+      const serverReportRoute = /^\/servers\/([^/]+)\/reports\/([^/]+)\/?$/.exec(pathname);
+      if (serverReportRoute) {
+        await reportsController.resolve(req, res, serverReportRoute[1], serverReportRoute[2]);
+        return;
+      }
+
+      const serverReportsRoute = /^\/servers\/([^/]+)\/reports\/?$/.exec(pathname);
+      if (serverReportsRoute) {
+        await reportsController.collection(req, res, serverReportsRoute[1]);
         return;
       }
 

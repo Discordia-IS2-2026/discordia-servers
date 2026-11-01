@@ -24,6 +24,8 @@ export interface AppConfig {
     /** Base of media's public URLs (its STORAGE_PUBLIC_BASE_URL), without a trailing slash. */
     publicBaseUrl: string;
   };
+  /** Base de discordia-messaging para leer un mensaje reportado (GET /internal/messages/:id). */
+  messagingServiceUrl: string;
 }
 
 const intFromEnv = (name: string, fallback: number): number => {
@@ -94,4 +96,8 @@ export const config: AppConfig = {
   media: {
     publicBaseUrl: parseMediaPublicBaseUrl(requiredEnv('MEDIA_PUBLIC_BASE_URL')),
   },
+  messagingServiceUrl: (process.env.MESSAGING_SERVICE_URL ?? 'http://localhost:4030').replace(
+    /\/+$/,
+    '',
+  ),
 };
