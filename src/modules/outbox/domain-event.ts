@@ -129,3 +129,33 @@ export type ServerReactivatedPayload = {
 export type ServerReactivatedEvent = DomainEvent<ServerReactivatedPayload> & {
   type: 'server.reactivated';
 };
+
+/**
+ * Avisos a los moderadores, que notifications reenvía por socket a cada uno de
+ * `reviewerIds` (calculados acá: notifications no conoce los roles). Solo ids:
+ * ni el motivo ni el contenido del mensaje salen de servers.
+ */
+export type ReportCreatedPayload = {
+  reportId: string;
+  serverId: string;
+  targetType: 'MESSAGE' | 'USER';
+  reviewerIds: string[];
+  createdAt: string;
+};
+
+export type ReportCreatedEvent = DomainEvent<ReportCreatedPayload> & {
+  type: 'report.created';
+};
+
+export type ReportResolvedPayload = {
+  reportId: string;
+  serverId: string;
+  status: 'RESOLVED' | 'DISMISSED';
+  resolvedBy: string;
+  reviewerIds: string[];
+  resolvedAt: string;
+};
+
+export type ReportResolvedEvent = DomainEvent<ReportResolvedPayload> & {
+  type: 'report.resolved';
+};

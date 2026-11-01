@@ -5,6 +5,11 @@ import {
 } from '../modules/channels/dtos/batch-channel-permissions.dto.js';
 import { MAX_BAN_REASON_LENGTH } from '../modules/bans/dtos/create-ban.dto.js';
 import { DEFAULT_BANS_LIMIT, MAX_BANS_LIMIT } from '../modules/bans/dtos/list-bans.dto.js';
+import { MAX_REPORT_REASON_LENGTH } from '../modules/reports/dtos/create-report.dto.js';
+import {
+  DEFAULT_REPORTS_LIMIT,
+  MAX_REPORTS_LIMIT,
+} from '../modules/reports/dtos/list-reports.dto.js';
 import {
   VALID_PERMISSIONS,
   VALID_DEFAULT_PERMISSIONS,
@@ -74,6 +79,7 @@ export const openapi = {
     { name: 'Servidores' },
     { name: 'Membresías' },
     { name: 'Baneos' },
+    { name: 'Reportes' },
     { name: 'Canales' },
     { name: 'Roles' },
     { name: 'Invitaciones' },
@@ -1845,6 +1851,185 @@ export const openapi = {
         },
       },
     },
+    '/servers/{serverId}/reports': {
+      get: {
+        tags: ['Reportes'],
+        operationId: 'listServerReports',
+        summary: 'Listar reportes de un servidor',
+        description:
+          'Requiere revisar reportes: el owner o un miembro con un rol que tenga ADMINISTRATOR (RoleReportPermissionChecker; la lista de permisos está en REPORT_REVIEW_PERMISSIONS). Filtra por status (PENDING por defecto) y ordena del más nuevo al más viejo por createdAt e id. Un servidor suspendido responde 403.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'status',
+            in: 'query',
+            required: false,
+            schema: {
+              type: 'string',
+              enum: ['PENDING', 'RESOLVED', 'DISMISSED'],
+              default: 'PENDING',
+            },
+          },
+          {
+            name: 'limit',
+            in: 'query',
+            required: false,
+            description: `Cantidad de reportes por página. Por defecto ${DEFAULT_REPORTS_LIMIT}; máximo ${MAX_REPORTS_LIMIT}.`,
+            schema: {
+              type: 'integer',
+              minimum: 1,
+              maximum: MAX_REPORTS_LIMIT,
+              default: DEFAULT_REPORTS_LIMIT,
+            },
+          },
+          {
+            name: 'cursor',
+            in: 'query',
+            required: false,
+            description: 'Cursor opaco nextCursor devuelto por la página anterior.',
+            schema: { type: 'string', minLength: 1 },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Página de reportes del servidor',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/ReportList' } },
+            },
+          },
+          '400': errorResponse('UUID, status, limit, cursor o query inválidos'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '403': errorResponse('Sin permiso para revisar reportes, o servidor suspendido'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, POST'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+      post: {
+        tags: ['Reportes'],
+        operationId: 'createServerReport',
+        summary: 'Reportar un mensaje o un usuario del servidor',
+        description:
+          'Cualquier miembro. Un reporte de usuario exige que el objetivo sea miembro del servidor. Un reporte de mensaje lo busca en discordia-messaging (GET /internal/messages/{messageId}), exige que sea de un canal de este servidor que quien reporta pueda ver (si no, 404, sin confirmar que existe) y guarda una copia del texto. Nadie se reporta a sí mismo ni a un mensaje propio (400). A lo sumo un reporte PENDING por miembro y contenido: repetirlo responde 409 con code REPORT_ALREADY_PENDING (índice parcial en la base, así dos envíos simultáneos dejan uno solo). En la misma transacción registra report.created con los ids de quienes pueden revisar, para el aviso en tiempo real; el evento no lleva ni el motivo ni el texto.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/CreateReport' },
+              examples: {
+                message: {
+                  value: {
+                    targetType: 'MESSAGE',
+                    messageId: '6b1f8a40-b7f1-11f0-8de9-0242ac120002',
+                    reason: 'Insultos a otro miembro',
+                  },
+                },
+                user: {
+                  value: {
+                    targetType: 'USER',
+                    userId: '22222222-2222-4222-8222-222222222222',
+                    reason: 'Spam por mensaje directo',
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Reporte creado',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Report' } } },
+          },
+          '400': errorResponse('UUID o cuerpo inválido, motivo vacío, o reportarse a sí mismo'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '403': errorResponse('No es miembro del servidor, o servidor suspendido'),
+          '404': errorResponse('Servidor, miembro o mensaje inexistente (o de un canal que no ve)'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, POST'] } } },
+          },
+          '409': errorResponse(
+            'Ya existe un reporte pendiente del mismo miembro sobre ese contenido (code REPORT_ALREADY_PENDING)',
+          ),
+          '413': errorResponse('Cuerpo demasiado grande'),
+          '415': errorResponse('Content-Type distinto de application/json'),
+          '500': errorResponse('Error interno; se revierte la transacción'),
+          '503': errorResponse('discordia-messaging no respondió al buscar el mensaje'),
+        },
+      },
+    },
+    '/servers/{serverId}/reports/{reportId}': {
+      patch: {
+        tags: ['Reportes'],
+        operationId: 'resolveServerReport',
+        summary: 'Resolver o descartar un reporte',
+        description:
+          'Requiere revisar reportes (mismo permiso que el listado). RESOLVED: se tomó una medida; DISMISSED: el reporte no corresponde. Solo cierra reportes PENDING: si otro moderador ya lo cerró responde 409 con code REPORT_ALREADY_CLOSED. Una vez cerrado, el mismo miembro puede volver a reportar ese contenido. Registra report.resolved para que el resto de los moderadores actualice su lista.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'reportId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/ResolveReport' },
+              examples: { dismiss: { value: { status: 'DISMISSED' } } },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Reporte cerrado',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Report' } } },
+          },
+          '400': errorResponse('UUID o cuerpo inválido'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '403': errorResponse('Sin permiso para revisar reportes, o servidor suspendido'),
+          '404': errorResponse('Servidor o reporte inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PATCH'] } } },
+          },
+          '409': errorResponse('El reporte ya estaba cerrado (code REPORT_ALREADY_CLOSED)'),
+          '413': errorResponse('Cuerpo demasiado grande'),
+          '415': errorResponse('Content-Type distinto de application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/servers/{serverId}/channels': {
       get: {
         tags: ['Canales'],
@@ -3266,6 +3451,84 @@ export const openapi = {
             type: 'array',
             items: { $ref: '#/components/schemas/Ban' },
           },
+          nextCursor: {
+            type: 'string',
+            nullable: true,
+            description: 'Cursor opaco para solicitar la página siguiente; null al finalizar.',
+          },
+        },
+      },
+      CreateReport: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['targetType', 'reason'],
+        description: 'Con targetType MESSAGE va messageId; con USER va userId. Nunca los dos.',
+        properties: {
+          targetType: { type: 'string', enum: ['MESSAGE', 'USER'] },
+          messageId: { type: 'string', format: 'uuid' },
+          userId: { type: 'string', format: 'uuid' },
+          reason: {
+            type: 'string',
+            minLength: 1,
+            maxLength: MAX_REPORT_REASON_LENGTH,
+            description: 'Se recorta; no puede quedar vacío.',
+          },
+        },
+      },
+      ResolveReport: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['status'],
+        properties: { status: { type: 'string', enum: ['RESOLVED', 'DISMISSED'] } },
+      },
+      Report: {
+        type: 'object',
+        additionalProperties: false,
+        required: [
+          'id',
+          'serverId',
+          'reporterId',
+          'targetType',
+          'targetUserId',
+          'messageId',
+          'channelId',
+          'messageContent',
+          'reason',
+          'status',
+          'createdAt',
+          'resolvedBy',
+          'resolvedAt',
+        ],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          reporterId: { type: 'string', format: 'uuid' },
+          targetType: { type: 'string', enum: ['MESSAGE', 'USER'] },
+          targetUserId: {
+            type: 'string',
+            format: 'uuid',
+            description: 'Usuario reportado, o autor del mensaje reportado.',
+          },
+          messageId: { type: 'string', format: 'uuid', nullable: true },
+          channelId: { type: 'string', format: 'uuid', nullable: true },
+          messageContent: {
+            type: 'string',
+            nullable: true,
+            description: 'Copia del texto al momento de reportar; null en reportes de usuario.',
+          },
+          reason: { type: 'string' },
+          status: { type: 'string', enum: ['PENDING', 'RESOLVED', 'DISMISSED'] },
+          createdAt: { type: 'string', format: 'date-time' },
+          resolvedBy: { type: 'string', format: 'uuid', nullable: true },
+          resolvedAt: { type: 'string', format: 'date-time', nullable: true },
+        },
+      },
+      ReportList: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['data', 'nextCursor'],
+        properties: {
+          data: { type: 'array', items: { $ref: '#/components/schemas/Report' } },
           nextCursor: {
             type: 'string',
             nullable: true,
