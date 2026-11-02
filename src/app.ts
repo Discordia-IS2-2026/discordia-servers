@@ -21,6 +21,8 @@ import { createStaffController } from './modules/staff/index.js';
 import { createMembershipsController } from './modules/memberships/index.js';
 import { MetricsController } from './modules/metrics/metrics.controller.js';
 import { MetricsService } from './modules/metrics/metrics.service.js';
+import { PlatformMetricsController } from './modules/metrics/platform-metrics.controller.js';
+import { PlatformMetricsService } from './modules/metrics/platform-metrics.service.js';
 import { createRolesController } from './modules/roles/index.js';
 import { config } from './config/index.js';
 import { issueSubscription, type RevocationCheck } from './realtime/protocol.js';
@@ -41,6 +43,13 @@ export const createApp = (
   const ownershipController = createOwnershipController(db);
   const membershipsController = createMembershipsController(db);
   const metricsController = new MetricsController(new MetricsService(db));
+  const platformMetricsController = new PlatformMetricsController(
+    new PlatformMetricsService(db),
+    createStaffAuthenticator(
+      staffDependencies.secret ?? config.jwtSecret,
+      staffDependencies.isSessionRevoked ?? (async () => false),
+    ),
+  );
   const rolesController = createRolesController(db);
   const bansController = createBansController(db, banDependencies);
   const staffController = createStaffController(
@@ -224,6 +233,11 @@ export const createApp = (
       const resolveMentionsRoute = /^\/internal\/servers\/([^/]+)\/mentions\/?$/.exec(pathname);
       if (resolveMentionsRoute) {
         await membershipsController.resolveMentions(req, res, resolveMentionsRoute[1]);
+        return;
+      }
+
+      if (/^\/staff\/metrics\/?$/.test(pathname)) {
+        await platformMetricsController.get(req, res);
         return;
       }
 

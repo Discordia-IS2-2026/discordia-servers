@@ -40,6 +40,15 @@ model Server {
   suspensions        ServerSuspension[]
 }
 
+// Minimal creation history without a foreign key: server deletion must not
+// erase platform usage counts or the server id needed for archived activity.
+model ServerCreation {
+  id        String   @id
+  createdAt DateTime
+
+  @@index([createdAt])
+}
+
 // Historial de suspensiones hechas por el staff. Una fila por suspensión; se
 // cierra (reactivatedAt) al levantarla. A lo sumo una abierta por servidor
 // (índice parcial en la migración).
