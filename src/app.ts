@@ -21,6 +21,8 @@ import { createStaffController } from './modules/staff/index.js';
 import { createMembershipsController } from './modules/memberships/index.js';
 import { MetricsController } from './modules/metrics/metrics.controller.js';
 import { MetricsService } from './modules/metrics/metrics.service.js';
+import { MemberGrowthController } from './modules/metrics/member-growth.controller.js';
+import { MemberGrowthService } from './modules/metrics/member-growth.service.js';
 import { PlatformMetricsController } from './modules/metrics/platform-metrics.controller.js';
 import { PlatformMetricsService } from './modules/metrics/platform-metrics.service.js';
 import { createRolesController } from './modules/roles/index.js';
@@ -43,6 +45,7 @@ export const createApp = (
   const ownershipController = createOwnershipController(db);
   const membershipsController = createMembershipsController(db);
   const metricsController = new MetricsController(new MetricsService(db));
+  const memberGrowthController = new MemberGrowthController(new MemberGrowthService(db));
   const platformMetricsController = new PlatformMetricsController(
     new PlatformMetricsService(db),
     createStaffAuthenticator(
@@ -99,6 +102,12 @@ export const createApp = (
       const activityMetricsRoute = /^\/servers\/([^/]+)\/activity-metrics\/?$/.exec(pathname);
       if (activityMetricsRoute) {
         await metricsController.get(req, res, activityMetricsRoute[1]);
+        return;
+      }
+
+      const memberGrowthRoute = /^\/servers\/([^/]+)\/member-growth\/?$/.exec(pathname);
+      if (memberGrowthRoute) {
+        await memberGrowthController.get(req, res, memberGrowthRoute[1]);
         return;
       }
 

@@ -143,6 +143,7 @@ model MembershipJoin {
   serverId String
   userId   String
   joinedAt DateTime
+  leftAt   DateTime?
 
   server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
 
