@@ -541,6 +541,97 @@ UUID inválidos usan **400**, identidad ausente **401** y otros métodos **405**
 
 ---
 
+### Reportes de un servidor
+
+```http
+POST  /servers/{serverId}/reports
+GET   /servers/{serverId}/reports?status=PENDING&limit=50&cursor=<opaque>
+PATCH /servers/{serverId}/reports/{reportId}
+```
+
+Los tres requieren el header temporal `X-User-Id`. Quién revisa lo decide
+`ReportPermissionChecker` (`canReview` y `reviewerIds`). La implementación por
+defecto, `RoleReportPermissionChecker`, autoriza al owner y a los miembros con
+un rol que tenga alguno de `REPORT_REVIEW_PERMISSIONS` (hoy solo
+`ADMINISTRATOR`). Para sumar un permiso de moderación alcanza con agregarlo a
+esa lista: los endpoints y el aviso en tiempo real usan la misma política.
+
+#### Reportar
+
+```json
+{ "targetType": "MESSAGE", "messageId": "uuid", "reason": "Insultos" }
+{ "targetType": "USER", "userId": "uuid", "reason": "Spam por MD" }
+```
+
+Cualquier miembro. `reason` es obligatorio (se recorta, de 1 a 512
+caracteres). Campos desconocidos o mezclados (`userId` en un reporte de
+mensaje, por ejemplo) responden **400**.
+
+Reglas, en este orden: servidor inexistente → **404**; no es miembro →
+**403**; servidor suspendido → **403**; reportarse a sí mismo o a un mensaje
+propio → **400**; usuario que no es miembro → **404**.
+
+Un reporte de mensaje lo busca en discordia-messaging
+(`GET /internal/messages/{messageId}`, con `x-internal-token` si
+`INTERNAL_SERVICE_TOKEN` está definido; URL en `MESSAGING_SERVICE_URL`). Si no
+existe, está borrado, es de otro servidor o de un canal que quien reporta no
+puede ver, responde **404** sin distinguir los casos. Si messaging no responde,
+**503**. Guarda una copia del texto (`messageContent`): el moderador ve lo que se
+reportó aunque después se edite o se borre.
+
+**CA 2:** a lo sumo un reporte `PENDING` por miembro y contenido (índice único
+parcial `ServerReport_one_pending_per_reporter_target`). Repetirlo responde
+**409** con `code: "REPORT_ALREADY_PENDING"`; dos envíos simultáneos dejan uno
+solo. Otros miembros pueden reportar lo mismo, y una vez cerrado el reporte el
+mismo miembro puede volver a reportarlo.
+
+En la misma transacción `Serializable` crea el `ServerReport` y registra
+`report.created`. Responde **201**:
+
+```json
+{
+  "id": "uuid",
+  "serverId": "uuid",
+  "reporterId": "uuid",
+  "targetType": "MESSAGE",
+  "targetUserId": "uuid",
+  "messageId": "uuid",
+  "channelId": "uuid",
+  "messageContent": "texto al momento de reportar",
+  "reason": "Insultos",
+  "status": "PENDING",
+  "createdAt": "2026-10-31T12:00:00.000Z",
+  "resolvedBy": null,
+  "resolvedAt": null
+}
+```
+
+`targetUserId` es el usuario reportado o el autor del mensaje. En un reporte de
+usuario `messageId`, `channelId` y `messageContent` son `null`.
+
+#### Listar reportes
+
+Solo quien revisa (**403** si no). Filtra por `status` (`PENDING` por defecto,
+`RESOLVED` o `DISMISSED`) y devuelve `{ "data": [Report], "nextCursor":
+"string|null" }` del más nuevo al más viejo, con `Cache-Control: private,
+no-store`. `limit` y `cursor` como en el listado de miembros.
+
+#### Resolver o descartar
+
+```json
+{ "status": "RESOLVED" }
+```
+
+Solo quien revisa. `RESOLVED`: se tomó una medida; `DISMISSED`: no
+corresponde. Solo cierra reportes `PENDING`: si ya estaba cerrado responde
+**409** con `code: "REPORT_ALREADY_CLOSED"`. Reporte de otro servidor o
+inexistente → **404**. Registra `report.resolved` y responde **200** con el
+reporte cerrado (`resolvedBy`, `resolvedAt`).
+
+Borrar el servidor borra sus reportes (`onDelete: Cascade`).
+
+---
+
 ### Listar servidores de la plataforma (staff)
 
 ```http
@@ -1856,6 +1947,39 @@ La columna `OutboxEvent.id` corresponde a `eventId`. `occurredAt` conserva el
 momento del evento de dominio y `createdAt` registra cuándo se insertó la fila
 en la outbox. Los timestamps incluidos en el payload se serializan como strings
 ISO 8601.
+
+### `report.created`
+
+Se registra al crear un reporte. Solo ids: ni el motivo ni el texto del mensaje.
+`reviewerIds` son quienes pueden revisar en ese momento (owner y miembros con un
+permiso de `REPORT_REVIEW_PERMISSIONS`): notifications no conoce los roles y
+reenvía el aviso a cada uno.
+
+```json
+{
+  "reportId": "uuid",
+  "serverId": "uuid",
+  "targetType": "MESSAGE",
+  "reviewerIds": ["uuid"],
+  "createdAt": "2026-10-31T12:00:00.000Z"
+}
+```
+
+### `report.resolved`
+
+Se registra al cerrar un reporte, para que el resto de los moderadores lo saque
+de su lista.
+
+```json
+{
+  "reportId": "uuid",
+  "serverId": "uuid",
+  "status": "DISMISSED",
+  "resolvedBy": "uuid",
+  "reviewerIds": ["uuid"],
+  "resolvedAt": "2026-10-31T13:00:00.000Z"
+}
+```
 
 ## Consistencia e idempotencia
 

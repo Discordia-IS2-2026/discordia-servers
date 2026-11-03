@@ -71,6 +71,8 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/ownership-transfers/{transferId}/cancel',
     '/servers/{serverId}/ownership-transfers/{transferId}/reject',
     '/servers/{serverId}/permissions',
+    '/servers/{serverId}/reports',
+    '/servers/{serverId}/reports/{reportId}',
     '/servers/{serverId}/roles',
     '/servers/{serverId}/roles/management-context',
     '/servers/{serverId}/roles/order',
