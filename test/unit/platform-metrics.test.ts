@@ -13,7 +13,13 @@ const serverB = '22222222-2222-4222-8222-222222222222';
 const author = '33333333-3333-4333-8333-333333333333';
 
 test('global metrics aggregate server activity and deduplicate authors across servers', async () => {
-  const calls: { serverId: string; includeArchive: boolean; channelIds: string[]; from: string; to: string }[] = [];
+  const calls: {
+    serverId: string;
+    includeArchive: boolean;
+    channelIds: string[];
+    from: string;
+    to: string;
+  }[] = [];
   const db = {
     serverCreation: {
       count: async () => 1,
@@ -24,19 +30,32 @@ test('global metrics aggregate server activity and deduplicate authors across se
   const request = (async (_url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body));
     calls.push(body);
-    return new Response(JSON.stringify({
-      messagesSent: 1, messageIds: [body.serverId], activeUserIds: [author],
-    }));
+    return new Response(
+      JSON.stringify({
+        messagesSent: 1,
+        messageIds: [body.serverId],
+        activeUserIds: [author],
+      }),
+    );
   }) as typeof fetch;
 
-  const result = await new PlatformMetricsService(db, 'http://messaging:4030', 'secret', request).get('7d');
+  const result = await new PlatformMetricsService(
+    db,
+    'http://messaging:4030',
+    'secret',
+    request,
+  ).get('7d');
   assert.equal(result.activeUsers, 1);
   assert.equal(result.messagesSent, 2);
   assert.equal(result.serversCreated, 1);
   assert.equal(new Date(result.to).getTime() - new Date(result.from).getTime(), 7 * 86_400_000);
-  assert.deepEqual(calls.map(({ serverId, includeArchive, channelIds }) => [serverId, includeArchive, channelIds]), [
-    [serverA, true, ['channel-a']], [serverB, true, []],
-  ]);
+  assert.deepEqual(
+    calls.map(({ serverId, includeArchive, channelIds }) => [serverId, includeArchive, channelIds]),
+    [
+      [serverA, true, ['channel-a']],
+      [serverB, true, []],
+    ],
+  );
   assert.ok(calls.every(({ from, to }) => from === result.from && to === result.to));
 });
 
@@ -45,8 +64,15 @@ test('global metrics return zeroes when no server exists', async () => {
     serverCreation: { count: async () => 0, findMany: async () => [] },
     channel: { findMany: async () => [] },
   } as unknown as PrismaClient;
-  const request = (async () => { throw new Error('unexpected call'); }) as typeof fetch;
-  const result = await new PlatformMetricsService(db, 'http://messaging:4030', 'secret', request).get('30d');
+  const request = (async () => {
+    throw new Error('unexpected call');
+  }) as typeof fetch;
+  const result = await new PlatformMetricsService(
+    db,
+    'http://messaging:4030',
+    'secret',
+    request,
+  ).get('30d');
   assert.equal(result.activeUsers, 0);
   assert.equal(result.messagesSent, 0);
   assert.equal(result.serversCreated, 0);
@@ -68,22 +94,37 @@ test('GET /staff/metrics requires staff, validates period, and never reads data 
   let reads = 0;
   const db = {
     serverCreation: {
-      count: async () => { reads++; return 0; },
+      count: async () => {
+        reads++;
+        return 0;
+      },
       findMany: async () => [],
     },
     channel: { findMany: async () => [] },
   } as unknown as PrismaClient;
-  const app = createApp(db, {}, {}, {}, { secret: TEST_JWT_SECRET, isSessionRevoked: async () => false });
+  const app = createApp(
+    db,
+    {},
+    {},
+    {},
+    { secret: TEST_JWT_SECRET, isSessionRevoked: async () => false },
+  );
   app.listen(0, '127.0.0.1');
   await once(app, 'listening');
   t.after(() => new Promise<void>((resolve) => app.close(() => resolve())));
   const url = `http://127.0.0.1:${(app.address() as AddressInfo).port}/staff/metrics`;
 
   assert.equal((await fetch(`${url}?period=7d`)).status, 401);
-  assert.equal((await fetch(`${url}?period=7d`, { headers: bearer(signAccessToken(author, 'user')) })).status, 403);
+  assert.equal(
+    (await fetch(`${url}?period=7d`, { headers: bearer(signAccessToken(author, 'user')) })).status,
+    403,
+  );
   assert.equal(reads, 0);
   assert.equal((await fetch(url, { headers: bearer(signAccessToken(author)) })).status, 400);
-  assert.equal((await fetch(`${url}?period=other`, { headers: bearer(signAccessToken(author)) })).status, 400);
+  assert.equal(
+    (await fetch(`${url}?period=other`, { headers: bearer(signAccessToken(author)) })).status,
+    400,
+  );
   assert.equal(reads, 0);
 });
 
@@ -96,7 +137,13 @@ test('GET /staff/metrics returns the selected window to staff', async (t) => {
   const previousToken = process.env.ACTIVITY_SERVICE_TOKEN;
   process.env.MESSAGING_SERVICE_URL = 'http://messaging:4030';
   process.env.ACTIVITY_SERVICE_TOKEN = 'secret';
-  const app = createApp(db, {}, {}, {}, { secret: TEST_JWT_SECRET, isSessionRevoked: async () => false });
+  const app = createApp(
+    db,
+    {},
+    {},
+    {},
+    { secret: TEST_JWT_SECRET, isSessionRevoked: async () => false },
+  );
   if (previousUrl === undefined) delete process.env.MESSAGING_SERVICE_URL;
   else process.env.MESSAGING_SERVICE_URL = previousUrl;
   if (previousToken === undefined) delete process.env.ACTIVITY_SERVICE_TOKEN;
@@ -108,7 +155,14 @@ test('GET /staff/metrics returns the selected window to staff', async (t) => {
   const response = await fetch(url, { headers: bearer(signAccessToken(author)) });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('cache-control'), 'private, no-store');
-  const body = await response.json() as { period: string; from: string; to: string; activeUsers: number; serversCreated: number; messagesSent: number };
+  const body = (await response.json()) as {
+    period: string;
+    from: string;
+    to: string;
+    activeUsers: number;
+    serversCreated: number;
+    messagesSent: number;
+  };
   assert.equal(body.period, '90d');
   assert.equal(new Date(body.to).getTime() - new Date(body.from).getTime(), 90 * 86_400_000);
   assert.equal(body.activeUsers, 0);

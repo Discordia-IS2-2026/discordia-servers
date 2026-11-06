@@ -56,18 +56,24 @@ export class PlatformMetricsService {
       for (let index = 0; index < Math.max(channelIds.length, 1); index += CHANNEL_BATCH_SIZE) {
         let response: Response;
         try {
-          response = await this.request(`${this.messagingUrl.replace(/\/$/, '')}/internal/activity-messages`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json', 'x-internal-token': this.internalToken },
-            body: JSON.stringify({
-              serverId,
-              includeArchive: index === 0,
-              channelIds: channelIds.slice(index, index + CHANNEL_BATCH_SIZE),
-              from: from.toISOString(),
-              to: to.toISOString(),
-            }),
-            signal: AbortSignal.timeout(30_000),
-          });
+          response = await this.request(
+            `${this.messagingUrl.replace(/\/$/, '')}/internal/activity-messages`,
+            {
+              method: 'POST',
+              headers: {
+                'content-type': 'application/json',
+                'x-internal-token': this.internalToken,
+              },
+              body: JSON.stringify({
+                serverId,
+                includeArchive: index === 0,
+                channelIds: channelIds.slice(index, index + CHANNEL_BATCH_SIZE),
+                from: from.toISOString(),
+                to: to.toISOString(),
+              }),
+              signal: AbortSignal.timeout(30_000),
+            },
+          );
         } catch {
           throw new HttpError(503, 'message activity is unavailable');
         }
@@ -79,8 +85,10 @@ export class PlatformMetricsService {
           throw new HttpError(503, 'message activity is unavailable');
         }
         if (
-          !Number.isSafeInteger(activity?.messagesSent) || activity.messagesSent < 0 ||
-          !Array.isArray(activity.messageIds) || activity.messageIds.length !== activity.messagesSent ||
+          !Number.isSafeInteger(activity?.messagesSent) ||
+          activity.messagesSent < 0 ||
+          !Array.isArray(activity.messageIds) ||
+          activity.messageIds.length !== activity.messagesSent ||
           !activity.messageIds.every((id) => typeof id === 'string') ||
           !Array.isArray(activity.activeUserIds) ||
           !activity.activeUserIds.every((id) => typeof id === 'string')

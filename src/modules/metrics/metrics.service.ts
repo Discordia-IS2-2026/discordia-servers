@@ -30,7 +30,11 @@ export class MetricsService {
     private readonly request: typeof fetch = fetch,
   ) {}
 
-  async get(serverId: string, userId: string, period: ServerActivityPeriod): Promise<ServerActivityMetrics> {
+  async get(
+    serverId: string,
+    userId: string,
+    period: ServerActivityPeriod,
+  ): Promise<ServerActivityMetrics> {
     await requireServerAdministration(
       {
         findServer: (id) => this.db.server.findUnique({ where: { id } }),
@@ -73,12 +77,21 @@ export class MetricsService {
       const channelIds = channels.slice(index, index + CHANNEL_BATCH_SIZE).map(({ id }) => id);
       let response: Response;
       try {
-        response = await this.request(`${this.messagingUrl.replace(/\/$/, '')}/internal/activity-messages`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-internal-token': this.internalToken },
-          body: JSON.stringify({ serverId, includeArchive: index === 0, channelIds, from: from.toISOString(), to: to.toISOString() }),
-          signal: AbortSignal.timeout(30_000),
-        });
+        response = await this.request(
+          `${this.messagingUrl.replace(/\/$/, '')}/internal/activity-messages`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-internal-token': this.internalToken },
+            body: JSON.stringify({
+              serverId,
+              includeArchive: index === 0,
+              channelIds,
+              from: from.toISOString(),
+              to: to.toISOString(),
+            }),
+            signal: AbortSignal.timeout(30_000),
+          },
+        );
       } catch {
         throw new HttpError(503, 'message activity is unavailable');
       }

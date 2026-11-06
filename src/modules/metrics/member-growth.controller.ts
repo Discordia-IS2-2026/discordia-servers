@@ -8,7 +8,11 @@ import type { MemberGrowthService } from './member-growth.service.js';
 export class MemberGrowthController {
   constructor(private readonly service: MemberGrowthService) {}
 
-  async get(req: IncomingMessage, res: ServerResponse, serverId: string | undefined): Promise<void> {
+  async get(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+  ): Promise<void> {
     if (req.method !== 'GET') throw new MethodNotAllowedError(['GET']);
     if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
     const query = new URL(req.url ?? '/', 'http://localhost').searchParams;

@@ -28,8 +28,7 @@ puede reconstruir mensajes purgados antes de esa fecha.
 
 Sin actividad, los tres valores son cero. La respuesta usa
 `Cache-Control: private, no-store`. El Gateway y el servicio de servidores
-verifican el rol `staff` con el access token. Sin token: 401; sin rol staff:
-403. Un período inválido o ausente: 400. Si messaging no está disponible, la
+verifican el rol `staff` con el access token. Sin token: 401; sin rol staff: 403. Un período inválido o ausente: 400. Si messaging no está disponible, la
 API responde 503 en lugar de presentar totales parciales como si fueran
 correctos.
 

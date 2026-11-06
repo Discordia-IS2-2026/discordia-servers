@@ -44,7 +44,12 @@ export function dailyMemberCounts(
 export class MemberGrowthService {
   constructor(private readonly db: PrismaClient) {}
 
-  async get(serverId: string, userId: string, period: ServerActivityPeriod, to = new Date()): Promise<MemberGrowth> {
+  async get(
+    serverId: string,
+    userId: string,
+    period: ServerActivityPeriod,
+    to = new Date(),
+  ): Promise<MemberGrowth> {
     await requireServerAdministration(
       {
         findServer: (id) => this.db.server.findUnique({ where: { id } }),

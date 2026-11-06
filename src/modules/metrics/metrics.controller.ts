@@ -8,7 +8,11 @@ import type { MetricsService } from './metrics.service.js';
 export class MetricsController {
   constructor(private readonly service: MetricsService) {}
 
-  async get(req: IncomingMessage, res: ServerResponse, serverId: string | undefined): Promise<void> {
+  async get(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+  ): Promise<void> {
     if (req.method !== 'GET') throw new MethodNotAllowedError(['GET']);
     if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
     const query = new URL(req.url ?? '/', 'http://localhost').searchParams;
