@@ -71,6 +71,36 @@ test('daily activity rejects message dates outside the requested window', async 
   );
 });
 
+test('daily active members deduplicate authors across messages and channel batches', async () => {
+  const date = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const db = {
+    server: { findUnique: async () => ({ id: serverId, ownerId, suspendedAt: null }) },
+    membership: { findUnique: async () => null },
+    channel: { findMany: async () => Array.from({ length: 201 }, (_, id) => ({ id: String(id) })) },
+    $queryRaw: async () => [],
+  } as unknown as PrismaClient;
+  let batch = 0;
+  const request = (async () => {
+    batch++;
+    return new Response(
+      JSON.stringify({
+        messagesSent: 2,
+        messageIds: [`${batch}-a`, `${batch}-b`],
+        activeUserIds: ['alice', 'bob'],
+        messageDates: { [`${batch}-a`]: date, [`${batch}-b`]: date },
+        activeUserIdsByDate: { [date]: batch === 1 ? ['alice'] : ['alice', 'bob'] },
+      }),
+    );
+  }) as typeof fetch;
+  const result = await new MetricsService(db, 'http://messaging', 'secret', request).get(
+    serverId,
+    ownerId,
+    '7d',
+  );
+  assert.equal(result.daily?.find((point) => point.date === date)?.activeMembers, 2);
+  assert.equal(result.daily?.find((point) => point.date !== date)?.activeMembers, 0);
+});
+
 test('activity metrics combine message authors and join history in the same period', async () => {
   const db = {
     server: { findUnique: async () => ({ id: serverId, ownerId, suspendedAt: null }) },

@@ -10,6 +10,7 @@ interface MessageActivity {
   messageIds: string[];
   activeUserIds: string[];
   messageDates?: Record<string, string>;
+  activeUserIdsByDate?: Record<string, string[]>;
 }
 
 export interface ServerActivityMetrics {
@@ -21,7 +22,7 @@ export interface ServerActivityMetrics {
   messagesSent: number;
   newMembers: number;
   hasActivity: boolean;
-  daily?: { date: string; messagesSent: number; newMembers: number }[];
+  daily?: { date: string; messagesSent: number; newMembers: number; activeMembers?: number }[];
 }
 
 export class MetricsService {
@@ -84,6 +85,8 @@ export class MetricsService {
       if (point) point.newMembers = Number(row.count);
     }
     let hasDailyMessages = true;
+    let hasDailyActiveUsers = true;
+    const dailyActiveUsers = new Map<string, Set<string>>();
     const activeUsers = new Set<string>();
     const messageIds = new Set<string>();
 
@@ -128,6 +131,17 @@ export class MetricsService {
         throw new HttpError(503, 'message activity is unavailable');
       }
       if (!activity.messageDates) hasDailyMessages = false;
+      if (!activity.activeUserIdsByDate) hasDailyActiveUsers = false;
+      for (const [date, users] of Object.entries(activity.activeUserIdsByDate ?? {})) {
+        if (
+          !daily.has(date) ||
+          !Array.isArray(users) ||
+          !users.every((id) => typeof id === 'string')
+        )
+          throw new HttpError(503, 'message activity is unavailable');
+        if (!dailyActiveUsers.has(date)) dailyActiveUsers.set(date, new Set());
+        for (const id of users) dailyActiveUsers.get(date)!.add(id);
+      }
       for (const id of activity.messageIds) {
         const date = activity.messageDates?.[id];
         const point = date ? daily.get(date) : undefined;
@@ -150,7 +164,16 @@ export class MetricsService {
       messagesSent,
       newMembers,
       hasActivity: messagesSent > 0 || newMembers > 0 || activeUsers.size > 0,
-      ...(hasDailyMessages ? { daily: [...daily.values()] } : {}),
+      ...(hasDailyMessages
+        ? {
+            daily: [...daily.values()].map((point) => ({
+              ...point,
+              ...(hasDailyActiveUsers
+                ? { activeMembers: dailyActiveUsers.get(point.date)?.size ?? 0 }
+                : {}),
+            })),
+          }
+        : {}),
     };
   }
 }
