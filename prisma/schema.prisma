@@ -30,6 +30,7 @@ model Server {
   suspendedAt DateTime?
 
   memberships        Membership[]
+  membershipJoins    MembershipJoin[]
   invitations        Invitation[]
   channels           Channel[]
   categories         Category[]
@@ -38,6 +39,15 @@ model Server {
   bans               ServerBan[]
   suspensions        ServerSuspension[]
   reports            ServerReport[]
+}
+
+// Minimal creation history without a foreign key: server deletion must not
+// erase platform usage counts or the server id needed for archived activity.
+model ServerCreation {
+  id        String   @id
+  createdAt DateTime
+
+  @@index([createdAt])
 }
 
 // Historial de suspensiones hechas por el staff. Una fila por suspensión; se
@@ -126,6 +136,19 @@ model Membership {
 
   @@unique([serverId, userId])
   @@index([userId])
+}
+
+// Append-only join history survives leave and ban; removed with its server.
+model MembershipJoin {
+  id       String   @id
+  serverId String
+  userId   String
+  joinedAt DateTime
+  leftAt   DateTime?
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@index([serverId, joinedAt])
 }
 
 model MembershipRole {

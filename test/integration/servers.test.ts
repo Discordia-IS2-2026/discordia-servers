@@ -61,6 +61,10 @@ test('server creation against PostgreSQL', async (t) => {
   assert.equal(memberships.length, 1);
   assert.equal(memberships[0]?.serverId, fixture.serverId);
   assert.equal(memberships[0]?.userId, ownerId);
+  const join = await prisma.membershipJoin.findUnique({ where: { id: memberships[0]!.id } });
+  assert.equal(join?.serverId, fixture.serverId);
+  assert.equal(join?.userId, ownerId);
+  assert.equal(join?.joinedAt.toISOString(), memberships[0]?.joinedAt.toISOString());
   assert.deepEqual(
     (
       await prisma.channel.findMany({

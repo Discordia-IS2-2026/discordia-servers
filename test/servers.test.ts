@@ -32,6 +32,7 @@ test('POST servers HTTP contract', async (t) => {
   let failChannelCreation = false;
   let failOutboxCreation = false;
   const servers: Array<{ id: string; name: string; ownerId: string; iconUrl: string | null }> = [];
+  const serverCreations: Array<{ id: string; createdAt: Date }> = [];
   const memberships: Array<{ serverId: string; userId: string }> = [];
   const channels: Array<{
     serverId: string;
@@ -64,6 +65,12 @@ test('POST servers HTTP contract', async (t) => {
         return server;
       },
     },
+    serverCreation: {
+      create: async ({ data }: { data: { id: string; createdAt: Date } }) => {
+        serverCreations.push(data);
+        return data;
+      },
+    },
     membership: {
       create: async ({ data }: { data: { serverId: string; userId: string } }) => {
         memberships.push(data);
@@ -89,6 +96,7 @@ test('POST servers HTTP contract', async (t) => {
     $transaction: async (fn: (value: typeof tx) => unknown) => {
       transactionCalls++;
       const serverSnapshot = structuredClone(servers);
+      const creationSnapshot = structuredClone(serverCreations);
       const membershipSnapshot = structuredClone(memberships);
       const channelSnapshot = structuredClone(channels);
       const outboxSnapshot = structuredClone(outboxEvents);
@@ -96,6 +104,7 @@ test('POST servers HTTP contract', async (t) => {
         return await fn(tx);
       } catch (error) {
         servers.splice(0, servers.length, ...serverSnapshot);
+        serverCreations.splice(0, serverCreations.length, ...creationSnapshot);
         memberships.splice(0, memberships.length, ...membershipSnapshot);
         channels.splice(0, channels.length, ...channelSnapshot);
         outboxEvents.splice(0, outboxEvents.length, ...outboxSnapshot);
@@ -137,6 +146,7 @@ test('POST servers HTTP contract', async (t) => {
       updatedAt: createdAt.toISOString(),
     });
     assert.deepEqual(memberships, [{ serverId: body.id, userId }]);
+    assert.deepEqual(serverCreations, [{ id: body.id, createdAt }]);
     assert.deepEqual(channels, [
       {
         serverId: body.id,

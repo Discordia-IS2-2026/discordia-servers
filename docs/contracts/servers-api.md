@@ -1,5 +1,8 @@
 # Contrato inicial — discordia-servers
 
+La consulta de métricas de actividad se define en
+[server-activity-metrics.md](./server-activity-metrics.md).
+
 - Servicio: `discordia-servers`
 - Stack: Node.js + TypeScript + PostgreSQL
 - Auth actual: mock temporal

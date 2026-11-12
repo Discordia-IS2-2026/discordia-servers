@@ -35,8 +35,10 @@ export class ServersTransactionRepository {
     });
   }
 
-  createServer(name: string, ownerId: string, iconUrl: string | null) {
-    return this.tx.server.create({ data: { name, ownerId, iconUrl } });
+  async createServer(name: string, ownerId: string, iconUrl: string | null) {
+    const server = await this.tx.server.create({ data: { name, ownerId, iconUrl } });
+    await this.tx.serverCreation.create({ data: { id: server.id, createdAt: server.createdAt } });
+    return server;
   }
 
   findMembershipWithRoles(serverId: string, userId: string) {
