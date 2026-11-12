@@ -8,6 +8,8 @@ interface MessageActivity {
   messagesSent: number;
   messageIds: string[];
   activeUserIds: string[];
+  messageDates?: Record<string, string>;
+  activeUserIdsByDate?: Record<string, string[]>;
 }
 
 export interface PlatformMetrics {
@@ -17,6 +19,7 @@ export interface PlatformMetrics {
   activeUsers: number;
   serversCreated: number;
   messagesSent: number;
+  daily?: { date: string; activeUsers: number; serversCreated: number; messagesSent: number }[];
 }
 
 /** Activity means a distinct author of a server message in the selected interval. */
@@ -36,7 +39,7 @@ export class PlatformMetricsService {
     const { from, to } = serverActivityWindow(period);
     const [serversCreated, servers, channels] = await Promise.all([
       this.db.serverCreation.count({ where: { createdAt: { gte: from, lt: to } } }),
-      this.db.serverCreation.findMany({ select: { id: true } }),
+      this.db.serverCreation.findMany({ select: { id: true, createdAt: true } }),
       this.db.channel.findMany({ where: { type: 'TEXT' }, select: { id: true, serverId: true } }),
     ]);
 
@@ -49,6 +52,26 @@ export class PlatformMetricsService {
 
     const activeUsers = new Set<string>();
     const messages = new Set<string>();
+    const daily = new Map<
+      string,
+      { date: string; activeUsers: number; serversCreated: number; messagesSent: number }
+    >();
+    const dailyUsers = new Map<string, Set<string>>();
+    let hasDaily = true;
+    for (
+      let day = Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate());
+      day < to.getTime();
+      day += 86_400_000
+    ) {
+      const date = new Date(day).toISOString().slice(0, 10);
+      daily.set(date, { date, activeUsers: 0, serversCreated: 0, messagesSent: 0 });
+    }
+    for (const server of servers) {
+      if (server.createdAt >= from && server.createdAt < to) {
+        const point = daily.get(server.createdAt.toISOString().slice(0, 10));
+        if (point) point.serversCreated++;
+      }
+    }
     for (const { id: serverId } of servers) {
       const channelIds = channelsByServer.get(serverId) ?? [];
       // Query the archive even if the server has no current channels: deleted
@@ -95,7 +118,25 @@ export class PlatformMetricsService {
         ) {
           throw new HttpError(503, 'message activity is unavailable');
         }
-        for (const id of activity.messageIds) messages.add(id);
+        if (!activity.messageDates || !activity.activeUserIdsByDate) hasDaily = false;
+        for (const id of activity.messageIds) {
+          const date = activity.messageDates?.[id];
+          const point = date ? daily.get(date) : undefined;
+          if (activity.messageDates && !point)
+            throw new HttpError(503, 'message activity is unavailable');
+          if (!messages.has(id) && point) point.messagesSent++;
+          messages.add(id);
+        }
+        for (const [date, users] of Object.entries(activity.activeUserIdsByDate ?? {})) {
+          if (
+            !daily.has(date) ||
+            !Array.isArray(users) ||
+            !users.every((id) => typeof id === 'string')
+          )
+            throw new HttpError(503, 'message activity is unavailable');
+          if (!dailyUsers.has(date)) dailyUsers.set(date, new Set());
+          for (const id of users) dailyUsers.get(date)!.add(id);
+        }
         for (const id of activity.activeUserIds) activeUsers.add(id);
       }
     }
@@ -107,6 +148,14 @@ export class PlatformMetricsService {
       activeUsers: activeUsers.size,
       serversCreated,
       messagesSent: messages.size,
+      ...(hasDaily
+        ? {
+            daily: [...daily.values()].map((point) => ({
+              ...point,
+              activeUsers: dailyUsers.get(point.date)?.size ?? 0,
+            })),
+          }
+        : {}),
     };
   }
 }

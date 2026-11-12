@@ -12,6 +12,50 @@ const serverA = '11111111-1111-4111-8111-111111111111';
 const serverB = '22222222-2222-4222-8222-222222222222';
 const author = '33333333-3333-4333-8333-333333333333';
 
+test('global daily metrics count creations, empty days and distinct authors across servers', async () => {
+  const createdAt = new Date(Date.now() - 86_400_000);
+  const date = createdAt.toISOString().slice(0, 10);
+  const db = {
+    serverCreation: {
+      count: async () => 2,
+      findMany: async () => [
+        { id: serverA, createdAt },
+        { id: serverB, createdAt },
+      ],
+    },
+    channel: { findMany: async () => [] },
+  } as unknown as PrismaClient;
+  const request = (async (_url: string, init: RequestInit) => {
+    const { serverId } = JSON.parse(String(init.body));
+    return new Response(
+      JSON.stringify({
+        messagesSent: 1,
+        messageIds: [serverId],
+        activeUserIds: [author],
+        messageDates: { [serverId]: date },
+        activeUserIdsByDate: { [date]: [author] },
+      }),
+    );
+  }) as typeof fetch;
+  const result = await new PlatformMetricsService(db, 'http://messaging', 'secret', request).get(
+    '7d',
+  );
+  assert.deepEqual(
+    result.daily?.find((point) => point.date === date),
+    {
+      date,
+      activeUsers: 1,
+      serversCreated: 2,
+      messagesSent: 2,
+    },
+  );
+  assert.equal(result.daily?.find((point) => point.date !== date)?.activeUsers, 0);
+  assert.equal(
+    result.daily?.reduce((sum, point) => sum + point.messagesSent, 0),
+    result.messagesSent,
+  );
+});
+
 test('global metrics aggregate server activity and deduplicate authors across servers', async () => {
   const calls: {
     serverId: string;
