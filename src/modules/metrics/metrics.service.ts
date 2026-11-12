@@ -9,6 +9,7 @@ interface MessageActivity {
   messagesSent: number;
   messageIds: string[];
   activeUserIds: string[];
+  messageDates?: Record<string, string>;
 }
 
 export interface ServerActivityMetrics {
@@ -20,6 +21,7 @@ export interface ServerActivityMetrics {
   messagesSent: number;
   newMembers: number;
   hasActivity: boolean;
+  daily?: { date: string; messagesSent: number; newMembers: number }[];
 }
 
 export class MetricsService {
@@ -60,16 +62,28 @@ export class MetricsService {
 
     const { from, to } = serverActivityWindow(period);
     const [joins, channels] = await Promise.all([
-      this.db.$queryRaw<{ count: bigint }[]>`
-        SELECT COUNT(*)::bigint AS count FROM "MembershipJoin"
+      this.db.$queryRaw<{ date: string; count: bigint }[]>`
+        SELECT TO_CHAR("joinedAt", 'YYYY-MM-DD') AS date, COUNT(*)::bigint AS count FROM "MembershipJoin"
         WHERE "serverId" = ${serverId} AND "joinedAt" >= ${from} AND "joinedAt" < ${to}
+        GROUP BY 1
       `,
       this.db.channel.findMany({
         where: { serverId, type: 'TEXT' },
         select: { id: true },
       }),
     ]);
-    const newMembers = Number(joins[0]?.count ?? 0n);
+    const newMembers = joins.reduce((sum, row) => sum + Number(row.count), 0);
+    const daily = new Map<string, { date: string; messagesSent: number; newMembers: number }>();
+    const dayStart = Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate());
+    for (let day = dayStart; day < to.getTime(); day += 86_400_000) {
+      const date = new Date(day).toISOString().slice(0, 10);
+      daily.set(date, { date, messagesSent: 0, newMembers: 0 });
+    }
+    for (const row of joins) {
+      const point = daily.get(row.date);
+      if (point) point.newMembers = Number(row.count);
+    }
+    let hasDailyMessages = true;
     const activeUsers = new Set<string>();
     const messageIds = new Set<string>();
 
@@ -113,7 +127,15 @@ export class MetricsService {
       ) {
         throw new HttpError(503, 'message activity is unavailable');
       }
-      for (const id of activity.messageIds) messageIds.add(id);
+      if (!activity.messageDates) hasDailyMessages = false;
+      for (const id of activity.messageIds) {
+        const date = activity.messageDates?.[id];
+        const point = date ? daily.get(date) : undefined;
+        if (activity.messageDates && !point)
+          throw new HttpError(503, 'message activity is unavailable');
+        if (!messageIds.has(id) && point) point.messagesSent++;
+        messageIds.add(id);
+      }
       for (const id of activity.activeUserIds) activeUsers.add(id);
     }
 
@@ -128,6 +150,7 @@ export class MetricsService {
       messagesSent,
       newMembers,
       hasActivity: messagesSent > 0 || newMembers > 0 || activeUsers.size > 0,
+      ...(hasDailyMessages ? { daily: [...daily.values()] } : {}),
     };
   }
 }

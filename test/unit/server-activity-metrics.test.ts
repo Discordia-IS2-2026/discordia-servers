@@ -11,6 +11,66 @@ const serverId = '11111111-1111-4111-8111-111111111111';
 const ownerId = '22222222-2222-4222-8222-222222222222';
 const channelIds = ['33333333-3333-4333-8333-333333333333', '44444444-4444-4444-8444-444444444444'];
 
+test('daily activity fills empty days and deduplicates messages across batches', async () => {
+  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const db = {
+    server: { findUnique: async () => ({ id: serverId, ownerId, suspendedAt: null }) },
+    membership: { findUnique: async () => null },
+    channel: { findMany: async () => Array.from({ length: 201 }, (_, id) => ({ id: String(id) })) },
+    $queryRaw: async () => [{ date: yesterday, count: 2n }],
+  } as unknown as PrismaClient;
+  const request = (async () =>
+    new Response(
+      JSON.stringify({
+        messagesSent: 1,
+        messageIds: ['same-message'],
+        activeUserIds: [ownerId],
+        messageDates: { 'same-message': yesterday },
+      }),
+    )) as typeof fetch;
+  const result = await new MetricsService(db, 'http://messaging', 'secret', request).get(
+    serverId,
+    ownerId,
+    '7d',
+  );
+  assert.equal(result.messagesSent, 1);
+  assert.equal(result.newMembers, 2);
+  assert.deepEqual(
+    result.daily?.find(({ date }) => date === yesterday),
+    { date: yesterday, messagesSent: 1, newMembers: 2 },
+  );
+  assert.equal(
+    result.daily?.reduce((sum, point) => sum + point.messagesSent, 0),
+    1,
+  );
+  assert.equal(
+    result.daily?.filter((point) => point.messagesSent === 0 && point.newMembers === 0).length,
+    7,
+  );
+});
+
+test('daily activity rejects message dates outside the requested window', async () => {
+  const db = {
+    server: { findUnique: async () => ({ id: serverId, ownerId, suspendedAt: null }) },
+    membership: { findUnique: async () => null },
+    channel: { findMany: async () => [] },
+    $queryRaw: async () => [],
+  } as unknown as PrismaClient;
+  const request = (async () =>
+    new Response(
+      JSON.stringify({
+        messagesSent: 1,
+        messageIds: ['a'],
+        activeUserIds: [],
+        messageDates: { a: '2000-01-01' },
+      }),
+    )) as typeof fetch;
+  await assert.rejects(
+    new MetricsService(db, 'http://messaging', 'secret', request).get(serverId, ownerId, '7d'),
+    /unavailable/,
+  );
+});
+
 test('activity metrics combine message authors and join history in the same period', async () => {
   const db = {
     server: { findUnique: async () => ({ id: serverId, ownerId, suspendedAt: null }) },
