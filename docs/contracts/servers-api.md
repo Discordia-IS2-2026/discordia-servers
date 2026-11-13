@@ -460,12 +460,60 @@ la outbox. No cambia `Server.ownerId`, el servidor, sus canales ni otras
 membresías. Un fallo de outbox revierte todos esos cambios.
 
 Después del commit, los endpoints de canales y el check interno consultan la
-Membership actual y rechazan operaciones nuevas. La desconexión realtime no
-está completa: Servers publica la outbox con los campos del payload tanto en
-el envelope como en el nivel superior para compatibilidad, pero todavía deben
-coordinarse las colas y el routing con Messaging. El consumidor actual
-desconecta todas las sesiones del usuario y no limita la revocación al
-`serverId` afectado. No se documenta esa desconexión como implementada.
+Membership actual y rechazan operaciones nuevas. Servers publica la outbox
+con los campos del payload tanto en el envelope como en el nivel superior
+para compatibilidad. Notifications propaga la revocación al cliente y Messaging
+consume `membership.revoked` para desconectar sus sockets mediante Redis.
+La entrega es eventual y requiere broker, relay y consumidores disponibles.
+El consumidor actual desconecta todas las sesiones de canales del usuario,
+sin limitar la revocación al `serverId` afectado.
+
+---
+
+### Expulsar a un miembro (Kick)
+
+```http
+DELETE /servers/{serverId}/members/{membershipId}
+```
+
+Sin body. El Gateway exige JWT y reemplaza `X-User-Id` por la identidad autenticada;
+Servers valida los UUID y la autoridad en la transacción. Solo el owner o un
+miembro con un rol `ADMINISTRATOR` pueden expulsar. `MANAGE_ROLES` por sí solo
+no autoriza. Se reutiliza `RoleBanPermissionChecker`: para un administrador,
+el rol más alto del objetivo debe ser estrictamente inferior al suyo. El owner
+no tiene esa restricción, pero nadie puede expulsar al owner ni a sí mismo.
+
+Respuesta `204 No Content`. Errores Problem Details: `400` UUID inválido o
+autoexpulsión, `401` sin identidad, `403` sin permiso o jerarquía insuficiente,
+`404` servidor/membresía inexistente o de otro servidor, `409` con código
+`OWNER_CANNOT_BE_KICKED` para el owner (o el conflicto existente de suspensión).
+`405` incluye `Allow: DELETE`. Un error técnico que agota los retries conserva
+el manejo compartido `500`; nunca confirma una eliminación parcial.
+
+En una única transacción Serializable se revalidan autoridad, jerarquía y
+ownership vigentes, se elimina la Membership (las asignaciones MembershipRole
+se eliminan por FK cascade), se cancelan las transferencias PENDING cuyo
+destinatario era ese miembro y se inserta un `membership.revoked`,
+`reason: "KICKED"`, en la outbox. Si algo falla no se confirma ningún cambio.
+Los retries del helper no duplican eventos. La carrera con abandono o con
+otro Kick produce una sola remoción; repetir sobre una membresía ausente
+responde `404` sin efectos adicionales.
+
+No se crea ServerBan, no se eliminan roles ni canales. El usuario puede volver
+mediante una invitación válida y obtiene una nueva `membershipId`. Por eso el
+endpoint usa esa identidad, no `userId`: un DELETE antiguo nunca elimina el
+reingreso. Los clientes deben descartar la fila tras éxito y recargar la lista;
+Mobile puede reutilizar `serversApi.kickMember(serverId, membershipId)` de Core.
+
+Las consultas y operaciones posteriores al commit pierden acceso inmediatamente.
+La propagación realtime usa el relay/outbox y los consumidores existentes:
+Notifications emite la revocación al usuario y `member.removed` al servidor;
+Web sale del servidor y refresca miembros. Messaging consume el mismo evento
+para desconectar los sockets del usuario mediante el adaptador Redis entre
+instancias. Es eventual: una interrupción del broker demora ese cierre.
+El consumidor actual desconecta todas las sesiones de canales del usuario,
+no solamente las del servidor afectado; Kick no cambia esa limitación ni
+introduce infraestructura nueva. Los clientes revalidan al recuperar foco.
 
 ---
 
@@ -1864,8 +1912,8 @@ igual que cualquier evento sin ruta.
 
 ### `membership.revoked`
 
-Se persiste una sola vez por abandono efectivo (`reason: "LEFT"`) o por un ban
-que elimina una Membership (`reason: "BANNED"`). No se genera cuando
+Se persiste una sola vez por abandono efectivo (`reason: "LEFT"`), por un ban
+que elimina una Membership (`reason: "BANNED"`) o por expulsión (`reason: "KICKED"`). No se genera cuando
 `leftNow=false`, al repetir un ban existente, al banear a un no miembro ni al
 cancelar la transferencia por sí sola. Los consumidores deben tolerar valores
 nuevos de `reason`.
@@ -1880,7 +1928,7 @@ nuevos de `reason`.
     "serverId": "uuid",
     "userId": "uuid",
     "revokedAt": "2026-09-25T00:00:00.000Z",
-    "reason": "LEFT | BANNED"
+    "reason": "LEFT | BANNED | KICKED"
   }
 }
 ```

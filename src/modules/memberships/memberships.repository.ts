@@ -21,6 +21,28 @@ export class MembershipsTransactionRepository {
     });
   }
 
+  findMembershipById(serverId: string, membershipId: string) {
+    return this.tx.membership.findFirst({
+      where: { id: membershipId, serverId },
+      select: { id: true, serverId: true, userId: true },
+    });
+  }
+
+  async findMemberRoles(serverId: string, userId: string) {
+    const membership = await this.tx.membership.findUnique({
+      where: { serverId_userId: { serverId, userId } },
+      select: {
+        roles: {
+          where: { role: { serverId } },
+          select: {
+            role: { select: { position: true, permissions: true } },
+          },
+        },
+      },
+    });
+    return membership ? membership.roles.map(({ role }) => role) : null;
+  }
+
   deleteMembership(membershipId: string) {
     return this.tx.membership.deleteMany({ where: { id: membershipId } });
   }

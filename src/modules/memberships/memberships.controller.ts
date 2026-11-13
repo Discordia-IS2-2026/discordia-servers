@@ -9,6 +9,20 @@ import type { MembershipsService } from './memberships.service.js';
 export class MembershipsController {
   constructor(private readonly service: MembershipsService) {}
 
+  async kick(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+    membershipId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'DELETE') throw new MethodNotAllowedError(['DELETE']);
+    if (!isUuid(serverId) || !isUuid(membershipId))
+      throw new BadRequestError('serverId and membershipId must be UUIDs');
+    await this.service.kick(serverId, getUserId(req.headers), membershipId);
+    res.writeHead(204);
+    res.end();
+  }
+
   async list(
     req: IncomingMessage,
     res: ServerResponse,

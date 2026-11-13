@@ -297,6 +297,11 @@ export const createApp = (
       }
 
       const serverMembersRoute = /^\/servers\/([^/]+)\/members\/?$/.exec(pathname);
+      const kickMemberRoute = /^\/servers\/([^/]+)\/members\/([^/]+)\/?$/.exec(pathname);
+      if (kickMemberRoute) {
+        await membershipsController.kick(req, res, kickMemberRoute[1], kickMemberRoute[2]);
+        return;
+      }
       if (serverMembersRoute) {
         await membershipsController.list(req, res, serverMembersRoute[1]);
         return;

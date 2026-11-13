@@ -1650,6 +1650,43 @@ export const openapi = {
         },
       },
     },
+    '/servers/{serverId}/members/{membershipId}': {
+      delete: {
+        tags: ['Membresías'],
+        operationId: 'kickServerMember',
+        summary: 'Expulsar a un miembro sin banearlo',
+        description:
+          'Owner o miembro con un rol ADMINISTRATOR. El administrador solo puede expulsar miembros de jerarquía estrictamente inferior. No permite expulsarse ni expulsar al owner. Elimina la Membership y sus asignaciones, cancela transferencias pendientes del destinatario y registra membership.revoked con reason KICKED, todo en una transacción Serializable. No crea un ban: permite volver por invitación. Una Membership inexistente devuelve 404, incluso después de un DELETE exitoso; un reintento antiguo no afecta una nueva Membership del mismo usuario.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'membershipId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '204': { description: 'Miembro expulsado. Sin cuerpo.' },
+          '400': errorResponse('UUID inválido o intento de autoexpulsión'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Sin autoridad de moderación o jerarquía igual o superior'),
+          '404': errorResponse('Servidor o Membership inexistente o ajena al servidor'),
+          '409': errorResponse('OWNER_CANNOT_BE_KICKED o servidor suspendido'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['DELETE'] } } },
+          },
+          '500': errorResponse('Error interno; todos los cambios se revierten'),
+        },
+      },
+    },
     '/servers/{serverId}/members': {
       get: {
         tags: ['Membresías'],
@@ -3656,8 +3693,9 @@ export const openapi = {
           revokedAt: { type: 'string', format: 'date-time' },
           reason: {
             type: 'string',
-            enum: ['LEFT', 'BANNED'],
-            description: 'LEFT: el usuario abandonó el servidor. BANNED: fue baneado.',
+            enum: ['LEFT', 'BANNED', 'KICKED'],
+            description:
+              'LEFT: abandono. BANNED: ban. KICKED: expulsión sin impedir reingreso por invitación.',
           },
         },
       },
