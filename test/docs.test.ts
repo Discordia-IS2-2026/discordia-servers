@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
+import type { openapi } from '../src/docs/openapi.js';
 import { assertProblemDetails } from './helpers/problem-details.js';
 
 process.env.DATABASE_URL ??= 'postgresql://test:test@localhost:5432/test';
@@ -64,6 +65,7 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/invites/{invitationId}',
     '/servers/{serverId}/members',
     '/servers/{serverId}/members/me',
+    '/servers/{serverId}/members/{membershipId}',
     '/servers/{serverId}/members/{membershipId}/roles',
     '/servers/{serverId}/members/{membershipId}/roles/{roleId}',
     '/servers/{serverId}/ownership-transfers',
@@ -424,6 +426,13 @@ test('Swagger documentation is available without database access', async (t) => 
   assert.equal(leave.operationId, 'leaveServer');
   assert.ok(leave.responses['200'].content['application/json']);
   assert.ok(leave.responses['409'].content['application/problem+json']);
+  const kick = (spec as typeof openapi).paths['/servers/{serverId}/members/{membershipId}'].delete;
+  assert.equal(kick.operationId, 'kickServerMember');
+  assert.deepEqual(kick.responses['204'], { description: 'Miembro expulsado. Sin cuerpo.' });
+  for (const status of ['400', '401', '403', '404', '409'] as const)
+    assert.ok(kick.responses[status].content['application/problem+json']);
+  assert.match(kick.description, /ADMINISTRATOR/);
+  assert.match(kick.description, /KICKED/);
   assert.deepEqual(spec.components.schemas.LeaveServerResponse.required, ['serverId', 'leftNow']);
   assert.deepEqual(spec.components.schemas.MembershipRevokedPayload.required, [
     'membershipId',
@@ -435,6 +444,7 @@ test('Swagger documentation is available without database access', async (t) => 
   assert.deepEqual(spec.components.schemas.MembershipRevokedPayload.properties.reason.enum, [
     'LEFT',
     'BANNED',
+    'KICKED',
   ]);
   const bans = spec.paths['/servers/{serverId}/bans'];
   assert.equal(bans.get.operationId, 'listServerBans');

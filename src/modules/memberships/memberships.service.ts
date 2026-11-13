@@ -1,5 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { ConflictError, ForbiddenError, NotFoundError } from '../../http/errors.js';
+import {
+  BadRequestError,
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+} from '../../http/errors.js';
+import type { BanPermissionChecker } from '../bans/ban-permission-checker.js';
+import { RoleBanPermissionChecker } from '../bans/role-ban-permission-checker.js';
+import { BAN_TARGET_ROLE_TOO_HIGH_DETAIL } from '../bans/bans.service.js';
 import type { MembershipRevokedEvent } from '../outbox/domain-event.js';
 import { effectivePermissions } from '../roles/effective-permissions.js';
 import { PERMISSION_MENTION_EVERYONE, PERMISSION_MENTION_ROLES } from '../roles/permissions.js';
@@ -19,7 +27,50 @@ import type {
 import type { MembershipsRepository } from './memberships.repository.js';
 
 export class MembershipsService {
-  constructor(private readonly repository: MembershipsRepository) {}
+  constructor(
+    private readonly repository: MembershipsRepository,
+    // Kick shares the existing moderation policy, never the ban persistence.
+    private readonly moderation: BanPermissionChecker = new RoleBanPermissionChecker(),
+  ) {}
+
+  kick(serverId: string, actorId: string, membershipId: string): Promise<void> {
+    return this.repository.transaction(async (repository, outbox) => {
+      const server = await repository.findServer(serverId);
+      if (!server) throw new NotFoundError('server not found');
+      if (!(await this.moderation.canListBans(actorId, server, repository)))
+        throw new ForbiddenError('missing permission to kick members of this server');
+      assertServerNotSuspended(server);
+      const target = await repository.findMembershipById(serverId, membershipId);
+      if (!target) throw new NotFoundError('membership not found');
+      if (target.userId === actorId) throw new BadRequestError('users cannot kick themselves');
+      if (target.userId === server.ownerId)
+        throw new ConflictError('the server owner cannot be kicked', 'OWNER_CANNOT_BE_KICKED');
+      const decision = await this.moderation.canBan(actorId, target.userId, server, repository);
+      if (!decision.allowed)
+        throw new ForbiddenError(
+          decision.reason === 'INSUFFICIENT_ROLE_HIERARCHY'
+            ? BAN_TARGET_ROLE_TOO_HIGH_DETAIL
+            : 'missing permission to kick members of this server',
+        );
+      if ((await repository.deleteMembership(target.id)).count === 0)
+        throw new NotFoundError('membership not found');
+      const revokedAt = new Date();
+      await repository.cancelPendingRecipientTransfer(serverId, target.userId, revokedAt);
+      const event: MembershipRevokedEvent = {
+        eventId: randomUUID(),
+        type: 'membership.revoked',
+        occurredAt: revokedAt,
+        payload: {
+          membershipId: target.id,
+          serverId,
+          userId: target.userId,
+          revokedAt: revokedAt.toISOString(),
+          reason: 'KICKED',
+        },
+      };
+      await outbox.append([event]);
+    });
+  }
 
   async list(
     serverId: string,

@@ -51,7 +51,7 @@ export type MembershipAddedEvent = DomainEvent<MembershipAddedPayload> & {
   type: 'membership.added';
 };
 
-export type MembershipRevokedReason = 'LEFT' | 'BANNED';
+export type MembershipRevokedReason = 'LEFT' | 'BANNED' | 'KICKED';
 
 export type MembershipRevokedPayload = {
   membershipId: string;
