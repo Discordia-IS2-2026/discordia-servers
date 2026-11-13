@@ -5,6 +5,11 @@ import {
 } from '../modules/channels/dtos/batch-channel-permissions.dto.js';
 import { MAX_BAN_REASON_LENGTH } from '../modules/bans/dtos/create-ban.dto.js';
 import { DEFAULT_BANS_LIMIT, MAX_BANS_LIMIT } from '../modules/bans/dtos/list-bans.dto.js';
+import { MAX_REPORT_REASON_LENGTH } from '../modules/reports/dtos/create-report.dto.js';
+import {
+  DEFAULT_REPORTS_LIMIT,
+  MAX_REPORTS_LIMIT,
+} from '../modules/reports/dtos/list-reports.dto.js';
 import {
   VALID_PERMISSIONS,
   VALID_DEFAULT_PERMISSIONS,
@@ -15,6 +20,7 @@ import {
   MAX_MEMBERS_LIMIT,
 } from '../modules/memberships/dtos/list-members.dto.js';
 import { MAX_MENTION_IDS } from '../modules/memberships/dtos/resolve-mentions.dto.js';
+import { MAX_VISIBILITY_USER_IDS } from '../modules/channels/dtos/channel-visibility.dto.js';
 import {
   DEFAULT_STAFF_SERVERS_LIMIT,
   MAX_STAFF_SERVERS_LIMIT,
@@ -73,6 +79,7 @@ export const openapi = {
     { name: 'Servidores' },
     { name: 'Membresías' },
     { name: 'Baneos' },
+    { name: 'Reportes' },
     { name: 'Canales' },
     { name: 'Roles' },
     { name: 'Invitaciones' },
@@ -938,6 +945,61 @@ export const openapi = {
       },
     },
     '/servers/{serverId}': {
+      patch: {
+        tags: ['Servidores'],
+        operationId: 'updateServer',
+        summary: 'Editar la configuración general del servidor (owner o ADMINISTRATOR)',
+        description:
+          'Edición parcial de name, iconUrl y bannerUrl (SCRUM-53). Debe venir al menos un campo; los ausentes no se tocan y null en iconUrl o bannerUrl quita la imagen. name e iconUrl/bannerUrl usan las mismas reglas que al crear (las URLs se obtienen antes en discordia-media con los purposes server_icon y server_banner). Requiere ser el owner o un miembro con un rol ADMINISTRATOR, la misma regla que la administración de canales. Si algún campo es inválido no se guarda nada. Si el cambio se guarda se registra server.updated en la outbox, en la misma transacción; repetir los valores actuales responde 200 sin evento y sin cambiar updatedAt.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/UpdateServerRequest' },
+              examples: {
+                rename: { value: { name: 'Nuevo nombre' } },
+                images: {
+                  value: {
+                    iconUrl: 'http://localhost:9000/discordia-media/server_icon/uuid.png',
+                    bannerUrl: 'http://localhost:9000/discordia-media/server_banner/uuid.webp',
+                  },
+                },
+                removeBanner: { value: { bannerUrl: null } },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Servidor con los valores vigentes',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Server' } } },
+          },
+          '400': errorResponse(
+            `UUID, JSON o campos inválidos: cuerpo vacío o con campos desconocidos, name fuera de 1 a ${SERVER_NAME_MAX_LENGTH} caracteres, o iconUrl/bannerUrl que no son null ni una URL bajo MEDIA_PUBLIC_BASE_URL`,
+          ),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse(
+            'No es el owner ni tiene ADMINISTRATOR (también si no es miembro), o el servidor está suspendido',
+          ),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PATCH, DELETE'] } } },
+          },
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno; se revierte la transacción'),
+        },
+      },
       delete: {
         tags: ['Servidores'],
         operationId: 'deleteServer',
@@ -982,7 +1044,7 @@ export const openapi = {
           '404': errorResponse('Servidor inexistente'),
           '405': {
             ...errorResponse('Método no permitido'),
-            headers: { Allow: { schema: { type: 'string', enum: ['DELETE'] } } },
+            headers: { Allow: { schema: { type: 'string', enum: ['PATCH, DELETE'] } } },
           },
           '413': errorResponse('Cuerpo mayor a 16 KiB'),
           '415': errorResponse('Content-Type debe ser application/json'),
@@ -1204,6 +1266,103 @@ export const openapi = {
         },
       },
     },
+    '/internal/channels/{channelId}/visibility': {
+      post: {
+        tags: ['Canales'],
+        operationId: 'checkChannelVisibility',
+        summary: 'Comprobar qué usuarios pueden ver un canal',
+        description:
+          'Consulta interna en lote para Notifications: devuelve los `userIds` pedidos que tienen VIEW_CHANNEL en el canal, con las mismas reglas que /internal/channels/{channelId}/membership (owner y ADMINISTRATOR por rol ven todo; sin Membership no se ve; con el servidor suspendido nadie lo ve). Los ids se deduplican y se devuelven en minúscula, en el orden pedido; los que no son miembros simplemente no aparecen. Si INTERNAL_SERVICE_TOKEN está configurado exige x-internal-token, como el resto de /internal/*.',
+        security: [],
+        parameters: [
+          {
+            name: 'channelId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['userIds'],
+                properties: {
+                  userIds: {
+                    type: 'array',
+                    maxItems: MAX_VISIBILITY_USER_IDS,
+                    items: { type: 'string', format: 'uuid' },
+                    description: `Hasta ${MAX_VISIBILITY_USER_IDS} ids distintos por request (cabe en el límite de 16 KiB del body).`,
+                  },
+                },
+              },
+              examples: {
+                batch: {
+                  value: {
+                    userIds: [
+                      '44444444-4444-4444-8444-444444444444',
+                      '55555555-5555-4555-8555-555555555555',
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Los usuarios pedidos que pueden ver el canal.',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['channelId', 'serverId', 'visibleUserIds'],
+                  properties: {
+                    channelId: { type: 'string', format: 'uuid' },
+                    serverId: {
+                      type: 'string',
+                      format: 'uuid',
+                      description: 'Servidor al que pertenece el canal.',
+                    },
+                    visibleUserIds: {
+                      type: 'array',
+                      items: { type: 'string', format: 'uuid' },
+                      description: 'Subconjunto de userIds con VIEW_CHANNEL.',
+                    },
+                  },
+                },
+                examples: {
+                  batch: {
+                    value: {
+                      channelId: '33333333-3333-4333-8333-333333333333',
+                      serverId: '11111111-1111-4111-8111-111111111111',
+                      visibleUserIds: ['44444444-4444-4444-8444-444444444444'],
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '400': errorResponse('UUID o body inválidos'),
+          '401': errorResponse('x-internal-token ausente o inválido'),
+          '404': errorResponse('Canal o servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Se requiere application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/internal/servers/{serverId}/mentions': {
       get: {
         tags: ['Membresías'],
@@ -1343,7 +1502,7 @@ export const openapi = {
         tags: ['Servidores'],
         operationId: 'createServer',
         summary: 'Crear un servidor',
-        description: `Crea atómicamente el servidor, la membresía del owner y los canales iniciales general (TEXT) y general-voice (VOICE). El nombre se guarda sin espacios externos y admite hasta ${SERVER_NAME_MAX_LENGTH} caracteres por decisión del equipo. iconUrl es solo una referencia opcional ya obtenida desde el servicio de media. El cuerpo admite hasta 16 KiB.`,
+        description: `Crea atómicamente el servidor, la membresía del owner y los canales iniciales general (TEXT) y general-voice (VOICE). El nombre se guarda sin espacios externos y admite hasta ${SERVER_NAME_MAX_LENGTH} caracteres por decisión del equipo. iconUrl es una referencia opcional ya obtenida desde el servicio de media: tiene que empezar con MEDIA_PUBLIC_BASE_URL (la base pública de discordia-media). El cuerpo admite hasta 16 KiB.`,
         security: [{ MockUserId: [] }],
         requestBody: {
           required: true,
@@ -1355,7 +1514,7 @@ export const openapi = {
                 withIcon: {
                   value: {
                     name: 'Mi servidor',
-                    iconUrl: 'https://media.discordia.test/server-icon.png',
+                    iconUrl: 'http://localhost:9000/discordia-media/server-icon.png',
                   },
                 },
               },
@@ -1368,7 +1527,7 @@ export const openapi = {
             content: { 'application/json': { schema: { $ref: '#/components/schemas/Server' } } },
           },
           '400': errorResponse(
-            `JSON o campos inválidos; el nombre debe contener entre 1 y ${SERVER_NAME_MAX_LENGTH} caracteres e iconUrl debe ser un string no vacío o null`,
+            `JSON o campos inválidos; el nombre debe contener entre 1 y ${SERVER_NAME_MAX_LENGTH} caracteres e iconUrl debe ser null o una URL bajo MEDIA_PUBLIC_BASE_URL`,
           ),
           '401': errorResponse('X-User-Id ausente o inválido'),
           '405': {
@@ -1377,6 +1536,41 @@ export const openapi = {
           },
           '413': errorResponse('Cuerpo mayor a 16 KiB'),
           '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/common/{userId}': {
+      get: {
+        tags: ['Servidores'],
+        operationId: 'listCommonServers',
+        summary: 'Listar servidores en común con otro usuario',
+        description:
+          'Devuelve únicamente los servidores activos donde el usuario autenticado y userId son miembros. No expone la lista completa de servidores del otro usuario. Si no comparten ninguno, data queda vacío. Los servidores suspendidos se excluyen.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'userId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Intersección de servidores activos entre ambos usuarios',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/CommonServersResponse' },
+              },
+            },
+          },
+          '400': errorResponse('userId inválido'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
           '500': errorResponse('Error interno'),
         },
       },
@@ -1516,7 +1710,7 @@ export const openapi = {
         operationId: 'listServerBans',
         summary: 'Listar baneos de un servidor',
         description:
-          'Requiere permiso para ver baneos. Mientras no existan roles solo el owner lo tiene (OwnerOnlyBanPermissionChecker). Ordenado de forma estable por createdAt e id.',
+          'Requiere moderar el servidor: el owner o un miembro con un rol que tenga ADMINISTRATOR (RoleBanPermissionChecker). Ordenado de forma estable por createdAt e id.',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -1571,7 +1765,7 @@ export const openapi = {
         operationId: 'banServerMember',
         summary: 'Banear a un usuario del servidor',
         description:
-          'Requiere permiso de moderación; mientras no existan roles solo el owner lo tiene. Nadie puede banearse a sí mismo (400) y el owner no puede ser baneado (409). En una transacción serializable crea el ServerBan, elimina la Membership si existe, cancela la transferencia de ownership PENDING hacia el usuario y registra membership.revoked con reason BANNED (solo si existía Membership). Mientras el ban exista, el usuario no puede unirse con ninguna invitación. Es idempotente: si el usuario ya estaba baneado devuelve 200 con el ban existente, sin efectos ni eventos.',
+          'Requiere moderar el servidor: el owner, o un miembro con un rol que tenga ADMINISTRATOR. Un administrador solo banea a quien tenga un rol más alto estrictamente menor que el suyo (sin roles cuenta como el más bajo); si no, 403 con detail "target has an equal or higher role", que también recibe al intentar banear al owner. Los roles se leen en la misma transacción que el ban. Nadie puede banearse a sí mismo (400) y el owner no puede ser baneado (409). En una transacción serializable crea el ServerBan, elimina la Membership si existe, cancela la transferencia de ownership PENDING hacia el usuario y registra membership.revoked con reason BANNED (solo si existía Membership). Mientras el ban exista, el usuario no puede unirse con ninguna invitación. Es idempotente: si el usuario ya estaba baneado devuelve 200 con el ban existente, sin efectos ni eventos.',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -1605,7 +1799,9 @@ export const openapi = {
           },
           '400': errorResponse('UUID, cuerpo inválido o intento de auto-ban'),
           '401': errorResponse('X-User-Id ausente o inválido'),
-          '403': errorResponse('Sin permiso para banear en el servidor'),
+          '403': errorResponse(
+            'Sin permiso para banear en el servidor, o el objetivo tiene un rol igual o superior al del actor',
+          ),
           '404': errorResponse('Servidor inexistente'),
           '405': {
             ...errorResponse('Método no permitido'),
@@ -1624,7 +1820,7 @@ export const openapi = {
         operationId: 'revokeServerBan',
         summary: 'Revocar el baneo de un usuario',
         description:
-          'Requiere permiso de moderación; mientras no existan roles solo el owner lo tiene. Elimina el ServerBan: el usuario puede volver a unirse con una invitación válida, pero no se lo re-agrega automáticamente. No genera eventos.',
+          'Requiere moderar el servidor: el owner o un miembro con un rol que tenga ADMINISTRATOR, sin importar quién creó el ban. Elimina el ServerBan: el usuario puede volver a unirse con una invitación válida, pero no se lo re-agrega automáticamente. No genera eventos.',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -1651,6 +1847,185 @@ export const openapi = {
             ...errorResponse('Método no permitido'),
             headers: { Allow: { schema: { type: 'string', enum: ['DELETE'] } } },
           },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/reports': {
+      get: {
+        tags: ['Reportes'],
+        operationId: 'listServerReports',
+        summary: 'Listar reportes de un servidor',
+        description:
+          'Requiere revisar reportes: el owner o un miembro con un rol que tenga ADMINISTRATOR (RoleReportPermissionChecker; la lista de permisos está en REPORT_REVIEW_PERMISSIONS). Filtra por status (PENDING por defecto) y ordena del más nuevo al más viejo por createdAt e id. Un servidor suspendido responde 403.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'status',
+            in: 'query',
+            required: false,
+            schema: {
+              type: 'string',
+              enum: ['PENDING', 'RESOLVED', 'DISMISSED'],
+              default: 'PENDING',
+            },
+          },
+          {
+            name: 'limit',
+            in: 'query',
+            required: false,
+            description: `Cantidad de reportes por página. Por defecto ${DEFAULT_REPORTS_LIMIT}; máximo ${MAX_REPORTS_LIMIT}.`,
+            schema: {
+              type: 'integer',
+              minimum: 1,
+              maximum: MAX_REPORTS_LIMIT,
+              default: DEFAULT_REPORTS_LIMIT,
+            },
+          },
+          {
+            name: 'cursor',
+            in: 'query',
+            required: false,
+            description: 'Cursor opaco nextCursor devuelto por la página anterior.',
+            schema: { type: 'string', minLength: 1 },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Página de reportes del servidor',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/ReportList' } },
+            },
+          },
+          '400': errorResponse('UUID, status, limit, cursor o query inválidos'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '403': errorResponse('Sin permiso para revisar reportes, o servidor suspendido'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, POST'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+      post: {
+        tags: ['Reportes'],
+        operationId: 'createServerReport',
+        summary: 'Reportar un mensaje o un usuario del servidor',
+        description:
+          'Cualquier miembro. Un reporte de usuario exige que el objetivo sea miembro del servidor. Un reporte de mensaje lo busca en discordia-messaging (GET /internal/messages/{messageId}), exige que sea de un canal de este servidor que quien reporta pueda ver (si no, 404, sin confirmar que existe) y guarda una copia del texto. Nadie se reporta a sí mismo ni a un mensaje propio (400). A lo sumo un reporte PENDING por miembro y contenido: repetirlo responde 409 con code REPORT_ALREADY_PENDING (índice parcial en la base, así dos envíos simultáneos dejan uno solo). En la misma transacción registra report.created con los ids de quienes pueden revisar, para el aviso en tiempo real; el evento no lleva ni el motivo ni el texto.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/CreateReport' },
+              examples: {
+                message: {
+                  value: {
+                    targetType: 'MESSAGE',
+                    messageId: '6b1f8a40-b7f1-11f0-8de9-0242ac120002',
+                    reason: 'Insultos a otro miembro',
+                  },
+                },
+                user: {
+                  value: {
+                    targetType: 'USER',
+                    userId: '22222222-2222-4222-8222-222222222222',
+                    reason: 'Spam por mensaje directo',
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Reporte creado',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Report' } } },
+          },
+          '400': errorResponse('UUID o cuerpo inválido, motivo vacío, o reportarse a sí mismo'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '403': errorResponse('No es miembro del servidor, o servidor suspendido'),
+          '404': errorResponse('Servidor, miembro o mensaje inexistente (o de un canal que no ve)'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, POST'] } } },
+          },
+          '409': errorResponse(
+            'Ya existe un reporte pendiente del mismo miembro sobre ese contenido (code REPORT_ALREADY_PENDING)',
+          ),
+          '413': errorResponse('Cuerpo demasiado grande'),
+          '415': errorResponse('Content-Type distinto de application/json'),
+          '500': errorResponse('Error interno; se revierte la transacción'),
+          '503': errorResponse('discordia-messaging no respondió al buscar el mensaje'),
+        },
+      },
+    },
+    '/servers/{serverId}/reports/{reportId}': {
+      patch: {
+        tags: ['Reportes'],
+        operationId: 'resolveServerReport',
+        summary: 'Resolver o descartar un reporte',
+        description:
+          'Requiere revisar reportes (mismo permiso que el listado). RESOLVED: se tomó una medida; DISMISSED: el reporte no corresponde. Solo cierra reportes PENDING: si otro moderador ya lo cerró responde 409 con code REPORT_ALREADY_CLOSED. Una vez cerrado, el mismo miembro puede volver a reportar ese contenido. Registra report.resolved para que el resto de los moderadores actualice su lista.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'reportId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/ResolveReport' },
+              examples: { dismiss: { value: { status: 'DISMISSED' } } },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Reporte cerrado',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Report' } } },
+          },
+          '400': errorResponse('UUID o cuerpo inválido'),
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '403': errorResponse('Sin permiso para revisar reportes, o servidor suspendido'),
+          '404': errorResponse('Servidor o reporte inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PATCH'] } } },
+          },
+          '409': errorResponse('El reporte ya estaba cerrado (code REPORT_ALREADY_CLOSED)'),
+          '413': errorResponse('Cuerpo demasiado grande'),
+          '415': errorResponse('Content-Type distinto de application/json'),
           '500': errorResponse('Error interno'),
         },
       },
@@ -2710,17 +3085,45 @@ export const openapi = {
             minLength: 1,
             nullable: true,
             description:
-              'Referencia opcional persistida sin validar MIME, tamaño ni contenido del archivo.',
+              'URL bajo MEDIA_PUBLIC_BASE_URL (almacenamiento de discordia-media) o null. Formato y tamaño los valida media en el presigned upload.',
+          },
+        },
+      },
+      UpdateServerRequest: {
+        type: 'object',
+        additionalProperties: false,
+        minProperties: 1,
+        properties: {
+          name: {
+            type: 'string',
+            minLength: 1,
+            maxLength: SERVER_NAME_MAX_LENGTH,
+            description: 'Mismas reglas que al crear; se quitan los espacios externos.',
+          },
+          iconUrl: {
+            type: 'string',
+            minLength: 1,
+            nullable: true,
+            description:
+              'URL pública del purpose server_icon de media (tiene que empezar con MEDIA_PUBLIC_BASE_URL); null quita el ícono.',
+          },
+          bannerUrl: {
+            type: 'string',
+            minLength: 1,
+            nullable: true,
+            description:
+              'URL pública del purpose server_banner de media (tiene que empezar con MEDIA_PUBLIC_BASE_URL); null quita el banner. La consigna lo asocia al nivel 2 de boost: hoy está habilitado para todo servidor (único punto de chequeo: canUseServerBanner).',
           },
         },
       },
       Server: {
         type: 'object',
-        required: ['id', 'name', 'iconUrl', 'ownerId', 'createdAt', 'updatedAt'],
+        required: ['id', 'name', 'iconUrl', 'bannerUrl', 'ownerId', 'createdAt', 'updatedAt'],
         properties: {
           id: { type: 'string', format: 'uuid' },
           name: { type: 'string' },
           iconUrl: { type: 'string', nullable: true },
+          bannerUrl: { type: 'string', nullable: true },
           ownerId: { type: 'string', format: 'uuid' },
           createdAt: { type: 'string', format: 'date-time' },
           updatedAt: { type: 'string', format: 'date-time' },
@@ -2729,11 +3132,12 @@ export const openapi = {
       ServerListItem: {
         type: 'object',
         additionalProperties: false,
-        required: ['id', 'name', 'iconUrl', 'ownerId', 'status'],
+        required: ['id', 'name', 'iconUrl', 'bannerUrl', 'ownerId', 'status'],
         properties: {
           id: { type: 'string', format: 'uuid' },
           name: { type: 'string' },
           iconUrl: { type: 'string', nullable: true },
+          bannerUrl: { type: 'string', nullable: true },
           ownerId: { type: 'string', format: 'uuid' },
           status: {
             type: 'string',
@@ -2750,6 +3154,27 @@ export const openapi = {
           data: {
             type: 'array',
             items: { $ref: '#/components/schemas/ServerListItem' },
+          },
+        },
+      },
+      CommonServer: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'name', 'iconUrl'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          iconUrl: { type: 'string', nullable: true },
+        },
+      },
+      CommonServersResponse: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['data'],
+        properties: {
+          data: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/CommonServer' },
           },
         },
       },
@@ -3026,6 +3451,84 @@ export const openapi = {
             type: 'array',
             items: { $ref: '#/components/schemas/Ban' },
           },
+          nextCursor: {
+            type: 'string',
+            nullable: true,
+            description: 'Cursor opaco para solicitar la página siguiente; null al finalizar.',
+          },
+        },
+      },
+      CreateReport: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['targetType', 'reason'],
+        description: 'Con targetType MESSAGE va messageId; con USER va userId. Nunca los dos.',
+        properties: {
+          targetType: { type: 'string', enum: ['MESSAGE', 'USER'] },
+          messageId: { type: 'string', format: 'uuid' },
+          userId: { type: 'string', format: 'uuid' },
+          reason: {
+            type: 'string',
+            minLength: 1,
+            maxLength: MAX_REPORT_REASON_LENGTH,
+            description: 'Se recorta; no puede quedar vacío.',
+          },
+        },
+      },
+      ResolveReport: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['status'],
+        properties: { status: { type: 'string', enum: ['RESOLVED', 'DISMISSED'] } },
+      },
+      Report: {
+        type: 'object',
+        additionalProperties: false,
+        required: [
+          'id',
+          'serverId',
+          'reporterId',
+          'targetType',
+          'targetUserId',
+          'messageId',
+          'channelId',
+          'messageContent',
+          'reason',
+          'status',
+          'createdAt',
+          'resolvedBy',
+          'resolvedAt',
+        ],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          reporterId: { type: 'string', format: 'uuid' },
+          targetType: { type: 'string', enum: ['MESSAGE', 'USER'] },
+          targetUserId: {
+            type: 'string',
+            format: 'uuid',
+            description: 'Usuario reportado, o autor del mensaje reportado.',
+          },
+          messageId: { type: 'string', format: 'uuid', nullable: true },
+          channelId: { type: 'string', format: 'uuid', nullable: true },
+          messageContent: {
+            type: 'string',
+            nullable: true,
+            description: 'Copia del texto al momento de reportar; null en reportes de usuario.',
+          },
+          reason: { type: 'string' },
+          status: { type: 'string', enum: ['PENDING', 'RESOLVED', 'DISMISSED'] },
+          createdAt: { type: 'string', format: 'date-time' },
+          resolvedBy: { type: 'string', format: 'uuid', nullable: true },
+          resolvedAt: { type: 'string', format: 'date-time', nullable: true },
+        },
+      },
+      ReportList: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['data', 'nextCursor'],
+        properties: {
+          data: { type: 'array', items: { $ref: '#/components/schemas/Report' } },
           nextCursor: {
             type: 'string',
             nullable: true,

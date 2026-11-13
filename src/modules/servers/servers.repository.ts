@@ -3,6 +3,7 @@ import { serializableTransaction } from '../../infra/database/transaction.js';
 import type { OutboxEventRepository } from '../outbox/outbox-event.repository.js';
 import { PrismaOutboxEventRepository } from '../outbox/prisma-outbox-event.repository.js';
 import { pruneDeletedServerEvents } from '../outbox/prune-deleted-server-events.js';
+import type { UpdateServerDto } from './dtos/update-server.dto.js';
 
 export interface DefaultChannelData {
   name: string;
@@ -34,8 +35,26 @@ export class ServersTransactionRepository {
     });
   }
 
-  createServer(name: string, ownerId: string, iconUrl: string | null) {
-    return this.tx.server.create({ data: { name, ownerId, iconUrl } });
+  async createServer(name: string, ownerId: string, iconUrl: string | null) {
+    const server = await this.tx.server.create({ data: { name, ownerId, iconUrl } });
+    await this.tx.serverCreation.create({ data: { id: server.id, createdAt: server.createdAt } });
+    return server;
+  }
+
+  findMembershipWithRoles(serverId: string, userId: string) {
+    return this.tx.membership.findUnique({
+      where: { serverId_userId: { serverId, userId } },
+      include: {
+        roles: {
+          where: { role: { serverId } },
+          include: { role: { select: { id: true, permissions: true } } },
+        },
+      },
+    });
+  }
+
+  updateServer(serverId: string, data: UpdateServerDto) {
+    return this.tx.server.update({ where: { id: serverId }, data });
   }
 
   createMembership(serverId: string, userId: string) {
@@ -62,9 +81,29 @@ export class ServersRepository {
             id: true,
             name: true,
             iconUrl: true,
+            bannerUrl: true,
             ownerId: true,
             suspendedAt: true,
           },
+        },
+      },
+    });
+  }
+
+  /** Servidores activos donde estan ambos usuarios (interseccion, CA1). */
+  listCommonServers(viewerId: string, targetUserId: string) {
+    return this.db.membership.findMany({
+      where: {
+        userId: viewerId,
+        server: {
+          suspendedAt: null,
+          memberships: { some: { userId: targetUserId } },
+        },
+      },
+      orderBy: [{ joinedAt: 'asc' }, { serverId: 'asc' }],
+      select: {
+        server: {
+          select: { id: true, name: true, iconUrl: true },
         },
       },
     });

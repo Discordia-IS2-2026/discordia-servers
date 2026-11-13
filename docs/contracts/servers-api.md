@@ -1,5 +1,8 @@
 # Contrato inicial — discordia-servers
 
+La consulta de métricas de actividad se define en
+[server-activity-metrics.md](./server-activity-metrics.md).
+
 - Servicio: `discordia-servers`
 - Stack: Node.js + TypeScript + PostgreSQL
 - Auth actual: mock temporal
@@ -38,7 +41,7 @@ Request:
 ```json
 {
   "name": "Mi servidor",
-  "iconUrl": "https://media.discordia.test/server-icon.png"
+  "iconUrl": "http://localhost:9000/discordia-media/server_icon/uuid.png"
 }
 ```
 
@@ -48,11 +51,14 @@ externos. El máximo de 100 es una decisión del equipo para US 6; no estaba
 definido numéricamente en el enunciado original. No se aceptan campos
 desconocidos.
 
-`iconUrl` es opcional y admite un string no vacío o `null`. Este servicio solo
-persiste la referencia. El upload y la validación real de formato MIME, tamaño
-y contenido corresponden a `discordia-media` mediante presigned upload cuando
-esa integración esté disponible. Por ahora no se presupone un formato URL más
-específico.
+`iconUrl` es opcional y admite `null` o una URL de nuestro almacenamiento de
+media: tiene que empezar con `MEDIA_PUBLIC_BASE_URL` seguido de `/` (la base de
+las URLs públicas de `discordia-media`, su `STORAGE_PUBLIC_BASE_URL`). La
+comparación se hace con la URL normalizada, así que `..`, otro host u otro
+puerto no la evaden. Cualquier otra URL → **400**
+`iconUrl must be a URL from the Discordia media service (<base>/...)`. Este
+servicio solo persiste la referencia; formato MIME y tamaño los valida
+`discordia-media` en el presigned upload.
 
 Comportamiento:
 
@@ -75,14 +81,17 @@ Responde **201** con un DTO independiente de Prisma:
 {
   "id": "uuid",
   "name": "Mi servidor",
-  "iconUrl": "https://media.discordia.test/server-icon.png",
+  "iconUrl": "http://localhost:9000/discordia-media/server_icon/uuid.png",
+  "bannerUrl": null,
   "ownerId": "uuid",
   "createdAt": "2026-09-15T12:00:00.000Z",
   "updatedAt": "2026-09-15T12:00:00.000Z"
 }
 ```
 
-Si se omite el ícono, `iconUrl` se devuelve como `null`.
+Si se omite el ícono, `iconUrl` se devuelve como `null`. Al crear no se acepta
+`bannerUrl`: un servidor nuevo nace sin banner (`null`) y se edita con
+[Editar servidor](#editar-servidor).
 
 ### Listar servidores del usuario actual
 
@@ -102,6 +111,7 @@ que existe una Membership del usuario:
       "id": "uuid",
       "name": "Mi servidor",
       "iconUrl": null,
+      "bannerUrl": null,
       "ownerId": "uuid",
       "status": "active"
     }
@@ -118,11 +128,88 @@ Sin memberships responde **200** con `{ "data": [] }`. El orden estable es
 decisión del alcance actual. La consulta no modifica Membership ni genera
 eventos. Sin identidad responde **401** mediante Problem Details.
 
+### Editar servidor
+
+```http
+PATCH /servers/{serverId}
+Content-Type: application/json
+X-User-Id: <uuid>
+```
+
+Edición parcial de la configuración general (SCRUM-53). Request, con al menos
+un campo:
+
+```json
+{
+  "name": "Nuevo nombre",
+  "iconUrl": "http://localhost:9000/discordia-media/server_icon/uuid.png",
+  "bannerUrl": null
+}
+```
+
+- `name`: mismas reglas que al crear (entre 1 y 100 caracteres después de
+  quitar los espacios externos).
+- `iconUrl` / `bannerUrl`: misma validación que el `iconUrl` del crear (URL
+  bajo `MEDIA_PUBLIC_BASE_URL`, se guarda sin espacios externos) o `null` para
+  quitar la imagen.
+  Los clientes obtienen la URL en `discordia-media` (`POST /media/presign` con
+  `purpose` `server_icon` o `server_banner`, que validan formato JPEG/PNG/WebP y
+  tamaño de hasta 5 MB); este servicio solo persiste la URL.
+- Un campo ausente no se toca. Campos desconocidos o cuerpo vacío → **400**.
+- Si algún campo es inválido no se guarda nada.
+- El banner personalizado es, según la consigna, un beneficio del nivel 2 de
+  boost. Mientras no exista monetización está habilitado para todo servidor;
+  el único punto de chequeo es `canUseServerBanner` en
+  `src/modules/servers/server-banner.ts`.
+
+Permiso: el owner o un miembro con un rol que tenga `ADMINISTRATOR` (la misma
+regla que la administración de canales, `requireServerAdministration`). Los
+permisos por defecto, `MANAGE_ROLES` y `CREATE_INVITES` no alcanzan.
+
+Responde **200** con el servidor vigente:
+
+```json
+{
+  "id": "uuid",
+  "name": "Nuevo nombre",
+  "iconUrl": "http://localhost:9000/discordia-media/server_icon/uuid.png",
+  "bannerUrl": null,
+  "ownerId": "uuid",
+  "createdAt": "2026-09-15T12:00:00.000Z",
+  "updatedAt": "2026-10-29T15:00:00.000Z"
+}
+```
+
+Si el cambio se guarda, en la misma transacción se persiste
+[`server.updated`](#serverupdated) en la outbox. Si los valores enviados son
+iguales a los actuales responde **200** sin escribir, sin evento y sin cambiar
+`updatedAt`.
+
+Errores (Problem Details):
+
+| Status | Cuándo                                                 | `detail`                                                                                      |
+| ------ | ------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| 400    | `serverId` no es UUID                                  | `serverId must be a UUID`                                                                     |
+| 400    | JSON inválido                                          | `invalid JSON body`                                                                           |
+| 400    | cuerpo que no es objeto                                | `body must be a JSON object`                                                                  |
+| 400    | cuerpo vacío o campos desconocidos                     | `body must contain name, iconUrl or bannerUrl and no unknown fields`                          |
+| 400    | nombre vacío o de más de 100                           | `name must contain between 1 and 100 characters`                                              |
+| 400    | imagen inválida                                        | `iconUrl must be a non-empty string or null` / `bannerUrl must be a non-empty string or null` |
+| 400    | imagen fuera del almacenamiento de media               | `iconUrl must be a URL from the Discordia media service (<base>/...)` (ídem `bannerUrl`)      |
+| 401    | sin identidad                                          | —                                                                                             |
+| 403    | no es owner ni `ADMINISTRATOR`, incluido un no miembro | `only the server owner or an administrator can edit the server`                               |
+| 403    | servidor suspendido (después del chequeo de permiso)   | `server is suspended`                                                                         |
+| 404    | servidor inexistente                                   | `server not found`                                                                            |
+| 405    | otro método (`Allow: PATCH, DELETE`)                   | —                                                                                             |
+| 413    | cuerpo mayor a 16 KiB                                  | —                                                                                             |
+| 415    | `Content-Type` distinto de `application/json`          | —                                                                                             |
+
 ## Modelo `Server`
 
 - `id`: UUID generado por el servicio;
 - `name`: `VARCHAR(100)`, obligatorio;
 - `iconUrl`: `TEXT NULL`, referencia opcional a media;
+- `bannerUrl`: `TEXT NULL`, referencia opcional a media (purpose `server_banner`);
 - `ownerId`: referencia externa al usuario owner;
 - `createdAt` y `updatedAt`: timestamps administrados por persistencia.
 
@@ -451,6 +538,97 @@ eventos.
 
 UUID inválidos usan **400**, identidad ausente **401** y otros métodos **405**
 (`Allow: GET, POST` en la colección y `Allow: DELETE` en el ban).
+
+---
+
+### Reportes de un servidor
+
+```http
+POST  /servers/{serverId}/reports
+GET   /servers/{serverId}/reports?status=PENDING&limit=50&cursor=<opaque>
+PATCH /servers/{serverId}/reports/{reportId}
+```
+
+Los tres requieren el header temporal `X-User-Id`. Quién revisa lo decide
+`ReportPermissionChecker` (`canReview` y `reviewerIds`). La implementación por
+defecto, `RoleReportPermissionChecker`, autoriza al owner y a los miembros con
+un rol que tenga alguno de `REPORT_REVIEW_PERMISSIONS` (hoy solo
+`ADMINISTRATOR`). Para sumar un permiso de moderación alcanza con agregarlo a
+esa lista: los endpoints y el aviso en tiempo real usan la misma política.
+
+#### Reportar
+
+```json
+{ "targetType": "MESSAGE", "messageId": "uuid", "reason": "Insultos" }
+{ "targetType": "USER", "userId": "uuid", "reason": "Spam por MD" }
+```
+
+Cualquier miembro. `reason` es obligatorio (se recorta, de 1 a 512
+caracteres). Campos desconocidos o mezclados (`userId` en un reporte de
+mensaje, por ejemplo) responden **400**.
+
+Reglas, en este orden: servidor inexistente → **404**; no es miembro →
+**403**; servidor suspendido → **403**; reportarse a sí mismo o a un mensaje
+propio → **400**; usuario que no es miembro → **404**.
+
+Un reporte de mensaje lo busca en discordia-messaging
+(`GET /internal/messages/{messageId}`, con `x-internal-token` si
+`INTERNAL_SERVICE_TOKEN` está definido; URL en `MESSAGING_SERVICE_URL`). Si no
+existe, está borrado, es de otro servidor o de un canal que quien reporta no
+puede ver, responde **404** sin distinguir los casos. Si messaging no responde,
+**503**. Guarda una copia del texto (`messageContent`): el moderador ve lo que se
+reportó aunque después se edite o se borre.
+
+**CA 2:** a lo sumo un reporte `PENDING` por miembro y contenido (índice único
+parcial `ServerReport_one_pending_per_reporter_target`). Repetirlo responde
+**409** con `code: "REPORT_ALREADY_PENDING"`; dos envíos simultáneos dejan uno
+solo. Otros miembros pueden reportar lo mismo, y una vez cerrado el reporte el
+mismo miembro puede volver a reportarlo.
+
+En la misma transacción `Serializable` crea el `ServerReport` y registra
+`report.created`. Responde **201**:
+
+```json
+{
+  "id": "uuid",
+  "serverId": "uuid",
+  "reporterId": "uuid",
+  "targetType": "MESSAGE",
+  "targetUserId": "uuid",
+  "messageId": "uuid",
+  "channelId": "uuid",
+  "messageContent": "texto al momento de reportar",
+  "reason": "Insultos",
+  "status": "PENDING",
+  "createdAt": "2026-10-31T12:00:00.000Z",
+  "resolvedBy": null,
+  "resolvedAt": null
+}
+```
+
+`targetUserId` es el usuario reportado o el autor del mensaje. En un reporte de
+usuario `messageId`, `channelId` y `messageContent` son `null`.
+
+#### Listar reportes
+
+Solo quien revisa (**403** si no). Filtra por `status` (`PENDING` por defecto,
+`RESOLVED` o `DISMISSED`) y devuelve `{ "data": [Report], "nextCursor":
+"string|null" }` del más nuevo al más viejo, con `Cache-Control: private,
+no-store`. `limit` y `cursor` como en el listado de miembros.
+
+#### Resolver o descartar
+
+```json
+{ "status": "RESOLVED" }
+```
+
+Solo quien revisa. `RESOLVED`: se tomó una medida; `DISMISSED`: no
+corresponde. Solo cierra reportes `PENDING`: si ya estaba cerrado responde
+**409** con `code: "REPORT_ALREADY_CLOSED"`. Reporte de otro servidor o
+inexistente → **404**. Registra `report.resolved` y responde **200** con el
+reporte cerrado (`resolvedBy`, `resolvedAt`).
+
+Borrar el servidor borra sus reportes (`onDelete: Cascade`).
 
 ---
 
@@ -1344,6 +1522,43 @@ Además, cada consumidor deberá exigir el permiso de su operación: SEND_MESSAG
 para enviar; para voz, allowed=true, channelType=VOICE y CONNECT_VOICE. Esta US
 no modifica Messaging ni Voice ni confirma que ya hagan esas comprobaciones.
 
+## Endpoint interno de visibilidad en lote
+
+Para Notifications (preferencias de notificación, #64/#65): antes de avisar de un
+mensaje pregunta qué destinatarios pueden ver el canal, en una sola llamada.
+
+```http
+POST /internal/channels/{channelId}/visibility
+Content-Type: application/json
+
+{ "userIds": ["44444444-4444-4444-8444-444444444444", "55555555-5555-4555-8555-555555555555"] }
+```
+
+```json
+{
+  "channelId": "33333333-3333-4333-8333-333333333333",
+  "serverId": "11111111-1111-4111-8111-111111111111",
+  "visibleUserIds": ["44444444-4444-4444-8444-444444444444"]
+}
+```
+
+Mismas reglas que `/membership`, por usuario: owner y ADMINISTRATOR ven todo, sin
+Membership no se ve, y con el servidor suspendido nadie lo ve (`200` con
+`visibleUserIds: []`). `visibleUserIds` es el subconjunto de los pedidos con
+VIEW_CHANNEL, deduplicado, en minúscula y en el orden pedido. Lee las memberships
+con sus roles en una query y los overrides del canal para la unión de roles en
+otra, dentro de una transacción serializable.
+
+`userIds` admite hasta 400 UUID (lo que entra en el límite de 16 KiB del body);
+el caller parte en lotes. Como el resto de `/internal/*`, exige `x-internal-token`
+si `INTERNAL_SERVICE_TOKEN` está definido.
+
+- `400`: `channelId` o body inválidos (campos desconocidos, ids no UUID, más de 400).
+- `401`: `x-internal-token` ausente o inválido.
+- `404`: canal o servidor inexistente (Notifications lo toma como "nadie lo ve").
+- `405`: método distinto de POST, con `Allow: POST`.
+- `413` / `415`: body mayor a 16 KiB o sin `application/json`.
+
 **Autenticación pendiente:** todavía no se autentica al servicio llamante. El
 prefijo `/internal` no impone aislamiento por sí solo. Este endpoint debe
 restringirse mediante la red interna y excluirse del Gateway público; antes de
@@ -1580,7 +1795,7 @@ dependa de ellos.
   "payload": {
     "serverId": "uuid",
     "name": "Mi servidor",
-    "iconUrl": "https://media.discordia.test/server-icon.png",
+    "iconUrl": "http://localhost:9000/discordia-media/server_icon/uuid.png",
     "ownerId": "uuid",
     "createdAt": "2026-09-16T12:00:00.000Z"
   }
@@ -1589,6 +1804,47 @@ dependa de ellos.
 
 En `server.created`, `iconUrl` también se incluye como `null` cuando el
 servidor se crea sin ícono.
+
+### `server.updated`
+
+Se persiste en la misma transacción que un `PATCH /servers/{serverId}` que
+cambió algo; nunca si la edición fue rechazada o no cambió ningún valor. Se
+publica en `discordia.servers` con routing key `server.updated` y, como el
+resto, con los campos también en la raíz del mensaje.
+
+```json
+{
+  "eventId": "uuid",
+  "type": "server.updated",
+  "occurredAt": "2026-10-29T15:00:00.000Z",
+  "payload": {
+    "serverId": "uuid",
+    "name": "Nuevo nombre",
+    "iconUrl": "http://localhost:9000/discordia-media/server_icon/uuid.png",
+    "bannerUrl": null,
+    "changedFields": ["name", "iconUrl"],
+    "updatedBy": "uuid",
+    "updatedAt": "2026-10-29T15:00:00.000Z"
+  }
+}
+```
+
+- `changedFields`: los campos que cambió esta edición (subconjunto de
+  `name`, `iconUrl`, `bannerUrl`, en ese orden).
+- `name`, `iconUrl`, `bannerUrl`: valores vigentes después de la edición, no
+  solo los cambiados. Así un consumidor aplica el evento más nuevo sin tener
+  que combinar parches parciales.
+- `updatedAt` (igual a `occurredAt`) es el `Server.updatedAt` guardado: crece
+  con cada escritura del servidor y sirve para ordenar. Un consumidor debe
+  descartar un evento cuyo `updatedAt` no sea posterior al último aplicado, y
+  deduplicar por `eventId` (entrega al menos una vez).
+- `updatedBy`: quien editó (owner o administrador).
+
+No forma parte del set de avisos STOMP (`server.order.updated`): la
+propagación en vivo a los clientes la hace `discordia-notifications` por la
+room `server:{serverId}`. Mientras ningún consumidor tenga una cola enlazada a
+`server.updated`, la publicación (`mandatory: true`) se difiere con backoff,
+igual que cualquier evento sin ruta.
 
 ### `membership.added`
 
@@ -1691,6 +1947,39 @@ La columna `OutboxEvent.id` corresponde a `eventId`. `occurredAt` conserva el
 momento del evento de dominio y `createdAt` registra cuándo se insertó la fila
 en la outbox. Los timestamps incluidos en el payload se serializan como strings
 ISO 8601.
+
+### `report.created`
+
+Se registra al crear un reporte. Solo ids: ni el motivo ni el texto del mensaje.
+`reviewerIds` son quienes pueden revisar en ese momento (owner y miembros con un
+permiso de `REPORT_REVIEW_PERMISSIONS`): notifications no conoce los roles y
+reenvía el aviso a cada uno.
+
+```json
+{
+  "reportId": "uuid",
+  "serverId": "uuid",
+  "targetType": "MESSAGE",
+  "reviewerIds": ["uuid"],
+  "createdAt": "2026-10-31T12:00:00.000Z"
+}
+```
+
+### `report.resolved`
+
+Se registra al cerrar un reporte, para que el resto de los moderadores lo saque
+de su lista.
+
+```json
+{
+  "reportId": "uuid",
+  "serverId": "uuid",
+  "status": "DISMISSED",
+  "resolvedBy": "uuid",
+  "reviewerIds": ["uuid"],
+  "resolvedAt": "2026-10-31T13:00:00.000Z"
+}
+```
 
 ## Consistencia e idempotencia
 

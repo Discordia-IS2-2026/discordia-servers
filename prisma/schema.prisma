@@ -12,6 +12,7 @@ model Server {
   id        String   @id @default(dbgenerated("(gen_random_uuid())::text"))
   name      String   @db.VarChar(100)
   iconUrl   String?
+  bannerUrl String?
   ownerId   String
   // Optional automatic assignment on future joins, separate from defaultPermissions.
   defaultRoleId String?
@@ -29,6 +30,7 @@ model Server {
   suspendedAt DateTime?
 
   memberships        Membership[]
+  membershipJoins    MembershipJoin[]
   invitations        Invitation[]
   channels           Channel[]
   categories         Category[]
@@ -36,6 +38,16 @@ model Server {
   roles              Role[] @relation("ServerRoles")
   bans               ServerBan[]
   suspensions        ServerSuspension[]
+  reports            ServerReport[]
+}
+
+// Minimal creation history without a foreign key: server deletion must not
+// erase platform usage counts or the server id needed for archived activity.
+model ServerCreation {
+  id        String   @id
+  createdAt DateTime
+
+  @@index([createdAt])
 }
 
 // Historial de suspensiones hechas por el staff. Una fila por suspensión; se
@@ -126,6 +138,19 @@ model Membership {
   @@index([userId])
 }
 
+// Append-only join history survives leave and ban; removed with its server.
+model MembershipJoin {
+  id       String   @id
+  serverId String
+  userId   String
+  joinedAt DateTime
+  leftAt   DateTime?
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@index([serverId, joinedAt])
+}
+
 model MembershipRole {
   membershipId String
   roleId       String
@@ -135,6 +160,42 @@ model MembershipRole {
 
   @@id([membershipId, roleId])
   @@index([roleId])
+}
+
+enum ServerReportTargetType {
+  MESSAGE
+  USER
+}
+
+enum ServerReportStatus {
+  PENDING
+  RESOLVED
+  DISMISSED
+}
+
+// Reportes de miembros sobre un mensaje o un usuario del servidor, para que los
+// moderadores los revisen. A lo sumo uno PENDING por (reporter, contenido): índice
+// parcial en la migración. Un reporte de mensaje guarda una copia del texto para
+// que el moderador lo vea aunque el autor lo edite o lo borre después.
+model ServerReport {
+  id             String                 @id @default(uuid())
+  serverId       String
+  reporterId     String
+  targetType     ServerReportTargetType
+  // Usuario reportado, o autor del mensaje reportado.
+  targetUserId   String
+  messageId      String?
+  channelId      String?
+  messageContent String?                @db.VarChar(2000)
+  reason         String                 @db.VarChar(512)
+  status         ServerReportStatus     @default(PENDING)
+  createdAt      DateTime               @default(now())
+  resolvedBy     String?
+  resolvedAt     DateTime?
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@index([serverId, status, createdAt, id])
 }
 
 model ServerBan {

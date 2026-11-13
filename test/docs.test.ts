@@ -39,6 +39,7 @@ test('Swagger documentation is available without database access', async (t) => 
   ]);
   assert.deepEqual(Object.keys(spec.paths).sort(), [
     '/internal/channels/{channelId}/membership',
+    '/internal/channels/{channelId}/visibility',
     '/internal/servers/{serverId}/mentions',
     '/invites/{code}',
     '/invites/{code}/join',
@@ -46,6 +47,7 @@ test('Swagger documentation is available without database access', async (t) => 
     '/ownership-transfers/me',
     '/readyz',
     '/servers',
+    '/servers/common/{userId}',
     '/servers/me',
     '/servers/{serverId}',
     '/servers/{serverId}/bans',
@@ -69,6 +71,8 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/ownership-transfers/{transferId}/cancel',
     '/servers/{serverId}/ownership-transfers/{transferId}/reject',
     '/servers/{serverId}/permissions',
+    '/servers/{serverId}/reports',
+    '/servers/{serverId}/reports/{reportId}',
     '/servers/{serverId}/roles',
     '/servers/{serverId}/roles/management-context',
     '/servers/{serverId}/roles/order',
@@ -82,6 +86,31 @@ test('Swagger documentation is available without database access', async (t) => 
     '/staff/servers/{serverId}/suspensions',
   ]);
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
+  const updateServer = spec.paths['/servers/{serverId}'].patch;
+  assert.equal(updateServer.operationId, 'updateServer');
+  assert.equal(
+    updateServer.requestBody.content['application/json'].schema.$ref,
+    '#/components/schemas/UpdateServerRequest',
+  );
+  assert.deepEqual(Object.keys(updateServer.responses).sort(), [
+    '200',
+    '400',
+    '401',
+    '403',
+    '404',
+    '405',
+    '413',
+    '415',
+    '500',
+  ]);
+  assert.deepEqual(Object.keys(spec.components.schemas.UpdateServerRequest.properties).sort(), [
+    'bannerUrl',
+    'iconUrl',
+    'name',
+  ]);
+  assert.equal(spec.components.schemas.UpdateServerRequest.additionalProperties, false);
+  assert.ok(spec.components.schemas.Server.required.includes('bannerUrl'));
+  assert.ok(spec.components.schemas.ServerListItem.required.includes('bannerUrl'));
   const deleteRole = spec.paths['/servers/{serverId}/roles/{roleId}'].delete;
   assert.equal(deleteRole.operationId, 'deleteRole');
   assert.equal(deleteRole.responses['204'].content, undefined);

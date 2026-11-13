@@ -19,6 +19,13 @@ import { createServersController } from './modules/servers/index.js';
 import { createOwnershipController } from './modules/ownership/index.js';
 import { createStaffController } from './modules/staff/index.js';
 import { createMembershipsController } from './modules/memberships/index.js';
+import { MetricsController } from './modules/metrics/metrics.controller.js';
+import { MetricsService } from './modules/metrics/metrics.service.js';
+import { MemberGrowthController } from './modules/metrics/member-growth.controller.js';
+import { MemberGrowthService } from './modules/metrics/member-growth.service.js';
+import { PlatformMetricsController } from './modules/metrics/platform-metrics.controller.js';
+import { PlatformMetricsService } from './modules/metrics/platform-metrics.service.js';
+import { createReportsController, type ReportsDependencies } from './modules/reports/index.js';
 import { createRolesController } from './modules/roles/index.js';
 import { config } from './config/index.js';
 import { issueSubscription, type RevocationCheck } from './realtime/protocol.js';
@@ -31,6 +38,7 @@ export const createApp = (
   banDependencies: BansDependencies = {},
   realtimeDependencies: { secret?: string; isRevoked?: RevocationCheck } = {},
   staffDependencies: { secret?: string; isSessionRevoked?: SessionRevocationCheck } = {},
+  reportDependencies: ReportsDependencies = {},
 ): http.Server => {
   const channelsController = createChannelsController(db);
   const categoriesController = createCategoriesController(db);
@@ -38,8 +46,18 @@ export const createApp = (
   const serversController = createServersController(db);
   const ownershipController = createOwnershipController(db);
   const membershipsController = createMembershipsController(db);
+  const metricsController = new MetricsController(new MetricsService(db));
+  const memberGrowthController = new MemberGrowthController(new MemberGrowthService(db));
+  const platformMetricsController = new PlatformMetricsController(
+    new PlatformMetricsService(db),
+    createStaffAuthenticator(
+      staffDependencies.secret ?? config.jwtSecret,
+      staffDependencies.isSessionRevoked ?? (async () => false),
+    ),
+  );
   const rolesController = createRolesController(db);
   const bansController = createBansController(db, banDependencies);
+  const reportsController = createReportsController(db, reportDependencies);
   const staffController = createStaffController(
     db,
     createStaffAuthenticator(
@@ -81,6 +99,18 @@ export const createApp = (
             realtimeDependencies.isRevoked,
           ),
         );
+        return;
+      }
+
+      const activityMetricsRoute = /^\/servers\/([^/]+)\/activity-metrics\/?$/.exec(pathname);
+      if (activityMetricsRoute) {
+        await metricsController.get(req, res, activityMetricsRoute[1]);
+        return;
+      }
+
+      const memberGrowthRoute = /^\/servers\/([^/]+)\/member-growth\/?$/.exec(pathname);
+      if (memberGrowthRoute) {
+        await memberGrowthController.get(req, res, memberGrowthRoute[1]);
         return;
       }
 
@@ -198,6 +228,14 @@ export const createApp = (
         return;
       }
 
+      const channelVisibilityRoute = /^\/internal\/channels\/([^/]+)\/visibility\/?$/.exec(
+        pathname,
+      );
+      if (channelVisibilityRoute) {
+        await channelsController.channelVisibility(req, res, channelVisibilityRoute[1]);
+        return;
+      }
+
       const membershipRoute = /^\/internal\/channels\/([^/]+)\/membership\/?$/.exec(pathname);
       if (membershipRoute) {
         await channelsController.checkMembership(req, res, membershipRoute[1]);
@@ -207,6 +245,11 @@ export const createApp = (
       const resolveMentionsRoute = /^\/internal\/servers\/([^/]+)\/mentions\/?$/.exec(pathname);
       if (resolveMentionsRoute) {
         await membershipsController.resolveMentions(req, res, resolveMentionsRoute[1]);
+        return;
+      }
+
+      if (/^\/staff\/metrics\/?$/.test(pathname)) {
+        await platformMetricsController.get(req, res);
         return;
       }
 
@@ -241,6 +284,12 @@ export const createApp = (
         return;
       }
 
+      const commonServersRoute = /^\/servers\/common\/([^/]+)\/?$/.exec(pathname);
+      if (commonServersRoute) {
+        await serversController.listCommon(req, res, commonServersRoute[1]);
+        return;
+      }
+
       const leaveServerRoute = /^\/servers\/([^/]+)\/members\/me\/?$/.exec(pathname);
       if (leaveServerRoute) {
         await membershipsController.leave(req, res, leaveServerRoute[1]);
@@ -266,6 +315,18 @@ export const createApp = (
         return;
       }
 
+      const serverReportRoute = /^\/servers\/([^/]+)\/reports\/([^/]+)\/?$/.exec(pathname);
+      if (serverReportRoute) {
+        await reportsController.resolve(req, res, serverReportRoute[1], serverReportRoute[2]);
+        return;
+      }
+
+      const serverReportsRoute = /^\/servers\/([^/]+)\/reports\/?$/.exec(pathname);
+      if (serverReportsRoute) {
+        await reportsController.collection(req, res, serverReportsRoute[1]);
+        return;
+      }
+
       if (/^\/servers\/?$/.test(pathname)) {
         await serversController.create(req, res);
         return;
@@ -273,7 +334,8 @@ export const createApp = (
 
       const serverDetailRoute = /^\/servers\/([^/]+)\/?$/.exec(pathname);
       if (serverDetailRoute) {
-        await serversController.delete(req, res, serverDetailRoute[1]);
+        if (req.method === 'PATCH') await serversController.update(req, res, serverDetailRoute[1]);
+        else await serversController.delete(req, res, serverDetailRoute[1]);
         return;
       }
 

@@ -17,6 +17,25 @@ export type ServerCreatedPayload = {
   createdAt: string;
 };
 
+/**
+ * Snapshot after a server settings edit. `changedFields` lists what this edit
+ * changed; name/iconUrl/bannerUrl always carry the current values so a consumer
+ * can apply the newest event (by `updatedAt`) without merging partial patches.
+ */
+export type ServerUpdatedPayload = {
+  serverId: string;
+  name: string;
+  iconUrl: string | null;
+  bannerUrl: string | null;
+  changedFields: ('name' | 'iconUrl' | 'bannerUrl')[];
+  updatedBy: string;
+  updatedAt: string;
+};
+
+export type ServerUpdatedEvent = DomainEvent<ServerUpdatedPayload> & {
+  type: 'server.updated';
+};
+
 export type MembershipAddedPayload = {
   membershipId: string;
   serverId: string;
@@ -109,4 +128,34 @@ export type ServerReactivatedPayload = {
 
 export type ServerReactivatedEvent = DomainEvent<ServerReactivatedPayload> & {
   type: 'server.reactivated';
+};
+
+/**
+ * Avisos a los moderadores, que notifications reenvía por socket a cada uno de
+ * `reviewerIds` (calculados acá: notifications no conoce los roles). Solo ids:
+ * ni el motivo ni el contenido del mensaje salen de servers.
+ */
+export type ReportCreatedPayload = {
+  reportId: string;
+  serverId: string;
+  targetType: 'MESSAGE' | 'USER';
+  reviewerIds: string[];
+  createdAt: string;
+};
+
+export type ReportCreatedEvent = DomainEvent<ReportCreatedPayload> & {
+  type: 'report.created';
+};
+
+export type ReportResolvedPayload = {
+  reportId: string;
+  serverId: string;
+  status: 'RESOLVED' | 'DISMISSED';
+  resolvedBy: string;
+  reviewerIds: string[];
+  resolvedAt: string;
+};
+
+export type ReportResolvedEvent = DomainEvent<ReportResolvedPayload> & {
+  type: 'report.resolved';
 };

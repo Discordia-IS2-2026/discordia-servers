@@ -5,7 +5,7 @@ import { parseCreateChannel } from '../../src/modules/channels/dtos/create-chann
 import { parseUpdateChannel } from '../../src/modules/channels/dtos/update-channel.dto.js';
 import { parseCreateInvitation } from '../../src/modules/invitations/dtos/create-invitation.dto.js';
 import { parseInvitationCode } from '../../src/modules/invitations/dtos/invitation-code.dto.js';
-import { parseCreateServer } from '../../src/modules/servers/dtos/create-server.dto.js';
+import { parseCreateServer as parseCreate } from '../../src/modules/servers/dtos/create-server.dto.js';
 import { SERVER_NAME_MAX_LENGTH } from '../../src/modules/servers/servers.constants.js';
 
 const rejects = (parser: (body: unknown) => unknown, values: readonly unknown[]) => {
@@ -37,15 +37,17 @@ test('channel names preserve supported Unicode and nullable fields retain their 
 });
 
 test('parseCreateServer trims valid fields and enforces exact boundaries', () => {
+  const media = 'http://localhost:9000/discordia-media';
+  const parseCreateServer = (body: unknown) => parseCreate(body, media);
   const maximum = 's'.repeat(SERVER_NAME_MAX_LENGTH);
   assert.deepEqual(parseCreateServer({ name: ` ${maximum} ` }), {
     name: maximum,
     iconUrl: null,
   });
-  assert.deepEqual(parseCreateServer({ name: ' Server ', iconUrl: ' https://media/icon ' }), {
-    name: 'Server',
-    iconUrl: 'https://media/icon',
-  });
+  assert.deepEqual(
+    parseCreateServer({ name: ' Server ', iconUrl: ` ${media}/server_icon/a.png ` }),
+    { name: 'Server', iconUrl: `${media}/server_icon/a.png` },
+  );
   assert.deepEqual(parseCreateServer({ name: 'Server', iconUrl: null }), {
     name: 'Server',
     iconUrl: null,
@@ -62,6 +64,7 @@ test('parseCreateServer trims valid fields and enforces exact boundaries', () =>
     { name: 'Server', iconUrl: '' },
     { name: 'Server', iconUrl: '   ' },
     { name: 'Server', iconUrl: 3 },
+    { name: 'Server', iconUrl: 'https://evil.example/icon.png' },
     { name: 'Server', unknown: true },
   ]);
 });

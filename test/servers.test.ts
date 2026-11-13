@@ -9,6 +9,7 @@ import { assertProblemDetails } from './helpers/problem-details.js';
 process.env.DATABASE_URL ??= 'postgresql://test:test@localhost:5432/test';
 process.env.RABBITMQ_URL ??= 'amqp://localhost';
 const { createApp } = await import('../src/app.js');
+const { mediaUrl } = await import('./helpers/media.js');
 
 const userId = '22222222-2222-4222-8222-222222222222';
 const createdAt = new Date('2026-09-15T12:00:00.000Z');
@@ -31,6 +32,7 @@ test('POST servers HTTP contract', async (t) => {
   let failChannelCreation = false;
   let failOutboxCreation = false;
   const servers: Array<{ id: string; name: string; ownerId: string; iconUrl: string | null }> = [];
+  const serverCreations: Array<{ id: string; createdAt: Date }> = [];
   const memberships: Array<{ serverId: string; userId: string }> = [];
   const channels: Array<{
     serverId: string;
@@ -63,6 +65,12 @@ test('POST servers HTTP contract', async (t) => {
         return server;
       },
     },
+    serverCreation: {
+      create: async ({ data }: { data: { id: string; createdAt: Date } }) => {
+        serverCreations.push(data);
+        return data;
+      },
+    },
     membership: {
       create: async ({ data }: { data: { serverId: string; userId: string } }) => {
         memberships.push(data);
@@ -88,6 +96,7 @@ test('POST servers HTTP contract', async (t) => {
     $transaction: async (fn: (value: typeof tx) => unknown) => {
       transactionCalls++;
       const serverSnapshot = structuredClone(servers);
+      const creationSnapshot = structuredClone(serverCreations);
       const membershipSnapshot = structuredClone(memberships);
       const channelSnapshot = structuredClone(channels);
       const outboxSnapshot = structuredClone(outboxEvents);
@@ -95,6 +104,7 @@ test('POST servers HTTP contract', async (t) => {
         return await fn(tx);
       } catch (error) {
         servers.splice(0, servers.length, ...serverSnapshot);
+        serverCreations.splice(0, serverCreations.length, ...creationSnapshot);
         memberships.splice(0, memberships.length, ...membershipSnapshot);
         channels.splice(0, channels.length, ...channelSnapshot);
         outboxEvents.splice(0, outboxEvents.length, ...outboxSnapshot);
@@ -136,6 +146,7 @@ test('POST servers HTTP contract', async (t) => {
       updatedAt: createdAt.toISOString(),
     });
     assert.deepEqual(memberships, [{ serverId: body.id, userId }]);
+    assert.deepEqual(serverCreations, [{ id: body.id, createdAt }]);
     assert.deepEqual(channels, [
       {
         serverId: body.id,
@@ -196,7 +207,7 @@ test('POST servers HTTP contract', async (t) => {
   });
 
   await t.test('persists, returns and emits an optional icon URL', async () => {
-    const iconUrl = 'https://media.discordia.test/server-icon.png';
+    const iconUrl = mediaUrl('server_icon/server-icon.png');
     const response = await request({ name: 'Icon server', iconUrl: ` ${iconUrl} ` });
     assert.equal(response.status, 201);
     assert.equal((await response.json()).iconUrl, iconUrl);
@@ -205,6 +216,21 @@ test('POST servers HTTP contract', async (t) => {
     assert.ok(event);
     assert.equal(event.payload.iconUrl, iconUrl);
   });
+
+  await t.test(
+    'rejects an icon outside the media storage with 400 and no server (D3)',
+    async () => {
+      const before = { transactions: transactionCalls, servers: servers.length };
+      await assertProblemDetails(
+        await request({ name: 'External icon', iconUrl: 'https://evil.example/icon.png' }),
+        {
+          status: 400,
+          detail: `iconUrl must be a URL from the Discordia media service (${mediaUrl('...')})`,
+        },
+      );
+      assert.deepEqual({ transactions: transactionCalls, servers: servers.length }, before);
+    },
+  );
 
   await t.test('rejects invalid bodies without opening a transaction', async () => {
     const before = transactionCalls;
@@ -218,6 +244,7 @@ test('POST servers HTTP contract', async (t) => {
       { name: 'ok', iconUrl: '' },
       { name: 'ok', iconUrl: '   ' },
       { name: 'ok', iconUrl: 1 },
+      { name: 'ok', iconUrl: 'https://evil.example/server_icon/x.png' },
       { name: 'ok', id: 'x' },
     ]) {
       assert.equal((await request(body)).status, 400);
