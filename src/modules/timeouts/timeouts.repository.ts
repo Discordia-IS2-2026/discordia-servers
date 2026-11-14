@@ -67,6 +67,27 @@ export class TimeoutsTransactionRepository implements BanAuthorityReader {
 export class TimeoutsRepository {
   constructor(private readonly db: PrismaClient) {}
 
+  findServer(serverId: string) {
+    return this.db.server.findUnique({
+      where: { id: serverId },
+      select: { id: true, ownerId: true, suspendedAt: true },
+    });
+  }
+
+  findMembership(serverId: string, userId: string) {
+    return this.db.membership.findUnique({
+      where: { serverId_userId: { serverId, userId } },
+      select: { id: true },
+    });
+  }
+
+  findTimeout(serverId: string, userId: string) {
+    return this.db.memberTimeout.findUnique({
+      where: { serverId_userId: { serverId, userId } },
+      select: { until: true },
+    });
+  }
+
   transaction<T>(
     work: (
       repository: TimeoutsTransactionRepository,

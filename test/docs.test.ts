@@ -65,6 +65,7 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/invites/{invitationId}',
     '/servers/{serverId}/members',
     '/servers/{serverId}/members/me',
+    '/servers/{serverId}/members/me/timeout',
     '/servers/{serverId}/members/{membershipId}',
     '/servers/{serverId}/members/{membershipId}/roles',
     '/servers/{serverId}/members/{membershipId}/roles/{roleId}',
@@ -452,6 +453,10 @@ test('Swagger documentation is available without database access', async (t) => 
     [60, 300, 600, 3600, 86400, 604800],
   );
   assert.deepEqual(spec.components.schemas.MemberTimeout.required, ['userId', 'until']);
+  const myTimeout = (spec as typeof openapi).paths['/servers/{serverId}/members/me/timeout'].get;
+  assert.equal(myTimeout.operationId, 'getMyMemberTimeout');
+  assert.ok(myTimeout.responses['200'].content['application/json']);
+  assert.deepEqual(spec.components.schemas.MyMemberTimeout.required, ['timedOutUntil']);
   assert.deepEqual(spec.components.schemas.MemberTimeoutUpdatedEvent.properties.type.enum, [
     'member.timeout.updated',
   ]);

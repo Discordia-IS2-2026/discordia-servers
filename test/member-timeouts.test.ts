@@ -95,6 +95,8 @@ const fixture = () => {
     },
   };
   const db = {
+    // Lecturas sin transacción (GET members/me/timeout) usan los mismos fakes.
+    ...tx,
     $transaction: async (
       work: (transaction: typeof tx) => unknown,
       options: { isolationLevel: string },
@@ -333,4 +335,50 @@ test('PUT/DELETE member timeout HTTP contract', async (t) => {
       assert.equal((await del(users.admin, randomUUID())).status, 404);
     },
   );
+
+  await t.test('GET members/me/timeout returns the own active timeout, or null', async () => {
+    const mine = (actor: string | null, sid = f.serverId) =>
+      fetch(`${base}/servers/${sid}/members/me/timeout`, {
+        headers: actor ? { 'x-user-id': actor } : {},
+      });
+    f.timeouts.clear();
+    const free = await mine(users.target);
+    assert.equal(free.status, 200);
+    assert.equal(free.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(await free.json(), { timedOutUntil: null });
+
+    const { until } = (await (
+      await put(users.admin, membershipOf(users.target), { durationSeconds: 600 })
+    ).json()) as { until: string };
+    assert.deepEqual(await (await mine(users.target)).json(), { timedOutUntil: until });
+    // Cada uno ve solo el suyo.
+    assert.deepEqual(await (await mine(users.regular)).json(), { timedOutUntil: null });
+
+    // Vencido: equivale a no aislado.
+    f.timeouts.set(users.target, {
+      until: new Date(Date.now() - 1000),
+      moderatorId: users.admin,
+      reason: null,
+    });
+    assert.deepEqual(await (await mine(users.target)).json(), { timedOutUntil: null });
+
+    // El owner nunca figura aislado, aunque quede una fila.
+    f.timeouts.set(users.owner, {
+      until: new Date(Date.now() + 60_000),
+      moderatorId: users.admin,
+      reason: null,
+    });
+    assert.deepEqual(await (await mine(users.owner)).json(), { timedOutUntil: null });
+
+    await assertProblemDetails(await mine(users.outsider), { status: 403 });
+    await assertProblemDetails(await mine(users.target, randomUUID()), { status: 404 });
+    await assertProblemDetails(await mine(users.target, 'not-a-uuid'), { status: 400 });
+    const wrongMethod = await fetch(`${base}/servers/${f.serverId}/members/me/timeout`, {
+      method: 'PUT',
+      headers: { 'x-user-id': users.target, 'content-type': 'application/json' },
+      body: JSON.stringify({ durationSeconds: 60 }),
+    });
+    assert.equal(wrongMethod.status, 405);
+    assert.equal(wrongMethod.headers.get('allow'), 'GET');
+  });
 });

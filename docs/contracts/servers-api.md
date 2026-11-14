@@ -533,7 +533,7 @@ canales y puede entrar a voz como oyente.
 alto sea estrictamente inferior. Nadie puede aislarse a sí mismo (`400`), aislar
 al owner (`409 OWNER_CANNOT_BE_TIMED_OUT`) ni aislar a un miembro con
 `ADMINISTRATOR` (`409 ADMINISTRATOR_CANNOT_BE_TIMED_OUT`). Un servidor
-suspendido responde `409`.
+suspendido responde `403` con `detail: "server is suspended"` (como el resto del módulo).
 
 **Aislar.** Body:
 
@@ -561,6 +561,22 @@ Respuesta `200`:
 el aislamiento ya hubiera vencido. Es idempotente porque lo que se pide es un
 estado final, y un `404` sería un falso error si vence justo mientras el
 moderador confirma. Una Membership inexistente sí da `404`, igual que en kick.
+
+**Consultar el propio aislamiento.**
+
+```http
+GET /servers/{serverId}/members/me/timeout
+```
+
+Responde `200 { "timedOutUntil": "2026-11-14T12:10:00.000Z" | null }` con
+`Cache-Control: private, no-store`. Es para que el aislado muestre "Aislado hasta …"
+sin paginar la lista de miembros ni deducirlo de la falta de `SEND_MESSAGES`, que
+también ocurre en canales de solo lectura.
+
+- La regla de acceso es la misma que la de la lista de miembros: solo miembros
+  (`403` si no), `404` si el servidor no existe y `403` con
+  `detail: "server is suspended"` si está suspendido.
+- El owner siempre recibe `null`.
 
 **Errores.** Usan Problem Details: `400`, `403`, `404`, `409`, `405` (con
 `Allow: PUT, DELETE`) y `415`. El único `401` posible es el compartido por falta

@@ -298,6 +298,13 @@ export const createApp = (
         return;
       }
 
+      // Antes que memberTimeoutRoute: "me" no es un membershipId.
+      const myTimeoutRoute = /^\/servers\/([^/]+)\/members\/me\/timeout\/?$/.exec(pathname);
+      if (myTimeoutRoute) {
+        await memberTimeoutsController.mine(req, res, myTimeoutRoute[1]);
+        return;
+      }
+
       const memberTimeoutRoute = /^\/servers\/([^/]+)\/members\/([^/]+)\/timeout\/?$/.exec(
         pathname,
       );

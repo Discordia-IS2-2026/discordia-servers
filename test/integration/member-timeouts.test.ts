@@ -97,6 +97,13 @@ test('Member timeouts against PostgreSQL', async (t) => {
       assert.ok(voice.permissions.includes('CONNECT_VOICE'));
       assert.equal(voice.timedOutUntil, until);
       assert.equal((await memberRow(f)).timedOutUntil, until);
+      const mine = async () =>
+        (await (
+          await fetch(`${base}/servers/${f.server.id}/members/me/timeout`, {
+            headers: { 'x-user-id': f.user },
+          })
+        ).json()) as { timedOutUntil: string | null };
+      assert.deepEqual(await mine(), { timedOutUntil: until });
       const listed = await channels.list(f.server.id, f.user);
       assert.ok(listed.every((channel) => !channel.effectivePermissions.includes('SEND_MESSAGES')));
 
@@ -113,6 +120,7 @@ test('Member timeouts against PostgreSQL', async (t) => {
       assert.ok((await check(f)).permissions.includes('SEND_MESSAGES'));
       assert.equal('timedOutUntil' in (await check(f)), false);
       assert.equal((await memberRow(f)).timedOutUntil, null);
+      assert.deepEqual(await mine(), { timedOutUntil: null });
       assert.equal(await db.memberTimeout.count({ where: { serverId: f.server.id } }), 0);
       assert.equal((await del(f)).status, 204);
     },

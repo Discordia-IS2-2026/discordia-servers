@@ -12,4 +12,4 @@ export {
   activeTimeoutUntil,
   withoutTimedOutPermissions,
 } from './member-timeout.js';
-export type { MemberTimeoutResponseDto } from './timeouts.service.js';
+export type { MemberTimeoutResponseDto, MyMemberTimeoutResponseDto } from './timeouts.service.js';

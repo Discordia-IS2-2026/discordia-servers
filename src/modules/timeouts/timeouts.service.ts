@@ -18,6 +18,12 @@ import type { SetMemberTimeoutDto } from './dtos/set-member-timeout.dto.js';
 import { activeTimeoutUntil } from './member-timeout.js';
 import type { TimeoutsRepository, TimeoutsTransactionRepository } from './timeouts.repository.js';
 
+/** GET /servers/{serverId}/members/me/timeout: el aislamiento propio, sin paginar miembros. */
+export interface MyMemberTimeoutResponseDto {
+  /** Fin del aislamiento vigente (ISO 8601, UTC), o null si no está aislado o ya venció. */
+  timedOutUntil: string | null;
+}
+
 export interface MemberTimeoutResponseDto {
   userId: string;
   /** Fin del aislamiento (ISO 8601, UTC). */
@@ -88,6 +94,26 @@ export class MemberTimeoutsService {
 
       return { userId: target.userId, until: until.toISOString() };
     });
+  }
+
+  /**
+   * El aislamiento vigente del propio usuario. Misma regla de acceso que la lista
+   * de miembros: solo miembros (el owner tiene Membership), servidor no suspendido.
+   * El owner nunca figura aislado (igual que check-membership).
+   */
+  async mine(serverId: string, userId: string): Promise<MyMemberTimeoutResponseDto> {
+    const server = await this.repository.findServer(serverId);
+    if (!server) throw new NotFoundError('server not found');
+    const isOwner = server.ownerId === userId;
+    if (!isOwner && !(await this.repository.findMembership(serverId, userId)))
+      throw new ForbiddenError('only server members can view their timeout');
+    assertServerNotSuspended(server);
+    if (isOwner) return { timedOutUntil: null };
+    const until = activeTimeoutUntil(
+      await this.repository.findTimeout(serverId, userId),
+      this.now(),
+    );
+    return { timedOutUntil: until?.toISOString() ?? null };
   }
 
   /**

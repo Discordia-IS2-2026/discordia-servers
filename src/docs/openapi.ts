@@ -1697,6 +1697,46 @@ export const openapi = {
         },
       },
     },
+    '/servers/{serverId}/members/me/timeout': {
+      get: {
+        tags: ['Membresías'],
+        operationId: 'getMyMemberTimeout',
+        summary: 'Consultar mi aislamiento temporal en un servidor',
+        description:
+          'Para cualquier miembro del servidor (el owner también tiene Membership), igual que la lista de miembros. Devuelve el fin del aislamiento vigente del usuario autenticado, o null si no está aislado o ya venció. El owner nunca figura aislado. Sirve para que el cliente muestre "Aislado hasta …" sin paginar miembros ni deducirlo de la falta de SEND_MESSAGES (que también ocurre en canales de solo lectura).',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Aislamiento propio vigente, o null.',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/MyMemberTimeout' } },
+            },
+          },
+          '400': errorResponse('serverId inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse(
+            'El usuario no es miembro del servidor, o el servidor está suspendido (detail "server is suspended")',
+          ),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/servers/{serverId}/members/{membershipId}/timeout': {
       put: {
         tags: ['Membresías'],
@@ -1736,11 +1776,11 @@ export const openapi = {
             'UUID inválido, body inválido, durationSeconds fuera de la lista o intento de aislarse',
           ),
           '401': errorResponse('Identidad ausente o inválida'),
-          '403': errorResponse('Sin autoridad de moderación o jerarquía igual o superior'),
-          '404': errorResponse('Servidor o Membership inexistente o ajena al servidor'),
-          '409': errorResponse(
-            'OWNER_CANNOT_BE_TIMED_OUT, ADMINISTRATOR_CANNOT_BE_TIMED_OUT o servidor suspendido',
+          '403': errorResponse(
+            'Sin autoridad de moderación, jerarquía igual o superior, o servidor suspendido (detail "server is suspended")',
           ),
+          '404': errorResponse('Servidor o Membership inexistente o ajena al servidor'),
+          '409': errorResponse('OWNER_CANNOT_BE_TIMED_OUT o ADMINISTRATOR_CANNOT_BE_TIMED_OUT'),
           '405': {
             ...errorResponse('Método no permitido'),
             headers: { Allow: { schema: { type: 'string', enum: ['PUT, DELETE'] } } },
@@ -1774,9 +1814,11 @@ export const openapi = {
           '204': { description: 'El miembro no queda aislado. Sin cuerpo.' },
           '400': errorResponse('UUID inválido o intento sobre uno mismo'),
           '401': errorResponse('Identidad ausente o inválida'),
-          '403': errorResponse('Sin autoridad de moderación o jerarquía igual o superior'),
+          '403': errorResponse(
+            'Sin autoridad de moderación, jerarquía igual o superior, o servidor suspendido (detail "server is suspended")',
+          ),
           '404': errorResponse('Servidor o Membership inexistente o ajena al servidor'),
-          '409': errorResponse('OWNER_CANNOT_BE_TIMED_OUT o servidor suspendido'),
+          '409': errorResponse('OWNER_CANNOT_BE_TIMED_OUT'),
           '405': {
             ...errorResponse('Método no permitido'),
             headers: { Allow: { schema: { type: 'string', enum: ['PUT, DELETE'] } } },
@@ -3802,6 +3844,19 @@ export const openapi = {
         properties: {
           userId: { type: 'string', format: 'uuid' },
           until: { type: 'string', format: 'date-time', description: 'Fin del aislamiento (UTC).' },
+        },
+      },
+      MyMemberTimeout: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['timedOutUntil'],
+        properties: {
+          timedOutUntil: {
+            type: 'string',
+            format: 'date-time',
+            nullable: true,
+            description: 'Fin del aislamiento vigente (UTC), o null.',
+          },
         },
       },
       MemberTimeoutUpdatedEvent: {
