@@ -120,6 +120,14 @@ export class MembershipsRepository {
     });
   }
 
+  /** Aislamientos vigentes (`until` posterior a `now`) de esos usuarios en el servidor. */
+  listActiveTimeouts(serverId: string, userIds: string[], now: Date) {
+    return this.db.memberTimeout.findMany({
+      where: { serverId, userId: { in: userIds }, until: { gt: now } },
+      select: { userId: true, until: true },
+    });
+  }
+
   /** Todos los userIds miembros del servidor (expansión de `@everyone`, CA3). */
   listAllMemberIds(serverId: string) {
     return this.db.membership.findMany({

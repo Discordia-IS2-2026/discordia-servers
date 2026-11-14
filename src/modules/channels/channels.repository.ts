@@ -122,6 +122,14 @@ export class ChannelsTransactionRepository {
     });
   }
 
+  /** Aislamiento del usuario en el servidor (vigente o vencido; lo compara el servicio). */
+  findMemberTimeout(serverId: string, userId: string) {
+    return this.tx.memberTimeout.findUnique({
+      where: { serverId_userId: { serverId, userId } },
+      select: { until: true },
+    });
+  }
+
   findMembershipsWithRoles(serverId: string, userIds: readonly string[]) {
     return this.tx.membership.findMany({
       where: { serverId, userId: { in: [...userIds] } },

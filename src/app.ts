@@ -27,6 +27,7 @@ import { PlatformMetricsController } from './modules/metrics/platform-metrics.co
 import { PlatformMetricsService } from './modules/metrics/platform-metrics.service.js';
 import { createReportsController, type ReportsDependencies } from './modules/reports/index.js';
 import { createRolesController } from './modules/roles/index.js';
+import { createMemberTimeoutsController } from './modules/timeouts/index.js';
 import { config } from './config/index.js';
 import { issueSubscription, type RevocationCheck } from './realtime/protocol.js';
 
@@ -46,6 +47,7 @@ export const createApp = (
   const serversController = createServersController(db);
   const ownershipController = createOwnershipController(db);
   const membershipsController = createMembershipsController(db);
+  const memberTimeoutsController = createMemberTimeoutsController(db);
   const metricsController = new MetricsController(new MetricsService(db));
   const memberGrowthController = new MemberGrowthController(new MemberGrowthService(db));
   const platformMetricsController = new PlatformMetricsController(
@@ -293,6 +295,19 @@ export const createApp = (
       const leaveServerRoute = /^\/servers\/([^/]+)\/members\/me\/?$/.exec(pathname);
       if (leaveServerRoute) {
         await membershipsController.leave(req, res, leaveServerRoute[1]);
+        return;
+      }
+
+      const memberTimeoutRoute = /^\/servers\/([^/]+)\/members\/([^/]+)\/timeout\/?$/.exec(
+        pathname,
+      );
+      if (memberTimeoutRoute) {
+        await memberTimeoutsController.handle(
+          req,
+          res,
+          memberTimeoutRoute[1],
+          memberTimeoutRoute[2],
+        );
         return;
       }
 

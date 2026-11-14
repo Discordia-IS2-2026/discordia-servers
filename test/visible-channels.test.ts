@@ -82,6 +82,7 @@ test('visible channel listing uses actor permissions without per-channel queries
     channelReads = 0,
     overrideReads = 0;
   const tx = {
+    memberTimeout: { findUnique: async () => null },
     server: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         exists && where.id === serverId

@@ -31,6 +31,8 @@ export class MembershipsService {
     private readonly repository: MembershipsRepository,
     // Kick shares the existing moderation policy, never the ban persistence.
     private readonly moderation: BanPermissionChecker = new RoleBanPermissionChecker(),
+    /** Reloj para decidir si un aislamiento sigue vigente; inyectable en tests. */
+    private readonly now: () => Date = () => new Date(),
   ) {}
 
   kick(serverId: string, actorId: string, membershipId: string): Promise<void> {
@@ -93,9 +95,22 @@ export class MembershipsService {
     const hasMore = rows.length > input.limit;
     const page = hasMore ? rows.slice(0, input.limit) : rows;
     const last = page.at(-1);
+    // El owner nunca figura aislado (no se lo puede aislar; ver timeouts).
+    const timeouts =
+      page.length > 0
+        ? await this.repository.listActiveTimeouts(
+            serverId,
+            page.map((row) => row.userId).filter((userId) => userId !== server.ownerId),
+            this.now(),
+          )
+        : [];
+    const timedOutUntil = new Map(timeouts.map(({ userId, until }) => [userId, until]));
 
     return {
-      data: page.map(toMemberResponse),
+      data: page.map((row) => ({
+        ...toMemberResponse(row),
+        timedOutUntil: timedOutUntil.get(row.userId)?.toISOString() ?? null,
+      })),
       nextCursor: hasMore && last ? encodeMembershipCursor(last) : null,
     };
   }

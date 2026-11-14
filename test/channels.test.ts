@@ -28,6 +28,7 @@ test('POST channels HTTP contract', async (t) => {
     position: number;
   }> = [];
   const tx = {
+    memberTimeout: { findUnique: async () => null },
     server: {
       findUnique: async () =>
         exists ? { id: serverId, ownerId, defaultPermissions: ['VIEW_CHANNEL'] } : null,
