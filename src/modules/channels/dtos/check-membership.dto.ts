@@ -15,6 +15,11 @@ export interface CheckMembershipResponseDto {
   channelType: 'TEXT' | 'VOICE';
   /* Permisos base + overrides de este canal; pueden existir sin VIEW_CHANNEL. */
   permissions: string[];
+  /**
+   * Palabras prohibidas del servidor (`Server.blockedWords`). Messaging rechaza
+   * los mensajes que las contengan. `[]` si `allowed` es `false`.
+   */
+  blockedWords: string[];
 }
 
 export const parseCheckMembership = (

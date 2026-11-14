@@ -7,6 +7,10 @@ import { MAX_BAN_REASON_LENGTH } from '../modules/bans/dtos/create-ban.dto.js';
 import { DEFAULT_BANS_LIMIT, MAX_BANS_LIMIT } from '../modules/bans/dtos/list-bans.dto.js';
 import { MAX_REPORT_REASON_LENGTH } from '../modules/reports/dtos/create-report.dto.js';
 import {
+  MAX_BLOCKED_WORD_LENGTH,
+  MAX_BLOCKED_WORDS,
+} from '../modules/word-filter/blocked-words.js';
+import {
   DEFAULT_REPORTS_LIMIT,
   MAX_REPORTS_LIMIT,
 } from '../modules/reports/dtos/list-reports.dto.js';
@@ -80,6 +84,7 @@ export const openapi = {
     { name: 'Membresías' },
     { name: 'Baneos' },
     { name: 'Reportes' },
+    { name: 'Palabras prohibidas' },
     { name: 'Canales' },
     { name: 'Roles' },
     { name: 'Invitaciones' },
@@ -944,6 +949,82 @@ export const openapi = {
         },
       },
     },
+    '/servers/{serverId}/word-filter': {
+      parameters: [
+        {
+          name: 'serverId',
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        },
+      ],
+      get: {
+        tags: ['Palabras prohibidas'],
+        operationId: 'getWordFilter',
+        summary: 'Consultar las palabras prohibidas del servidor',
+        description:
+          'Lista de palabras prohibidas (`Server.blockedWords`). Solo el owner o un miembro con un rol ADMINISTRATOR: a los demás miembros no se les revela la lista. Messaging la recibe en check-membership y bloquea los mensajes que contengan alguna como palabra completa, sin distinguir mayúsculas ni tildes.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '200': {
+            description: 'Lista vigente',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/WordFilter' } },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Requiere owner o ADMINISTRATOR, o el servidor está suspendido'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, PUT'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+      put: {
+        tags: ['Palabras prohibidas'],
+        operationId: 'updateWordFilter',
+        summary: 'Reemplazar las palabras prohibidas del servidor',
+        description:
+          'Owner o miembro con un rol ADMINISTRATOR. Reemplaza la lista completa; [] apaga el filtro. Cada palabra se guarda sin espacios externos y en minúsculas, y se deduplica sin distinguir tildes. Si alguna es inválida no se guarda ninguna. La lista nueva se aplica a los mensajes enviados después del commit: check-membership no usa caché. No publica eventos.',
+        security: [{ MockUserId: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/UpdateWordFilter' } },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Lista actualizada',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/WordFilter' } },
+            },
+          },
+          '400': errorResponse(
+            'UUID o body inválido, palabra inválida o más palabras que el máximo',
+          ),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Requiere owner o ADMINISTRATOR, o el servidor está suspendido'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, PUT'] } } },
+          },
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/servers/{serverId}': {
       patch: {
         tags: ['Servidores'],
@@ -1203,11 +1284,17 @@ export const openapi = {
                 schema: {
                   type: 'object',
                   additionalProperties: false,
-                  required: ['allowed', 'serverId', 'channelType', 'permissions'],
+                  required: ['allowed', 'serverId', 'channelType', 'permissions', 'blockedWords'],
                   properties: {
                     allowed: {
                       type: 'boolean',
                       description: 'True si y solo si permissions incluye VIEW_CHANNEL.',
+                    },
+                    blockedWords: {
+                      type: 'array',
+                      items: { type: 'string' },
+                      description:
+                        'Palabras prohibidas del servidor (filtro automático). Messaging rechaza con 422 los mensajes que las contengan como palabra completa. Siempre [] si allowed es false.',
                     },
                     serverId: {
                       type: 'string',
@@ -1234,6 +1321,7 @@ export const openapi = {
                       serverId: '11111111-1111-4111-8111-111111111111',
                       channelType: 'VOICE',
                       permissions: ['VIEW_CHANNEL', 'SEND_MESSAGES', 'CONNECT_VOICE'],
+                      blockedWords: ['spoiler'],
                     },
                   },
                   outsider: {
@@ -1242,6 +1330,7 @@ export const openapi = {
                       serverId: '11111111-1111-4111-8111-111111111111',
                       channelType: 'VOICE',
                       permissions: [],
+                      blockedWords: [],
                     },
                   },
                   noViewPermission: {
@@ -1250,6 +1339,7 @@ export const openapi = {
                       serverId: '11111111-1111-4111-8111-111111111111',
                       channelType: 'TEXT',
                       permissions: ['SEND_MESSAGES'],
+                      blockedWords: [],
                     },
                   },
                 },
@@ -2794,6 +2884,38 @@ export const openapi = {
             items: { type: 'string', enum: [...VALID_PERMISSIONS] },
             description:
               'Reemplazo completo. Vacío permitido; duplicados se normalizan y el resultado se ordena.',
+          },
+        },
+      },
+      UpdateWordFilter: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['words'],
+        properties: {
+          words: {
+            type: 'array',
+            maxItems: MAX_BLOCKED_WORDS,
+            items: {
+              type: 'string',
+              minLength: 1,
+              maxLength: MAX_BLOCKED_WORD_LENGTH,
+              description: 'Una sola palabra, solo letras o números (con tildes).',
+            },
+          },
+        },
+        example: { words: ['spoiler', 'troll'] },
+      },
+      WordFilter: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['serverId', 'words', 'canManage'],
+        properties: {
+          serverId: { type: 'string', format: 'uuid' },
+          words: { type: 'array', items: { type: 'string' } },
+          canManage: {
+            type: 'boolean',
+            enum: [true],
+            description: 'Siempre true: solo quien modera recibe 200.',
           },
         },
       },

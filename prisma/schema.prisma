@@ -24,6 +24,12 @@ model Server {
    * quien no la tenga además por un rol. Ver `DEFAULT_MEMBER_PERMISSIONS`.
    */
   defaultPermissions String[] @default(["VIEW_CHANNEL", "SEND_MESSAGES", "CONNECT_VOICE", "MENTION_ROLES"])
+  /**
+   * Palabras prohibidas del servidor (filtro automático). Messaging las recibe en
+   * check-membership y rechaza los mensajes que las contengan como palabra
+   * completa. Las edita el owner/ADMINISTRATOR con `PUT /servers/{serverId}/word-filter`.
+   */
+  blockedWords String[] @default([])
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   // Estado vigente: no nulo = suspendido. El detalle y el historial viven en ServerSuspension.
