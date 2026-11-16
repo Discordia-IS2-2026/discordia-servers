@@ -19,6 +19,11 @@ export interface MemberResponseDto {
   membershipId: string;
   userId: string;
   joinedAt: string;
+  /**
+   * Fin del aislamiento temporal vigente (ISO 8601, UTC), o null si no está
+   * aislado o ya venció. Solo lo completa la lista de miembros del servidor.
+   */
+  timedOutUntil?: string | null;
 }
 
 export interface ListMembersResponseDto {

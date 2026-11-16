@@ -39,6 +39,28 @@ model Server {
   bans               ServerBan[]
   suspensions        ServerSuspension[]
   reports            ServerReport[]
+  memberTimeouts     MemberTimeout[]
+}
+
+// Aislamiento temporal ("timeout") de un usuario en un servidor: mientras
+// `until` sea futuro no puede escribir ni hablar por voz. Una fila por
+// (servidor, usuario): volver a aislar la reemplaza y levantarlo la borra. Una
+// fila vencida equivale a "no aislado", así que no hace falta un job que limpie.
+// Va por userId y sin relación con Membership a propósito: irse y volver al
+// servidor no lo levanta.
+model MemberTimeout {
+  id          String   @id @default(uuid())
+  serverId    String
+  userId      String
+  until       DateTime
+  moderatorId String
+  reason      String?  @db.VarChar(512)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@unique([serverId, userId])
 }
 
 // Minimal creation history without a foreign key: server deletion must not
