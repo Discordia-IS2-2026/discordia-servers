@@ -16,6 +16,7 @@ test('check-membership never grants server defaults to a non-member', async () =
           blockedWords: ['spoiler'],
         }),
         findMembershipWithRoles: async () => null,
+        findMemberTimeout: async () => null,
         findChannelRolePermissions: async () => {
           throw new Error('channel overrides must not be read without membership');
         },
@@ -69,6 +70,7 @@ test('check-membership loads the channel server and scoped member roles in one t
               ? null
               : { roles: [{ role: { id: 'role', permissions: ['SEND_MESSAGES'] } }] };
           },
+          findMemberTimeout: async () => null,
           findChannelRolePermissions: async (
             channelId: string,
             serverId: string,

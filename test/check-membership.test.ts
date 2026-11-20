@@ -28,6 +28,7 @@ test('internal check-membership HTTP contract', async (t) => {
   let rolePermissions: string[][] = [PERMS];
   let blockedWords: string[] = ['spoiler'];
   const tx = {
+    memberTimeout: { findUnique: async () => null },
     channelRolePermission: { findMany: async () => [] },
     channel: {
       findUnique: async () =>
@@ -261,6 +262,7 @@ test('internal check-membership HTTP contract', async (t) => {
 
 test('check-membership exige x-internal-token solo si INTERNAL_SERVICE_TOKEN está definido', async (t) => {
   const tx = {
+    memberTimeout: { findUnique: async () => null },
     channel: { findUnique: async () => ({ id: channelId, serverId, type: 'VOICE' }) },
     server: { findUnique: async () => ({ id: serverId, ownerId }) },
     membership: { findUnique: async () => null },

@@ -65,9 +65,11 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/invites/{invitationId}',
     '/servers/{serverId}/members',
     '/servers/{serverId}/members/me',
+    '/servers/{serverId}/members/me/timeout',
     '/servers/{serverId}/members/{membershipId}',
     '/servers/{serverId}/members/{membershipId}/roles',
     '/servers/{serverId}/members/{membershipId}/roles/{roleId}',
+    '/servers/{serverId}/members/{membershipId}/timeout',
     '/servers/{serverId}/ownership-transfers',
     '/servers/{serverId}/ownership-transfers/{transferId}/accept',
     '/servers/{serverId}/ownership-transfers/{transferId}/cancel',
@@ -435,6 +437,34 @@ test('Swagger documentation is available without database access', async (t) => 
     assert.ok(kick.responses[status].content['application/problem+json']);
   assert.match(kick.description, /ADMINISTRATOR/);
   assert.match(kick.description, /KICKED/);
+  const timeout = (spec as typeof openapi).paths[
+    '/servers/{serverId}/members/{membershipId}/timeout'
+  ];
+  assert.equal(timeout.put.operationId, 'timeOutServerMember');
+  assert.equal(timeout.delete.operationId, 'liftServerMemberTimeout');
+  assert.ok(timeout.put.responses['200'].content['application/json']);
+  assert.deepEqual(timeout.delete.responses['204'], {
+    description: 'El miembro no queda aislado. Sin cuerpo.',
+  });
+  for (const status of ['400', '401', '403', '404', '409'] as const) {
+    assert.ok(timeout.put.responses[status].content['application/problem+json']);
+    assert.ok(timeout.delete.responses[status].content['application/problem+json']);
+  }
+  assert.deepEqual(
+    spec.components.schemas.SetMemberTimeout.properties.durationSeconds.enum,
+    [60, 300, 600, 3600, 86400, 604800],
+  );
+  assert.deepEqual(spec.components.schemas.MemberTimeout.required, ['userId', 'until']);
+  const myTimeout = (spec as typeof openapi).paths['/servers/{serverId}/members/me/timeout'].get;
+  assert.equal(myTimeout.operationId, 'getMyMemberTimeout');
+  assert.ok(myTimeout.responses['200'].content['application/json']);
+  assert.deepEqual(spec.components.schemas.MyMemberTimeout.required, ['timedOutUntil']);
+  assert.deepEqual(spec.components.schemas.MemberTimeoutUpdatedEvent.properties.type.enum, [
+    'member.timeout.updated',
+  ]);
+  assert.deepEqual(spec.components.schemas.MemberTimeoutExpiredEvent.properties.type.enum, [
+    'member.timeout.expired',
+  ]);
   assert.deepEqual(spec.components.schemas.LeaveServerResponse.required, ['serverId', 'leftNow']);
   assert.deepEqual(spec.components.schemas.MembershipRevokedPayload.required, [
     'membershipId',

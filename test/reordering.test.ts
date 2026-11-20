@@ -99,6 +99,7 @@ test('reordering HTTP contract preserves groups and denies unauthorized writes',
   });
   const events: Array<{ type: string; payload: { serverId: string } }> = [];
   const tx = {
+    memberTimeout: { findUnique: async () => null },
     outboxEvent: {
       createMany: async ({ data }: { data: typeof events }) => {
         events.push(...data);

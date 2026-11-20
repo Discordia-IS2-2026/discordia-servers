@@ -517,6 +517,96 @@ introduce infraestructura nueva. Los clientes revalidan al recuperar foco.
 
 ---
 
+### Aislar temporalmente a un miembro (timeout)
+
+```http
+PUT    /servers/{serverId}/members/{membershipId}/timeout
+DELETE /servers/{serverId}/members/{membershipId}/timeout
+```
+
+En la interfaz se llama "Aislar temporalmente". Mientras dura, el miembro no
+puede enviar mensajes ni hablar por voz, pero sigue en el servidor: ve los
+canales y puede entrar a voz como oyente.
+
+**Autoridad.** Es la misma que kick: owner o miembro con un rol `ADMINISTRATOR`
+(se reutiliza `RoleBanPermissionChecker`), y solo sobre alguien cuyo rol más
+alto sea estrictamente inferior. Nadie puede aislarse a sí mismo (`400`), aislar
+al owner (`409 OWNER_CANNOT_BE_TIMED_OUT`) ni aislar a un miembro con
+`ADMINISTRATOR` (`409 ADMINISTRATOR_CANNOT_BE_TIMED_OUT`). Un servidor
+suspendido responde `403` con `detail: "server is suspended"` (como el resto del módulo).
+
+**Aislar.** Body:
+
+```json
+{ "durationSeconds": 600, "reason": "flood" }
+```
+
+- `durationSeconds` tiene que ser uno de `60, 300, 600, 3600, 86400, 604800`;
+  cualquier otro valor devuelve `400`.
+- `reason` es opcional, se recorta y admite hasta 512 caracteres.
+
+Respuesta `200`:
+
+```json
+{ "userId": "uuid", "until": "2026-11-14T12:10:00.000Z" }
+```
+
+- `until = ahora + durationSeconds`, calculado con el reloj de Servers.
+- Volver a aislar reemplaza `until` (upsert): hay una sola fila por
+  (servidor, usuario) en `MemberTimeout`.
+- El aislamiento va por `userId` y no se borra con la Membership: irse y volver
+  por invitación no lo levanta.
+
+**Levantar.** Sin body. Responde `204` aunque el miembro no estuviera aislado o
+el aislamiento ya hubiera vencido. Es idempotente porque lo que se pide es un
+estado final, y un `404` sería un falso error si vence justo mientras el
+moderador confirma. Una Membership inexistente sí da `404`, igual que en kick.
+
+**Consultar el propio aislamiento.**
+
+```http
+GET /servers/{serverId}/members/me/timeout
+```
+
+Responde `200 { "timedOutUntil": "2026-11-14T12:10:00.000Z" | null }` con
+`Cache-Control: private, no-store`. Es para que el aislado muestre "Aislado hasta …"
+sin paginar la lista de miembros ni deducirlo de la falta de `SEND_MESSAGES`, que
+también ocurre en canales de solo lectura.
+
+- La regla de acceso es la misma que la de la lista de miembros: solo miembros
+  (`403` si no), `404` si el servidor no existe y `403` con
+  `detail: "server is suspended"` si está suspendido.
+- El owner siempre recibe `null`.
+
+**Errores.** Usan Problem Details: `400`, `403`, `404`, `409`, `405` (con
+`Allow: PUT, DELETE`) y `415`. El único `401` posible es el compartido por falta
+de `X-User-Id`, que el Gateway siempre inyecta.
+
+**Efecto.** Un aislamiento está vigente mientras `ahora < until`; una fila
+vencida equivale a "no aislado" y no hace falta ningún job (CA2). Mientras está
+vigente:
+
+- el endpoint interno de membresía y `GET /servers/{serverId}/channels` quitan
+  `SEND_MESSAGES`, `MENTION_ROLES` y `MENTION_EVERYONE`;
+- `VIEW_CHANNEL` y `CONNECT_VOICE` se conservan;
+- el endpoint interno agrega `timedOutUntil`;
+- `GET /servers/{serverId}/members` informa `timedOutUntil` (o `null`) en cada
+  miembro.
+
+El owner nunca figura aislado. Si alguien recibe `ADMINISTRATOR` después de que
+lo aislaran, el aislamiento sigue aplicando y se le puede levantar.
+
+**Eventos.** Se escriben en la misma transacción Serializable que el cambio:
+
+- `member.timeout.updated` sale inmediato al aislar o reemplazar, y al levantar
+  uno vigente con `until: null`.
+- `member.timeout.expired` es diferido: se escribe en la outbox con
+  `nextRetryAt = until` y el relay lo publica cuando vence.
+
+Ambos son solo avisos: los consumidores vuelven a consultar los permisos.
+
+---
+
 ### Baneos de un servidor
 
 ```http
@@ -1628,6 +1718,18 @@ Además, cada consumidor deberá exigir el permiso de su operación: SEND_MESSAG
 para enviar; para voz, allowed=true, channelType=VOICE y CONNECT_VOICE. Esta US
 no modifica Messaging ni Voice ni confirma que ya hagan esas comprobaciones.
 
+**Aislamiento temporal (timeout).** Mientras el usuario esté aislado, la respuesta
+deja de traer `SEND_MESSAGES`, `MENTION_ROLES` y `MENTION_EVERYONE`, y agrega
+`timedOutUntil`, el fin del aislamiento en ISO 8601 UTC. El campo es aditivo y
+solo aparece si hay un aislamiento vigente; ausente quiere decir "no aislado".
+Para el owner nunca aparece.
+
+- `VIEW_CHANNEL` y `CONNECT_VOICE` se conservan.
+- Voice no debe dejar publicar audio si viene `timedOutUntil`, porque el
+  catálogo no tiene un permiso de "hablar".
+- Messaging ya rechaza el envío por la falta de `SEND_MESSAGES` y puede usar
+  `timedOutUntil` para un error específico.
+
 ## Endpoint interno de visibilidad en lote
 
 Para Notifications (preferencias de notificación, #64/#65): antes de avisar de un
@@ -2086,6 +2188,46 @@ de su lista.
   "resolvedAt": "2026-10-31T13:00:00.000Z"
 }
 ```
+
+### `member.timeout.updated`
+
+Se registra al aislar a un miembro, al reemplazar su aislamiento y al levantar
+uno vigente (`until: null`). Levantar un aislamiento inexistente o vencido no
+registra nada. Es un aviso de que algo cambió: voice, notifications y los
+clientes vuelven a consultar los permisos (check-membership o la lista de
+miembros) en vez de aplicar `until` a ciegas. `reason` nunca sale de Servers.
+
+```json
+{
+  "serverId": "uuid",
+  "userId": "uuid",
+  "until": "2026-11-14T12:10:00.000Z"
+}
+```
+
+### `member.timeout.expired`
+
+Es diferido: se escribe al aislar con `nextRetryAt = until`. El relay solo toma
+filas con `nextRetryAt` nulo o vencido, así que no se publica antes de tiempo
+ni bloquea a los demás eventos. Tampoco cuenta como reintento, porque
+`attempts` queda en 0 y el relay no tiene un tope de intentos. `occurredAt`
+es `until`.
+
+Puede llegar "viejo", por ejemplo de un aislamiento que se levantó o que se
+reemplazó por uno más largo. Por eso no lleva `until`, y los consumidores tienen
+que volver a consultar los permisos en vez de devolver capacidades a ciegas.
+
+```json
+{
+  "serverId": "uuid",
+  "userId": "uuid"
+}
+```
+
+Como el publisher usa `mandatory`, hasta que voice o notifications bindeen
+estas routing keys al exchange `discordia.servers`, los dos eventos quedan
+reintentándose con backoff (como cualquier evento sin ruta), sin bloquear al
+resto de la outbox.
 
 ## Consistencia e idempotencia
 

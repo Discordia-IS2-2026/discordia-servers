@@ -21,6 +21,7 @@ import {
   NotFoundError,
 } from '../../http/errors.js';
 import { assertServerNotSuspended, isServerSuspended } from '../servers/server-suspension.js';
+import { activeTimeoutUntil, withoutTimedOutPermissions } from '../timeouts/member-timeout.js';
 import type { ChannelsRepository, ChannelsTransactionRepository } from './channels.repository.js';
 import type {
   CheckMembershipInput,
@@ -51,7 +52,25 @@ const samePermissions = (a: readonly string[], b: readonly string[]): boolean =>
   JSON.stringify([...new Set(a)].sort()) === JSON.stringify([...new Set(b)].sort());
 
 export class ChannelsService {
-  constructor(private readonly repository: ChannelsRepository) {}
+  constructor(
+    private readonly repository: ChannelsRepository,
+    /** Reloj para comparar el fin de un aislamiento; inyectable en tests. */
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  /**
+   * Aislamiento vigente del usuario, o null. El owner nunca está aislado (no se
+   * lo puede aislar; una fila previa a una transferencia de ownership no aplica).
+   */
+  private async activeTimeout(
+    repository: ChannelsTransactionRepository,
+    serverId: string,
+    userId: string,
+    isOwner: boolean,
+  ): Promise<Date | null> {
+    if (isOwner) return null;
+    return activeTimeoutUntil(await repository.findMemberTimeout(serverId, userId), this.now());
+  }
 
   /** Same owner-or-ADMINISTRATOR rule as the server settings (see requireServerAdministration). */
   private requireChannelAdministration(
@@ -319,17 +338,29 @@ export class ChannelsService {
         !isOwner && !basePermissions.includes(PERMISSION_ADMINISTRATOR) && roleIds.length > 0
           ? await repository.findChannelRolePermissions(input.channelId, channel.serverId, roleIds)
           : [];
-      const permissions = effectiveChannelPermissions({
+      // Un aislamiento vigente quita SEND_MESSAGES/MENTION_* después de resolver
+      // todo (ver withoutTimedOutPermissions); VIEW_CHANNEL y CONNECT_VOICE quedan.
+      const timedOutUntil = await this.activeTimeout(
+        repository,
+        channel.serverId,
+        input.userId,
         isOwner,
-        basePermissions,
-        channelRolePermissions: overrides,
-      });
+      );
+      const permissions = withoutTimedOutPermissions(
+        effectiveChannelPermissions({
+          isOwner,
+          basePermissions,
+          channelRolePermissions: overrides,
+        }),
+        timedOutUntil,
+      );
       return {
         allowed: permissions.includes(PERMISSION_VIEW_CHANNEL),
         serverId: channel.serverId,
         channelType: channel.type,
         permissions,
         blockedWords: permissions.includes(PERMISSION_VIEW_CHANNEL) ? server.blockedWords : [],
+        ...(timedOutUntil ? { timedOutUntil: timedOutUntil.toISOString() } : {}),
       };
     });
   }
@@ -404,7 +435,7 @@ export class ChannelsService {
         roles,
         serverDefaults: server.defaultPermissions,
       });
-      const [channels, overrides] = await Promise.all([
+      const [channels, overrides, timedOutUntil] = await Promise.all([
         repository.list(serverId),
         !isOwner && !basePermissions.includes(PERMISSION_ADMINISTRATOR) && roles.length > 0
           ? repository.findServerChannelRolePermissions(
@@ -412,6 +443,7 @@ export class ChannelsService {
               roles.map((role) => role.id),
             )
           : [],
+        this.activeTimeout(repository, serverId, userId, isOwner),
       ]);
       const byChannel = new Map<string, typeof overrides>();
       for (const override of overrides) {
@@ -420,11 +452,16 @@ export class ChannelsService {
         byChannel.set(override.channelId, grouped);
       }
       return channels.flatMap((channel) => {
-        const permissions = effectiveChannelPermissions({
-          isOwner,
-          basePermissions,
-          channelRolePermissions: byChannel.get(channel.id) ?? [],
-        });
+        // Mismo recorte que check-membership: los clientes deshabilitan el envío
+        // cuando effectivePermissions no trae SEND_MESSAGES.
+        const permissions = withoutTimedOutPermissions(
+          effectiveChannelPermissions({
+            isOwner,
+            basePermissions,
+            channelRolePermissions: byChannel.get(channel.id) ?? [],
+          }),
+          timedOutUntil,
+        );
         return permissions.includes(PERMISSION_VIEW_CHANNEL)
           ? [{ ...toChannelResponse(channel), effectivePermissions: permissions }]
           : [];

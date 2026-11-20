@@ -11,6 +11,10 @@ import {
   MAX_BLOCKED_WORDS,
 } from '../modules/word-filter/blocked-words.js';
 import {
+  MAX_MEMBER_TIMEOUT_REASON_LENGTH,
+  MEMBER_TIMEOUT_DURATIONS_SECONDS,
+} from '../modules/timeouts/member-timeout.js';
+import {
   DEFAULT_REPORTS_LIMIT,
   MAX_REPORTS_LIMIT,
 } from '../modules/reports/dtos/list-reports.dto.js';
@@ -1310,7 +1314,13 @@ export const openapi = {
                       type: 'array',
                       items: { type: 'string', enum: [...VALID_PERMISSIONS] },
                       description:
-                        'Base de defaults y roles; para cada permiso prevalece el override explícito de mayor jerarquía. Owner o ADMINISTRATOR por rol recibe todo el catálogo. Puede ser no vacío con allowed=false.',
+                        'Base de defaults y roles; para cada permiso prevalece el override explícito de mayor jerarquía. Owner o ADMINISTRATOR por rol recibe todo el catálogo. Puede ser no vacío con allowed=false. Con un aislamiento vigente no trae SEND_MESSAGES, MENTION_ROLES ni MENTION_EVERYONE.',
+                    },
+                    timedOutUntil: {
+                      type: 'string',
+                      format: 'date-time',
+                      description:
+                        'Solo presente mientras el usuario está aislado temporalmente (campo aditivo: ausente = no aislado). Voice no lo deja publicar audio; messaging rechaza el envío. El owner nunca lo trae.',
                     },
                   },
                 },
@@ -1772,6 +1782,136 @@ export const openapi = {
           '405': {
             ...errorResponse('Método no permitido'),
             headers: { Allow: { schema: { type: 'string', enum: ['DELETE'] } } },
+          },
+          '500': errorResponse('Error interno; todos los cambios se revierten'),
+        },
+      },
+    },
+    '/servers/{serverId}/members/me/timeout': {
+      get: {
+        tags: ['Membresías'],
+        operationId: 'getMyMemberTimeout',
+        summary: 'Consultar mi aislamiento temporal en un servidor',
+        description:
+          'Para cualquier miembro del servidor (el owner también tiene Membership), igual que la lista de miembros. Devuelve el fin del aislamiento vigente del usuario autenticado, o null si no está aislado o ya venció. El owner nunca figura aislado. Sirve para que el cliente muestre "Aislado hasta …" sin paginar miembros ni deducirlo de la falta de SEND_MESSAGES (que también ocurre en canales de solo lectura).',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Aislamiento propio vigente, o null.',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/MyMemberTimeout' } },
+            },
+          },
+          '400': errorResponse('serverId inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse(
+            'El usuario no es miembro del servidor, o el servidor está suspendido (detail "server is suspended")',
+          ),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/members/{membershipId}/timeout': {
+      put: {
+        tags: ['Membresías'],
+        operationId: 'timeOutServerMember',
+        summary: 'Aislar temporalmente a un miembro',
+        description:
+          'Owner o miembro con un rol ADMINISTRATOR (misma política que kick y ban). El administrador solo puede aislar miembros de jerarquía estrictamente inferior. No permite aislarse, aislar al owner ni aislar a un miembro con ADMINISTRATOR. Mientras dure, check-membership y el listado de canales quitan SEND_MESSAGES, MENTION_ROLES y MENTION_EVERYONE y check-membership agrega timedOutUntil (voice no deja publicar audio). Volver a aislar reemplaza until (upsert). El aislamiento va por usuario: irse y volver al servidor no lo levanta. Registra member.timeout.updated y un member.timeout.expired diferido hasta until, todo en una transacción Serializable.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'membershipId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/SetMemberTimeout' } },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Miembro aislado hasta until.',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/MemberTimeout' } },
+            },
+          },
+          '400': errorResponse(
+            'UUID inválido, body inválido, durationSeconds fuera de la lista o intento de aislarse',
+          ),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse(
+            'Sin autoridad de moderación, jerarquía igual o superior, o servidor suspendido (detail "server is suspended")',
+          ),
+          '404': errorResponse('Servidor o Membership inexistente o ajena al servidor'),
+          '409': errorResponse('OWNER_CANNOT_BE_TIMED_OUT o ADMINISTRATOR_CANNOT_BE_TIMED_OUT'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PUT, DELETE'] } } },
+          },
+          '415': errorResponse('Content-Type distinto de application/json'),
+          '500': errorResponse('Error interno; todos los cambios se revierten'),
+        },
+      },
+      delete: {
+        tags: ['Membresías'],
+        operationId: 'liftServerMemberTimeout',
+        summary: 'Levantar el aislamiento temporal de un miembro',
+        description:
+          'Misma autoridad que para aislar (se permite levantárselo a un ADMINISTRATOR que recibió el rol después de que lo aislaran). Idempotente: responde 204 aunque no estuviera aislado o ya hubiera vencido. Los permisos vuelven en el acto. Solo registra member.timeout.updated (until null) si había un aislamiento vigente.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'membershipId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '204': { description: 'El miembro no queda aislado. Sin cuerpo.' },
+          '400': errorResponse('UUID inválido o intento sobre uno mismo'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse(
+            'Sin autoridad de moderación, jerarquía igual o superior, o servidor suspendido (detail "server is suspended")',
+          ),
+          '404': errorResponse('Servidor o Membership inexistente o ajena al servidor'),
+          '409': errorResponse('OWNER_CANNOT_BE_TIMED_OUT'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PUT, DELETE'] } } },
           },
           '500': errorResponse('Error interno; todos los cambios se revierten'),
         },
@@ -3536,6 +3676,13 @@ export const openapi = {
           membershipId: { type: 'string', format: 'uuid' },
           userId: { type: 'string', format: 'uuid' },
           joinedAt: { type: 'string', format: 'date-time' },
+          timedOutUntil: {
+            type: 'string',
+            format: 'date-time',
+            nullable: true,
+            description:
+              'Solo en GET /servers/{serverId}/members: fin del aislamiento temporal vigente, o null si no está aislado o ya venció.',
+          },
         },
       },
       MemberList: {
@@ -3790,6 +3937,90 @@ export const openapi = {
             type: 'string',
             nullable: true,
             description: 'Cursor opaco para solicitar la página siguiente; null al finalizar.',
+          },
+        },
+      },
+      SetMemberTimeout: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['durationSeconds'],
+        properties: {
+          durationSeconds: {
+            type: 'integer',
+            enum: [...MEMBER_TIMEOUT_DURATIONS_SECONDS],
+            description: '60 s, 5 min, 10 min, 1 h, 1 día o 1 semana. Otro valor devuelve 400.',
+          },
+          reason: {
+            type: 'string',
+            nullable: true,
+            maxLength: MAX_MEMBER_TIMEOUT_REASON_LENGTH,
+            description:
+              'Opcional; se recorta y una cadena vacía cuenta como null. No sale en eventos.',
+          },
+        },
+      },
+      MemberTimeout: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['userId', 'until'],
+        properties: {
+          userId: { type: 'string', format: 'uuid' },
+          until: { type: 'string', format: 'date-time', description: 'Fin del aislamiento (UTC).' },
+        },
+      },
+      MyMemberTimeout: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['timedOutUntil'],
+        properties: {
+          timedOutUntil: {
+            type: 'string',
+            format: 'date-time',
+            nullable: true,
+            description: 'Fin del aislamiento vigente (UTC), o null.',
+          },
+        },
+      },
+      MemberTimeoutUpdatedEvent: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['eventId', 'type', 'occurredAt', 'payload'],
+        description:
+          'Exchange discordia.servers, routing key member.timeout.updated. Al aislar, reemplazar o levantar (until null). Es un aviso: los consumidores vuelven a consultar los permisos.',
+        properties: {
+          eventId: { type: 'string', format: 'uuid' },
+          type: { type: 'string', enum: ['member.timeout.updated'] },
+          occurredAt: { type: 'string', format: 'date-time' },
+          payload: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['serverId', 'userId', 'until'],
+            properties: {
+              serverId: { type: 'string', format: 'uuid' },
+              userId: { type: 'string', format: 'uuid' },
+              until: { type: 'string', format: 'date-time', nullable: true },
+            },
+          },
+        },
+      },
+      MemberTimeoutExpiredEvent: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['eventId', 'type', 'occurredAt', 'payload'],
+        description:
+          'Exchange discordia.servers, routing key member.timeout.expired. Diferido: se publica cuando vence until (occurredAt = until). Puede llegar aunque el aislamiento se haya levantado o reemplazado: los consumidores vuelven a consultar los permisos.',
+        properties: {
+          eventId: { type: 'string', format: 'uuid' },
+          type: { type: 'string', enum: ['member.timeout.expired'] },
+          occurredAt: { type: 'string', format: 'date-time' },
+          payload: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['serverId', 'userId'],
+            properties: {
+              serverId: { type: 'string', format: 'uuid' },
+              userId: { type: 'string', format: 'uuid' },
+            },
           },
         },
       },

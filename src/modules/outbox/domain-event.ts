@@ -159,3 +159,34 @@ export type ReportResolvedPayload = {
 export type ReportResolvedEvent = DomainEvent<ReportResolvedPayload> & {
   type: 'report.resolved';
 };
+
+/**
+ * Aislamiento temporal de un miembro: se aplicó, se reemplazó (`until` nuevo) o
+ * se levantó (`until: null`). Es solo un aviso de que algo cambió: los
+ * consumidores (voice, notifications y clientes) vuelven a consultar el estado
+ * real (check-membership o la lista de miembros) en vez de confiar en `until`.
+ */
+export type MemberTimeoutUpdatedPayload = {
+  serverId: string;
+  userId: string;
+  until: string | null;
+};
+
+export type MemberTimeoutUpdatedEvent = DomainEvent<MemberTimeoutUpdatedPayload> & {
+  type: 'member.timeout.updated';
+};
+
+/**
+ * Evento diferido: se guarda en el outbox al aislar, con `nextRetryAt = until`, y
+ * el relay lo publica cuando vence (CA2). Puede llegar "viejo" (el aislamiento se
+ * levantó o se reemplazó por otro más largo): por eso no lleva `until` y los
+ * consumidores lo tratan solo como "volvé a consultar los permisos".
+ */
+export type MemberTimeoutExpiredPayload = {
+  serverId: string;
+  userId: string;
+};
+
+export type MemberTimeoutExpiredEvent = DomainEvent<MemberTimeoutExpiredPayload> & {
+  type: 'member.timeout.expired';
+};
