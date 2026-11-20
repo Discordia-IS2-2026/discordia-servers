@@ -13,6 +13,7 @@ test('check-membership never grants server defaults to a non-member', async () =
         findServer: async () => ({
           ownerId: 'owner',
           defaultPermissions: ['VIEW_CHANNEL', 'SEND_MESSAGES'],
+          blockedWords: ['spoiler'],
         }),
         findMembershipWithRoles: async () => null,
         findMemberTimeout: async () => null,
@@ -27,7 +28,13 @@ test('check-membership never grants server defaults to a non-member', async () =
       channelId: 'channel',
       userId: 'outsider',
     }),
-    { allowed: false, serverId: 'server', channelType: 'TEXT', permissions: [] },
+    {
+      allowed: false,
+      serverId: 'server',
+      channelType: 'TEXT',
+      permissions: [],
+      blockedWords: [],
+    },
   );
 });
 
@@ -52,7 +59,9 @@ test('check-membership loads the channel server and scoped member roles in one t
           findServer: async (id: string) => {
             calls.push('server');
             assert.equal(id, 'server');
-            return scenario === 'missing server' ? null : { ownerId: 'owner' };
+            return scenario === 'missing server'
+              ? null
+              : { ownerId: 'owner', blockedWords: ['spoiler'] };
           },
           findMembershipWithRoles: async (serverId: string, userId: string) => {
             calls.push('member roles');
@@ -96,6 +105,8 @@ test('check-membership loads the channel server and scoped member roles in one t
             : scenario === 'member'
               ? ['SEND_MESSAGES']
               : [],
+        // Solo quien ve el canal (VIEW_CHANNEL) recibe la lista de palabras prohibidas.
+        blockedWords: scenario === 'owner' ? ['spoiler'] : [],
       });
       assert.deepEqual(
         calls,

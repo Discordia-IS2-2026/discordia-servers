@@ -108,6 +108,7 @@ test('channel role permissions against PostgreSQL', async (t) => {
       channelType: channel.type,
       permissions,
       allowed: permissions.includes('VIEW_CHANNEL'),
+      blockedWords: [],
     });
   };
   const reset = async () => {

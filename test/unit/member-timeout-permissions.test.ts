@@ -46,6 +46,7 @@ const world = (time: ReturnType<typeof clock>) => {
           ownerId: OWNER,
           defaultPermissions: DEFAULTS,
           suspendedAt: null,
+          blockedWords: [],
         }),
         findMembershipWithRoles: async (_serverId: string, userId: string) =>
           memberRoles[userId] ? { roles: memberRoles[userId].map((role) => ({ role })) } : null,
@@ -139,6 +140,7 @@ test('check-membership drops SEND_MESSAGES while timed out and restores it at un
     allowed: true,
     serverId: SERVER,
     channelType: 'TEXT',
+    blockedWords: [],
     permissions: [...DEFAULTS].sort(),
   });
 
@@ -151,6 +153,7 @@ test('check-membership drops SEND_MESSAGES while timed out and restores it at un
     allowed: true,
     serverId: SERVER,
     channelType: 'TEXT',
+    blockedWords: [],
     permissions: ['CONNECT_VOICE', 'VIEW_CHANNEL'],
     timedOutUntil: until,
   });
@@ -166,6 +169,7 @@ test('check-membership drops SEND_MESSAGES while timed out and restores it at un
     allowed: true,
     serverId: SERVER,
     channelType: 'TEXT',
+    blockedWords: [],
     permissions: [...DEFAULTS].sort(),
   });
   const [restored] = await channels.list(SERVER, MEMBER);

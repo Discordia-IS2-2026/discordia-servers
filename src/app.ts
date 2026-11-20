@@ -27,6 +27,7 @@ import { PlatformMetricsController } from './modules/metrics/platform-metrics.co
 import { PlatformMetricsService } from './modules/metrics/platform-metrics.service.js';
 import { createReportsController, type ReportsDependencies } from './modules/reports/index.js';
 import { createRolesController } from './modules/roles/index.js';
+import { createWordFilterController } from './modules/word-filter/index.js';
 import { createMemberTimeoutsController } from './modules/timeouts/index.js';
 import { config } from './config/index.js';
 import { issueSubscription, type RevocationCheck } from './realtime/protocol.js';
@@ -60,6 +61,7 @@ export const createApp = (
   const rolesController = createRolesController(db);
   const bansController = createBansController(db, banDependencies);
   const reportsController = createReportsController(db, reportDependencies);
+  const wordFilterController = createWordFilterController(db);
   const staffController = createStaffController(
     db,
     createStaffAuthenticator(
@@ -339,6 +341,12 @@ export const createApp = (
       if (serverBansRoute) {
         if (req.method === 'GET') await bansController.list(req, res, serverBansRoute[1]);
         else await bansController.create(req, res, serverBansRoute[1]);
+        return;
+      }
+
+      const serverWordFilterRoute = /^\/servers\/([^/]+)\/word-filter\/?$/.exec(pathname);
+      if (serverWordFilterRoute) {
+        await wordFilterController.handle(req, res, serverWordFilterRoute[1]);
         return;
       }
 

@@ -83,6 +83,7 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/roles/{roleId}',
     '/servers/{serverId}/roles/{roleId}/members',
     '/servers/{serverId}/roles/{roleId}/permissions',
+    '/servers/{serverId}/word-filter',
     '/staff/servers',
     '/staff/servers/{serverId}',
     '/staff/servers/{serverId}/reactivate',
@@ -380,6 +381,7 @@ test('Swagger documentation is available without database access', async (t) => 
     'serverId',
     'channelType',
     'permissions',
+    'blockedWords',
   ]);
   assert.deepEqual(membershipSchema.properties.serverId, {
     type: 'string',

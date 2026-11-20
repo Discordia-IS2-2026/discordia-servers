@@ -325,6 +325,7 @@ export class ChannelsService {
           serverId: channel.serverId,
           channelType: channel.type,
           permissions: [],
+          blockedWords: [],
         };
       }
       const basePermissions = effectivePermissions({
@@ -358,6 +359,7 @@ export class ChannelsService {
         serverId: channel.serverId,
         channelType: channel.type,
         permissions,
+        blockedWords: permissions.includes(PERMISSION_VIEW_CHANNEL) ? server.blockedWords : [],
         ...(timedOutUntil ? { timedOutUntil: timedOutUntil.toISOString() } : {}),
       };
     });

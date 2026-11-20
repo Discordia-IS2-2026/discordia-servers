@@ -26,6 +26,7 @@ test('internal check-membership HTTP contract', async (t) => {
   let channelServerId = serverId;
   let type = 'TEXT';
   let rolePermissions: string[][] = [PERMS];
+  let blockedWords: string[] = ['spoiler'];
   const tx = {
     memberTimeout: { findUnique: async () => null },
     channelRolePermission: { findMany: async () => [] },
@@ -33,7 +34,10 @@ test('internal check-membership HTTP contract', async (t) => {
       findUnique: async () =>
         channelExists ? { id: channelId, serverId: channelServerId, type } : null,
     },
-    server: { findUnique: async () => (serverExists ? { id: channelServerId, ownerId } : null) },
+    server: {
+      findUnique: async () =>
+        serverExists ? { id: channelServerId, ownerId, blockedWords } : null,
+    },
     membership: {
       findUnique: async ({
         where,
@@ -87,6 +91,7 @@ test('internal check-membership HTTP contract', async (t) => {
       serverId: channelServerId,
       channelType: type,
       permissions,
+      blockedWords: allowed ? blockedWords : [],
     });
   };
 
@@ -145,9 +150,20 @@ test('internal check-membership HTTP contract', async (t) => {
         serverId,
         channelType: type,
         permissions: [],
+        blockedWords: [],
       });
     },
   );
+  await t.test('returns the server blocked words only to who can view the channel', async () => {
+    await expectAllowed(memberId, true);
+    await expectAllowed(outsiderId, false);
+    // Sin caché: la lista vigente sale en el siguiente check (CA2 del filtro).
+    blockedWords = ['spoiler', 'troll'];
+    await expectAllowed(memberId, true);
+    blockedWords = [];
+    await expectAllowed(memberId, true);
+    blockedWords = ['spoiler'];
+  });
   await t.test('returns the channel serverId with allowed true and allowed false', async () => {
     const allowedResponse = await request(memberId);
     assert.deepEqual(await allowedResponse.json(), {
@@ -155,6 +171,7 @@ test('internal check-membership HTTP contract', async (t) => {
       serverId,
       channelType: type,
       permissions: PERMS,
+      blockedWords,
     });
 
     const deniedResponse = await request(outsiderId);
@@ -164,6 +181,7 @@ test('internal check-membership HTTP contract', async (t) => {
       serverId,
       channelType: type,
       permissions: [],
+      blockedWords: [],
     });
 
     // Viene del canal consultado, no de la membresía del usuario.
@@ -174,6 +192,7 @@ test('internal check-membership HTTP contract', async (t) => {
       serverId: '66666666-6666-4666-8666-666666666666',
       channelType: type,
       permissions: [],
+      blockedWords: [],
     });
     channelServerId = serverId;
   });

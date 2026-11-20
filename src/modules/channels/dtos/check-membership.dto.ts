@@ -16,6 +16,11 @@ export interface CheckMembershipResponseDto {
   /* Permisos base + overrides de este canal; pueden existir sin VIEW_CHANNEL. */
   permissions: string[];
   /**
+   * Palabras prohibidas del servidor (`Server.blockedWords`). Messaging rechaza
+   * los mensajes que las contengan. `[]` si `allowed` es `false`.
+   */
+  blockedWords: string[];
+  /**
    * Fin del aislamiento temporal vigente (ISO 8601, UTC). Solo aparece mientras
    * está aislado (campo aditivo: ausente = no aislado). En ese caso `permissions`
    * ya viene sin SEND_MESSAGES/MENTION_*; voice lo usa para no dejarlo publicar audio.

@@ -770,6 +770,56 @@ Borrar el servidor borra sus reportes (`onDelete: Cascade`).
 
 ---
 
+### Palabras prohibidas de un servidor
+
+```http
+GET /servers/{serverId}/word-filter
+PUT /servers/{serverId}/word-filter
+Content-Type: application/json
+X-User-Id: <UUID del actor>
+
+{ "words": ["spoiler", "troll"] }
+```
+
+Filtro automático de mensajes: `Server.blockedWords` es la lista de palabras
+prohibidas del servidor. Messaging la recibe en check-membership
+(`blockedWords`, ver [Endpoint interno de membresía](#endpoint-interno-de-membresía))
+y rechaza con `422 blocked_words` los mensajes que contengan alguna.
+
+Los dos métodos responden `200 { serverId, words, canManage: true }` con
+`Cache-Control: private, no-store`. Quién modera lo decide
+`WordFilterPermissionChecker`; la implementación por defecto,
+`RoleWordFilterPermissionChecker`, autoriza al owner (aun sin Membership) y a los
+miembros con un rol que tenga alguno de `WORD_FILTER_MANAGE_PERMISSIONS` (hoy
+solo `ADMINISTRATOR`). Para sumar un permiso de moderación alcanza con agregarlo
+a esa lista. El resto, incluidos los miembros comunes, recibe `403` también en el
+`GET`: la lista no se les revela.
+
+`PUT` reemplaza la lista completa (`[]` apaga el filtro). Reglas del body:
+
+- Solo el campo `words`, un array de strings; no se aceptan campos desconocidos.
+- Cada palabra se guarda sin espacios externos, en minúsculas y en NFC.
+- Una palabra es **un único token de letras o números** (con tildes), de 1 a
+  `MAX_BLOCKED_WORD_LENGTH` (32) caracteres. Sin espacios, guiones ni signos:
+  messaging bloquea por palabra completa y una frase nunca coincidiría.
+- Se deduplica sin distinguir mayúsculas ni tildes ("camión" y "camion" son la
+  misma; queda la primera) conservando el orden de carga.
+- Hasta `MAX_BLOCKED_WORDS` (100) palabras después de deduplicar. La migración
+  agrega el CHECK `Server_blockedWords_max`, que lo exige también ante SQL directo.
+- Si alguna palabra es inválida no se guarda ninguna.
+
+Autorización, lectura y escritura ocurren en la misma transacción serializable.
+Guardar la misma lista responde `200` sin escribir. No se publican eventos ni se
+invalidan sesiones: check-membership lee la lista sin caché, así que el cambio se
+aplica a todo mensaje enviado después del commit (CA2).
+
+Errores Problem Details: UUID/body/palabra inválida o lista demasiado larga
+`400`, identidad ausente `401`, sin autoridad `403`
+(`only the server owner or an administrator can manage the blocked words`),
+servidor suspendido `403` (`server is suspended`), servidor inexistente `404`,
+método incorrecto `405` (`Allow: GET, PUT`), body demasiado grande `413`,
+content-type incorrecto `415`.
+
 ### Listar servidores de la plataforma (staff)
 
 ```http
@@ -1603,9 +1653,17 @@ Respuesta permitida:
   "allowed": true,
   "serverId": "11111111-1111-4111-8111-111111111111",
   "channelType": "VOICE",
-  "permissions": ["VIEW_CHANNEL", "SEND_MESSAGES", "CONNECT_VOICE"]
+  "permissions": ["VIEW_CHANNEL", "SEND_MESSAGES", "CONNECT_VOICE"],
+  "blockedWords": ["spoiler"]
 }
 ```
+
+`blockedWords` son las [palabras prohibidas](#palabras-prohibidas-de-un-servidor)
+del servidor del canal, tal como están guardadas. Viaja acá porque Messaging ya
+consulta este endpoint en cada envío: no hace falta otra llamada ni caché para
+que un cambio de la lista aplique al siguiente mensaje. Es `[]` cuando `allowed`
+es `false` (no miembro, sin `VIEW_CHANNEL` o servidor suspendido) y cuando el
+servidor no tiene palabras cargadas. Es un campo aditivo: Voice lo ignora.
 
 Devuelve permisos efectivos reales leyendo ownership, Membership, MembershipRole
 y Role.permissions, más ChannelRolePermission de los roles asignados para el
