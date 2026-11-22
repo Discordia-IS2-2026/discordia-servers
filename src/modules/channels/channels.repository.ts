@@ -10,6 +10,10 @@ interface ChannelGroup {
   categoryId: string | null;
 }
 
+const THREAD_RENAMES = {
+  threadRenames: { orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }] },
+};
+
 export class ChannelsTransactionRepository {
   constructor(private readonly tx: Prisma.TransactionClient) {}
 
@@ -163,7 +167,19 @@ export class ChannelsTransactionRepository {
         ...(includeArchived ? {} : { archived: false }),
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      include: THREAD_RENAMES,
     });
+  }
+
+  listThreadRenames(threadId: string) {
+    return this.tx.threadRename.findMany({
+      where: { threadId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  createThreadRename(input: { threadId: string; actorId: string; name: string }) {
+    return this.tx.threadRename.create({ data: input });
   }
 
   listThreadIds(parentChannelId: string) {
@@ -193,6 +209,7 @@ export class ChannelsTransactionRepository {
         ownerId: input.ownerId,
         sourceMessageId: input.sourceMessageId,
       },
+      include: THREAD_RENAMES,
     });
   }
 
@@ -200,7 +217,11 @@ export class ChannelsTransactionRepository {
     threadId: string,
     input: { name?: string; archived?: boolean; archivedAt?: Date | null },
   ) {
-    return this.tx.channel.update({ where: { id: threadId }, data: input });
+    return this.tx.channel.update({
+      where: { id: threadId },
+      data: input,
+      include: THREAD_RENAMES,
+    });
   }
 
   delete(channelId: string) {

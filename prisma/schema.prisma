@@ -277,6 +277,7 @@ model Channel {
   category        Category?               @relation(fields: [categoryId], references: [id])
   parentChannel   Channel?                @relation("ChannelThreads", fields: [parentChannelId], references: [id], onDelete: Cascade)
   threads         Channel[]               @relation("ChannelThreads")
+  threadRenames   ThreadRename[]
   rolePermissions ChannelRolePermission[]
 
   @@unique([id, serverId]) // Legacy, retained because of compatibility with the old schema
@@ -285,6 +286,20 @@ model Channel {
   // toda la tabla y en Serializable bloquea toda la tabla para otros servidores.
   @@index([serverId])
   @@index([parentChannelId, archived])
+}
+
+// Historial de renombres de un hilo: los clientes lo muestran como avisos del
+// sistema dentro del hilo ("X cambió el nombre del hilo: Y"), igual que Discord.
+model ThreadRename {
+  id        String   @id @default(uuid())
+  threadId  String
+  actorId   String
+  name      String
+  createdAt DateTime @default(now())
+
+  thread Channel @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@index([threadId, createdAt])
 }
 
 model ChannelRolePermission {

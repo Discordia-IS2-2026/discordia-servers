@@ -596,7 +596,7 @@ export class ChannelsService {
       const permissions = this.permissionsFromContext(context, thread);
       if (!permissions.includes(PERMISSION_VIEW_CHANNEL))
         throw new ForbiddenError('only members who can view the channel can view its threads');
-      return toThreadResponse(thread, permissions);
+      return toThreadResponse(thread, permissions, await repository.listThreadRenames(thread.id));
     });
   }
 
@@ -606,7 +606,7 @@ export class ChannelsService {
     userId: string,
     input: CreateThreadInput,
   ): Promise<ThreadResponseDto> {
-    return this.repository.transaction(async (repository) => {
+    return this.repository.transaction(async (repository, outbox) => {
       const parent = await this.requireTextChannel(repository, serverId, parentChannelId);
       const { context } = await this.threadPermissionContext(
         repository,
@@ -626,6 +626,9 @@ export class ChannelsService {
         ownerId: userId,
         sourceMessageId: input.sourceMessageId,
       });
+      // Los clientes del servidor recargan los hilos y muestran el aviso
+      // "X inició un hilo" en el canal padre.
+      await outbox.append([serverOrderUpdatedEvent(serverId)]);
       return toThreadResponse(thread, this.permissionsFromContext(context, thread));
     });
   }
@@ -636,13 +639,16 @@ export class ChannelsService {
     userId: string,
     input: UpdateThreadInput,
   ): Promise<ThreadResponseDto> {
-    return this.repository.transaction(async (repository) => {
+    return this.repository.transaction(async (repository, outbox) => {
       const thread = await this.requireThread(repository, serverId, threadId);
       const server = await repository.findServer(serverId);
       if (!server) throw new NotFoundError('server not found');
       if (thread.ownerId !== userId)
         await this.requireChannelAdministration(repository, serverId, userId);
       assertServerNotSuspended(server);
+      // Cada cambio de nombre queda como aviso del sistema dentro del hilo.
+      if (input.name !== undefined && input.name !== thread.name)
+        await repository.createThreadRename({ threadId, actorId: userId, name: input.name });
       const archivedAt =
         input.archived === undefined
           ? undefined
@@ -653,6 +659,7 @@ export class ChannelsService {
         ...input,
         ...(archivedAt !== undefined ? { archivedAt } : {}),
       });
+      await outbox.append([serverOrderUpdatedEvent(serverId)]);
       const { context } = await this.threadPermissionContext(
         repository,
         serverId,

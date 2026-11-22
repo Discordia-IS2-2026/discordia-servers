@@ -58,6 +58,8 @@ const repositoryFor = (
           listThreads: async () => [thread],
           createThread: async () => thread,
           updateThread: async () => thread,
+          listThreadRenames: async () => [],
+          createThreadRename: async () => undefined,
           delete: async () => undefined,
           ...overrides,
         },
@@ -195,4 +197,83 @@ test('deleteThread removes the thread and publishes channel.deleted', async () =
   assert.equal(deleted, 'thread');
   assert.equal(outbox.events.length, 1);
   assert.match(JSON.stringify(outbox.events[0]), /channel\.deleted/);
+});
+
+test('createThread notifies the server clients so they show the new thread', async () => {
+  const outbox = { events: [] as unknown[] };
+  const repository = repositoryFor({}, outbox);
+
+  await new ChannelsService(repository).createThread('server', 'parent', 'owner', {
+    name: 'Plan de lanzamiento',
+    sourceMessageId: null,
+  });
+
+  assert.equal(outbox.events.length, 1);
+  assert.match(JSON.stringify(outbox.events[0]), /server\.order\.updated/);
+});
+
+test('renaming a thread records who changed the name and returns the history', async () => {
+  const outbox = { events: [] as unknown[] };
+  const renames: unknown[] = [];
+  const renamedAt = new Date('2026-11-03T00:00:00.000Z');
+  const repository = repositoryFor(
+    {
+      createThreadRename: async (input: unknown) => {
+        renames.push(input);
+      },
+      updateThread: async (_threadId: string, input: { name?: string }) => ({
+        ...thread,
+        ...input,
+        threadRenames: [
+          {
+            id: 'rename',
+            threadId: 'thread',
+            actorId: 'owner',
+            name: 'Lanzamiento',
+            createdAt: renamedAt,
+          },
+        ],
+      }),
+    },
+    outbox,
+  );
+
+  const result = await new ChannelsService(repository).updateThread('server', 'thread', 'owner', {
+    name: 'Lanzamiento',
+  });
+
+  assert.deepEqual(renames, [{ threadId: 'thread', actorId: 'owner', name: 'Lanzamiento' }]);
+  assert.equal(result.name, 'Lanzamiento');
+  assert.deepEqual(result.renames, [
+    { id: 'rename', actorId: 'owner', name: 'Lanzamiento', createdAt: renamedAt.toISOString() },
+  ]);
+  assert.equal(outbox.events.length, 1);
+});
+
+test('keeping the same name does not record a rename', async () => {
+  const renames: unknown[] = [];
+  const repository = repositoryFor({
+    createThreadRename: async (input: unknown) => {
+      renames.push(input);
+    },
+  });
+
+  await new ChannelsService(repository).updateThread('server', 'thread', 'owner', {
+    name: thread.name,
+  });
+
+  assert.deepEqual(renames, []);
+});
+
+test('only the thread owner or an administrator can rename a thread', async () => {
+  const repository = repositoryFor({
+    findMembershipWithRoles: async () => ({
+      roles: [{ role: { id: 'role', permissions: ['VIEW_CHANNEL', 'SEND_MESSAGES'] } }],
+    }),
+  });
+
+  await assert.rejects(
+    new ChannelsService(repository).updateThread('server', 'thread', 'member', { name: 'Otro' }),
+    { name: 'ForbiddenError' },
+  );
 });

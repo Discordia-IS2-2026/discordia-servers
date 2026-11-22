@@ -133,9 +133,15 @@ Cada hilo guarda `parentChannelId`, `ownerId`, `archived`, `archivedAt` y el
 - `PATCH /servers/{serverId}/threads/{threadId}` permite `{ "name" }` y
   `{ "archived": true|false }`. Solo el owner del hilo o un miembro con
   ADMINISTRATOR por rol asignado. Archivar registra `archivedAt`; desarchivar
-  lo limpia.
+  lo limpia. Cambiar el nombre agrega una entrada a `renames`
+  (`{ id, actorId, name, createdAt }`), que los clientes muestran como aviso del
+  sistema dentro del hilo.
 - `DELETE /servers/{serverId}/threads/{threadId}` devuelve `204`, emite
   `channel.deleted` para el hilo y elimina el registro en cascada.
+
+Crear, editar y eliminar un hilo publica `server.order.updated` a los clientes
+del servidor: recargan los hilos del canal y muestran el aviso "X inició un
+hilo" en el canal padre.
 
 Los permisos se heredan del canal padre (defaults, roles y overrides). En un
 hilo archivado `SEND_MESSAGES` solo se concede al owner del hilo o a un

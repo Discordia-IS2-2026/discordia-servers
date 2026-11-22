@@ -2621,7 +2621,7 @@ export const openapi = {
         operationId: 'updateThread',
         summary: 'Renombrar o archivar un hilo',
         description:
-          'El owner del hilo o un miembro con ADMINISTRATOR por rol asignado puede editarlo. Al archivar se registra archivedAt; desarchivar lo limpia. Un hilo archivado queda de solo lectura salvo para su owner o un administrador. Los campos omitidos se conservan.',
+          'El owner del hilo o un miembro con ADMINISTRATOR por rol asignado puede editarlo. Al archivar se registra archivedAt; desarchivar lo limpia. Un hilo archivado queda de solo lectura salvo para su owner o un administrador. Cambiar el nombre registra una entrada en renames. Crear y editar un hilo publica server.order.updated para que los clientes recarguen sus hilos. Los campos omitidos se conservan.',
         security: [{ MockUserId: [] }],
         requestBody: {
           required: true,
@@ -3817,6 +3817,7 @@ export const openapi = {
           'archivedAt',
           'sourceMessageId',
           'effectivePermissions',
+          'renames',
         ],
         properties: {
           id: { type: 'string', format: 'uuid' },
@@ -3836,6 +3837,22 @@ export const openapi = {
           archived: { type: 'boolean' },
           archivedAt: { type: 'string', format: 'date-time', nullable: true },
           sourceMessageId: { type: 'string', format: 'uuid', nullable: true },
+          renames: {
+            type: 'array',
+            description:
+              'Cambios de nombre en orden cronológico. Los clientes los muestran como avisos del sistema dentro del hilo.',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['id', 'actorId', 'name', 'createdAt'],
+              properties: {
+                id: { type: 'string', format: 'uuid' },
+                actorId: { type: 'string', format: 'uuid' },
+                name: { type: 'string' },
+                createdAt: { type: 'string', format: 'date-time' },
+              },
+            },
+          },
           effectivePermissions: {
             type: 'array',
             uniqueItems: true,

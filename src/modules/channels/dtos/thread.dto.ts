@@ -1,4 +1,4 @@
-import type { Channel } from '../../../generated/prisma/client.js';
+import type { Channel, ThreadRename } from '../../../generated/prisma/client.js';
 import { BadRequestError } from '../../../http/errors.js';
 import { isUuid } from '../../../http/identity.js';
 import type { ChannelResponseDto } from './channel-response.dto.js';
@@ -40,11 +40,21 @@ export interface ThreadResponseDto extends ChannelResponseDto {
   archivedAt: string | null;
   sourceMessageId: string | null;
   effectivePermissions: string[];
+  /** Renombres en orden cronológico, para los avisos del sistema dentro del hilo. */
+  renames: ThreadRenameResponseDto[];
+}
+
+export interface ThreadRenameResponseDto {
+  id: string;
+  actorId: string;
+  name: string;
+  createdAt: string;
 }
 
 export const toThreadResponse = (
-  thread: Channel,
+  thread: Channel & { threadRenames?: ThreadRename[] },
   effectivePermissions: string[],
+  renames: ThreadRename[] = thread.threadRenames ?? [],
 ): ThreadResponseDto => {
   if (!thread.parentChannelId || !thread.ownerId) {
     throw new Error('thread metadata is incomplete');
@@ -57,5 +67,11 @@ export const toThreadResponse = (
     archivedAt: thread.archivedAt?.toISOString() ?? null,
     sourceMessageId: thread.sourceMessageId,
     effectivePermissions,
+    renames: renames.map((rename) => ({
+      id: rename.id,
+      actorId: rename.actorId,
+      name: rename.name,
+      createdAt: rename.createdAt.toISOString(),
+    })),
   };
 };
