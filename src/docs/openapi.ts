@@ -2541,7 +2541,7 @@ export const openapi = {
         operationId: 'createChannelThread',
         summary: 'Crear un hilo en un canal de texto',
         description:
-          'Requiere VIEW_CHANNEL y SEND_MESSAGES efectivos sobre el canal padre. El creador queda como owner. sourceMessageId es opcional y permite vincular el hilo al mensaje del que nace; messaging no se modifica porque los mensajes usan el UUID del hilo como canal. El nombre se recorta y admite entre 1 y 100 caracteres.',
+          'Requiere VIEW_CHANNEL y SEND_MESSAGES efectivos sobre el canal padre. El creador queda como owner. sourceMessageId es opcional y permite vincular el hilo al mensaje del que nace, sea de quien sea (no hace falta ser su autor); messaging no se modifica porque los mensajes usan el UUID del hilo como canal. El nombre se recorta y admite entre 1 y 100 caracteres.',
         security: [{ MockUserId: [] }],
         parameters: ['serverId', 'channelId'].map((name) => ({
           name,
@@ -2621,7 +2621,7 @@ export const openapi = {
         operationId: 'updateThread',
         summary: 'Renombrar o archivar un hilo',
         description:
-          'El owner del hilo o un miembro con ADMINISTRATOR por rol asignado puede editarlo. Al archivar se registra archivedAt; desarchivar lo limpia. Un hilo archivado queda de solo lectura salvo para su owner o un administrador. Cambiar el nombre registra una entrada en renames. Crear y editar un hilo publica server.order.updated para que los clientes recarguen sus hilos. Los campos omitidos se conservan.',
+          'Solo el owner del hilo (quien lo inició) puede renombrarlo o archivarlo; el owner del servidor y ADMINISTRATOR reciben 403. Al archivar se registra archivedAt; desarchivar lo limpia. Un hilo archivado queda de solo lectura salvo para su owner o un administrador. Cambiar el nombre registra una entrada en renames. Crear y editar un hilo publica server.order.updated para que los clientes recarguen sus hilos. Los campos omitidos se conservan.',
         security: [{ MockUserId: [] }],
         requestBody: {
           required: true,

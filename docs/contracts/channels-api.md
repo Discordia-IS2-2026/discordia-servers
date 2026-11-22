@@ -131,8 +131,9 @@ Cada hilo guarda `parentChannelId`, `ownerId`, `archived`, `archivedAt` y el
 - `GET /servers/{serverId}/threads/{threadId}` devuelve el hilo con
   `effectivePermissions`.
 - `PATCH /servers/{serverId}/threads/{threadId}` permite `{ "name" }` y
-  `{ "archived": true|false }`. Solo el owner del hilo o un miembro con
-  ADMINISTRATOR por rol asignado. Archivar registra `archivedAt`; desarchivar
+  `{ "archived": true|false }`. Solo el owner del hilo (quien lo inició, desde
+  cualquier mensaje del canal); ni el owner del servidor ni un ADMINISTRATOR
+  pueden renombrarlo o archivarlo por él (`403`). Archivar registra `archivedAt`; desarchivar
   lo limpia. Cambiar el nombre agrega una entrada a `renames`
   (`{ id, actorId, name, createdAt }`), que los clientes muestran como aviso del
   sistema dentro del hilo.
