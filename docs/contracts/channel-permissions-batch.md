@@ -11,7 +11,13 @@ comienzan en `0`. El GET y el batch devuelven `Cache-Control: private, no-store`
   "channelId": "11111111-1111-4111-8111-111111111111",
   "channelType": "TEXT",
   "version": 5,
-  "availablePermissions": ["VIEW_CHANNEL", "SEND_MESSAGES", "MENTION_ROLES", "MENTION_EVERYONE"],
+  "availablePermissions": [
+    "VIEW_CHANNEL",
+    "SEND_MESSAGES",
+    "MENTION_ROLES",
+    "MENTION_EVERYONE",
+    "PIN_MESSAGES"
+  ],
   "data": [
     {
       "channelId": "11111111-1111-4111-8111-111111111111",
@@ -63,7 +69,7 @@ La lectura del snapshot y las escrituras ocurren en la misma transacción.
 - Cada cambio es un reemplazo completo de ambos arrays o `reset: true`.
 - No se mezclan reset y arrays; no se permiten campos desconocidos.
 - Se aplican catálogo, normalización de duplicados, disjunción y ámbitos actuales:
-  TEXT admite VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE;
+  TEXT admite VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE, PIN_MESSAGES;
   VOICE admite VIEW_CHANNEL, CONNECT_VOICE. Sin conversión de requests.
 - Owner o Membership real con ADMINISTRATOR por roles asignados. MANAGE_ROLES,
   defaults y overrides no conceden esta autoridad. Sin límites jerárquicos nuevos.

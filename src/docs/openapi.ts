@@ -198,7 +198,7 @@ export const openapi = {
         operationId: 'putChannelRolePermissions',
         summary: 'Reemplazar override de rol en un canal',
         description:
-          'Owner o miembro real con ADMINISTRATOR por rol asignado. TEXT admite VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES y MENTION_EVERYONE; VOICE admite VIEW_CHANNEL y CONNECT_VOICE. ADMINISTRATOR nunca es un override. Requests incompatibles devuelven 400, sin conversión. Reemplaza ambos arrays, acepta vacío, normaliza duplicados y rechaza intersección. Para cada permiso gana la primera regla explícita del rol de mayor position; INHERIT continúa con roles inferiores. Owner/ADMINISTRATOR por rol hacen bypass.',
+          'Owner o miembro real con ADMINISTRATOR por rol asignado. TEXT admite VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE y PIN_MESSAGES; VOICE admite VIEW_CHANNEL y CONNECT_VOICE. ADMINISTRATOR nunca es un override. Requests incompatibles devuelven 400, sin conversión. Reemplaza ambos arrays, acepta vacío, normaliza duplicados y rechaza intersección. Para cada permiso gana la primera regla explícita del rol de mayor position; INHERIT continúa con roles inferiores. Owner/ADMINISTRATOR por rol hacen bypass.',
         security: [{ MockUserId: [] }],
         requestBody: {
           required: true,
@@ -1315,7 +1315,7 @@ export const openapi = {
                       type: 'array',
                       items: { type: 'string', enum: [...VALID_PERMISSIONS] },
                       description:
-                        'Base de defaults y roles; para cada permiso prevalece el override explícito de mayor jerarquía. Owner o ADMINISTRATOR por rol recibe todo el catálogo. Puede ser no vacío con allowed=false. Con un aislamiento vigente no trae SEND_MESSAGES, MENTION_ROLES ni MENTION_EVERYONE.',
+                        'Base de defaults y roles; para cada permiso prevalece el override explícito de mayor jerarquía. Owner o ADMINISTRATOR por rol recibe todo el catálogo. Puede ser no vacío con allowed=false. Con un aislamiento vigente no trae SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE ni PIN_MESSAGES.',
                     },
                     timedOutUntil: {
                       type: 'string',
@@ -1834,7 +1834,7 @@ export const openapi = {
         operationId: 'timeOutServerMember',
         summary: 'Aislar temporalmente a un miembro',
         description:
-          'Owner o miembro con un rol ADMINISTRATOR (misma política que kick y ban). El administrador solo puede aislar miembros de jerarquía estrictamente inferior. No permite aislarse, aislar al owner ni aislar a un miembro con ADMINISTRATOR. Mientras dure, check-membership y el listado de canales quitan SEND_MESSAGES, MENTION_ROLES y MENTION_EVERYONE y check-membership agrega timedOutUntil (voice no deja publicar audio). Volver a aislar reemplaza until (upsert). El aislamiento va por usuario: irse y volver al servidor no lo levanta. Registra member.timeout.updated y un member.timeout.expired diferido hasta until, todo en una transacción Serializable.',
+          'Owner o miembro con un rol ADMINISTRATOR (misma política que kick y ban). El administrador solo puede aislar miembros de jerarquía estrictamente inferior. No permite aislarse, aislar al owner ni aislar a un miembro con ADMINISTRATOR. Mientras dure, check-membership y el listado de canales quitan SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE y PIN_MESSAGES y check-membership agrega timedOutUntil (voice no deja publicar audio). Volver a aislar reemplaza until (upsert). El aislamiento va por usuario: irse y volver al servidor no lo levanta. Registra member.timeout.updated y un member.timeout.expired diferido hasta until, todo en una transacción Serializable.',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -2541,7 +2541,7 @@ export const openapi = {
         operationId: 'createChannelThread',
         summary: 'Crear un hilo en un canal de texto',
         description:
-          'Requiere VIEW_CHANNEL y SEND_MESSAGES efectivos sobre el canal padre. El creador queda como owner. sourceMessageId es opcional y permite vincular el hilo al mensaje del que nace; messaging no se modifica porque los mensajes usan el UUID del hilo como canal. El nombre se recorta y admite entre 1 y 100 caracteres.',
+          'Requiere VIEW_CHANNEL y SEND_MESSAGES efectivos sobre el canal padre. El creador queda como owner. sourceMessageId es opcional y permite vincular el hilo al mensaje del que nace, sea de quien sea (no hace falta ser su autor); messaging no se modifica porque los mensajes usan el UUID del hilo como canal. El nombre se recorta y admite entre 1 y 100 caracteres.',
         security: [{ MockUserId: [] }],
         parameters: ['serverId', 'channelId'].map((name) => ({
           name,
@@ -2621,7 +2621,7 @@ export const openapi = {
         operationId: 'updateThread',
         summary: 'Renombrar o archivar un hilo',
         description:
-          'El owner del hilo o un miembro con ADMINISTRATOR por rol asignado puede editarlo. Al archivar se registra archivedAt; desarchivar lo limpia. Un hilo archivado queda de solo lectura salvo para su owner o un administrador. Cambiar el nombre registra una entrada en renames. Crear y editar un hilo publica server.order.updated para que los clientes recarguen sus hilos. Los campos omitidos se conservan.',
+          'Solo el owner del hilo (quien lo inició) puede renombrarlo o archivarlo; el owner del servidor y ADMINISTRATOR reciben 403. Al archivar se registra archivedAt; desarchivar lo limpia. Un hilo archivado queda de solo lectura salvo para su owner o un administrador. Cambiar el nombre registra una entrada en renames. Crear y editar un hilo publica server.order.updated para que los clientes recarguen sus hilos. Los campos omitidos se conservan.',
         security: [{ MockUserId: [] }],
         requestBody: {
           required: true,
@@ -3125,7 +3125,7 @@ export const openapi = {
         additionalProperties: false,
         required: ['allow', 'deny'],
         description:
-          'TEXT: VIEW_CHANNEL/SEND_MESSAGES/MENTION_ROLES/MENTION_EVERYONE. VOICE: VIEW_CHANNEL/CONNECT_VOICE. ADMINISTRATOR prohibido. Sin intersección; duplicados normalizados. Incompatibles: 400 sin conversión histórica.',
+          'TEXT: VIEW_CHANNEL/SEND_MESSAGES/MENTION_ROLES/MENTION_EVERYONE/PIN_MESSAGES. VOICE: VIEW_CHANNEL/CONNECT_VOICE. ADMINISTRATOR prohibido. Sin intersección; duplicados normalizados. Incompatibles: 400 sin conversión histórica.',
         properties: {
           allow: { type: 'array', items: { type: 'string', enum: configurableChannelPermissions } },
           deny: { type: 'array', items: { type: 'string', enum: configurableChannelPermissions } },

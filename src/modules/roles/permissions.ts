@@ -6,6 +6,7 @@ export const PERMISSION_SEND_MESSAGES = 'SEND_MESSAGES';
 export const PERMISSION_CONNECT_VOICE = 'CONNECT_VOICE';
 export const PERMISSION_MENTION_ROLES = 'MENTION_ROLES';
 export const PERMISSION_MENTION_EVERYONE = 'MENTION_EVERYONE';
+export const PERMISSION_PIN_MESSAGES = 'PIN_MESSAGES';
 
 export const VALID_PERMISSIONS = Object.freeze([
   PERMISSION_ADMINISTRATOR,
@@ -16,6 +17,7 @@ export const VALID_PERMISSIONS = Object.freeze([
   PERMISSION_CONNECT_VOICE,
   PERMISSION_MENTION_ROLES,
   PERMISSION_MENTION_EVERYONE,
+  PERMISSION_PIN_MESSAGES,
 ] as const);
 
 export type Permission = (typeof VALID_PERMISSIONS)[number];
@@ -24,7 +26,8 @@ export const ALL_PERMISSIONS: readonly Permission[] = Object.freeze([...VALID_PE
 
 // `MENTION_EVERYONE` no viene por defecto: mencionar a todo el servidor es una
 // capacidad sensible que el owner/ADMINISTRATOR concede desde los defaults o
-// asignándola a un rol.
+// asignándola a un rol. `PIN_MESSAGES` (fijar y desfijar mensajes, como en
+// Discord) tampoco: es una capacidad de moderación.
 export const DEFAULT_MEMBER_PERMISSIONS: readonly Permission[] = Object.freeze([
   PERMISSION_VIEW_CHANNEL,
   PERMISSION_SEND_MESSAGES,
@@ -53,6 +56,7 @@ const CHANNEL_PERMISSIONS = Object.freeze({
     PERMISSION_SEND_MESSAGES,
     PERMISSION_MENTION_ROLES,
     PERMISSION_MENTION_EVERYONE,
+    PERMISSION_PIN_MESSAGES,
   ] as const),
   VOICE: Object.freeze([PERMISSION_VIEW_CHANNEL, PERMISSION_CONNECT_VOICE] as const),
 });

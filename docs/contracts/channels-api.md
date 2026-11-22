@@ -89,7 +89,7 @@ GET/PUT/DELETE `/servers/{serverId}/channels/{channelId}/permissions/roles/{role
 permiten consultar, reemplazar y resetear esos overrides con autoridad owner o
 ADMINISTRATOR base. El PUT recibe `{ allow: [...], deny: [...] }`, con arrays
 del catálogo, sin intersección y duplicados normalizados. Ausencia es INHERIT;
-TEXT admite VIEW_CHANNEL/SEND_MESSAGES/MENTION_ROLES/MENTION_EVERYONE; VOICE
+TEXT admite VIEW_CHANNEL/SEND_MESSAGES/MENTION_ROLES/MENTION_EVERYONE/PIN_MESSAGES; VOICE
 admite VIEW_CHANNEL/CONNECT_VOICE. ADMINISTRATOR se rechaza en todos los
 overrides y en Server.defaultPermissions. Incompatibles nuevos: 400 Problem
 Details, sin conversión. Role.permissions conserva todo el catálogo.
@@ -131,8 +131,9 @@ Cada hilo guarda `parentChannelId`, `ownerId`, `archived`, `archivedAt` y el
 - `GET /servers/{serverId}/threads/{threadId}` devuelve el hilo con
   `effectivePermissions`.
 - `PATCH /servers/{serverId}/threads/{threadId}` permite `{ "name" }` y
-  `{ "archived": true|false }`. Solo el owner del hilo o un miembro con
-  ADMINISTRATOR por rol asignado. Archivar registra `archivedAt`; desarchivar
+  `{ "archived": true|false }`. Solo el owner del hilo (quien lo inició, desde
+  cualquier mensaje del canal); ni el owner del servidor ni un ADMINISTRATOR
+  pueden renombrarlo o archivarlo por él (`403`). Archivar registra `archivedAt`; desarchivar
   lo limpia. Cambiar el nombre agrega una entrada a `renames`
   (`{ id, actorId, name, createdAt }`), que los clientes muestran como aviso del
   sistema dentro del hilo.

@@ -643,8 +643,10 @@ export class ChannelsService {
       const thread = await this.requireThread(repository, serverId, threadId);
       const server = await repository.findServer(serverId);
       if (!server) throw new NotFoundError('server not found');
+      // Renombrar y archivar (o desarchivar) es solo de quien inició el hilo:
+      // ni el owner del servidor ni un ADMINISTRATOR pueden hacerlo por él.
       if (thread.ownerId !== userId)
-        await this.requireChannelAdministration(repository, serverId, userId);
+        throw new ForbiddenError('only the member who started the thread can rename or archive it');
       assertServerNotSuspended(server);
       // Cada cambio de nombre queda como aviso del sistema dentro del hilo.
       if (input.name !== undefined && input.name !== thread.name)

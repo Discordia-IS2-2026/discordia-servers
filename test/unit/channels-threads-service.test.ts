@@ -265,7 +265,7 @@ test('keeping the same name does not record a rename', async () => {
   assert.deepEqual(renames, []);
 });
 
-test('only the thread owner or an administrator can rename a thread', async () => {
+test('only the thread owner can rename a thread', async () => {
   const repository = repositoryFor({
     findMembershipWithRoles: async () => ({
       roles: [{ role: { id: 'role', permissions: ['VIEW_CHANNEL', 'SEND_MESSAGES'] } }],
@@ -276,4 +276,45 @@ test('only the thread owner or an administrator can rename a thread', async () =
     new ChannelsService(repository).updateThread('server', 'thread', 'member', { name: 'Otro' }),
     { name: 'ForbiddenError' },
   );
+});
+
+test('neither the server owner nor an administrator can rename or archive a thread they did not start', async () => {
+  const started = { ...thread, ownerId: 'creator' };
+  let updated = false;
+  const repository = repositoryFor({
+    findChannel: async (id: string) => (id === 'parent' ? parent : started),
+    findMembershipWithRoles: async () => ({
+      roles: [{ role: { id: 'role', permissions: ['ADMINISTRATOR'] } }],
+    }),
+    updateThread: async () => {
+      updated = true;
+      return started;
+    },
+  });
+  const service = new ChannelsService(repository);
+
+  for (const actor of ['owner', 'admin'])
+    for (const input of [{ name: 'Otro' }, { archived: true }])
+      await assert.rejects(service.updateThread('server', 'thread', actor, input), {
+        name: 'ForbiddenError',
+      });
+  assert.equal(updated, false);
+});
+
+test('the member who started a thread can rename and archive it', async () => {
+  const started = { ...thread, ownerId: 'creator' };
+  const repository = repositoryFor({
+    findChannel: async (id: string) => (id === 'parent' ? parent : started),
+    findMembershipWithRoles: async () => ({
+      roles: [{ role: { id: 'role', permissions: ['VIEW_CHANNEL', 'SEND_MESSAGES'] } }],
+    }),
+    updateThread: async (_threadId: string, input: object) => ({ ...started, ...input }),
+  });
+  const service = new ChannelsService(repository);
+
+  const renamed = await service.updateThread('server', 'thread', 'creator', { name: 'Nuevo' });
+  const archived = await service.updateThread('server', 'thread', 'creator', { archived: true });
+
+  assert.equal(renamed.name, 'Nuevo');
+  assert.equal(archived.archived, true);
 });

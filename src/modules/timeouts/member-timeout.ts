@@ -1,6 +1,7 @@
 import {
   PERMISSION_MENTION_EVERYONE,
   PERMISSION_MENTION_ROLES,
+  PERMISSION_PIN_MESSAGES,
   PERMISSION_SEND_MESSAGES,
 } from '../roles/permissions.js';
 
@@ -18,6 +19,7 @@ export const MAX_MEMBER_TIMEOUT_REASON_LENGTH = 512;
  *   editar y reaccionar: el catálogo no tiene un permiso propio de reacciones).
  * - `MENTION_ROLES` / `MENTION_EVERYONE`: solo sirven al enviar; se quitan para
  *   que la respuesta no sugiera capacidades que no puede usar.
+ * - `PIN_MESSAGES`: fijar o desfijar cambia el canal para todos, igual que escribir.
  *
  * Voz: el catálogo no tiene un permiso de "hablar" (solo `CONNECT_VOICE`, que se
  * conserva: puede entrar como oyente). Voice decide si deja publicar audio con
@@ -27,6 +29,7 @@ export const MEMBER_TIMEOUT_REVOKED_PERMISSIONS: readonly string[] = Object.free
   PERMISSION_SEND_MESSAGES,
   PERMISSION_MENTION_ROLES,
   PERMISSION_MENTION_EVERYONE,
+  PERMISSION_PIN_MESSAGES,
 ]);
 
 export const isMemberTimeoutDuration = (value: unknown): value is number =>
