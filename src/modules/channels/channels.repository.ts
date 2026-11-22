@@ -93,7 +93,7 @@ export class ChannelsTransactionRepository {
     roleId: string,
     serverId: string,
     input: { allow: string[]; deny: string[] },
-    channelType: 'TEXT' | 'VOICE',
+    channelType: 'TEXT' | 'VOICE' | 'THREAD',
   ) {
     return this.tx.channelRolePermission.upsert({
       where: { channelId_roleId: { channelId, roleId } },
@@ -145,13 +145,62 @@ export class ChannelsTransactionRepository {
 
   list(serverId: string) {
     return this.tx.channel.findMany({
-      where: { serverId },
+      // Los hilos no forman parte de la navegación normal del servidor.
+      where: { serverId, parentChannelId: null },
       orderBy: [
         { categoryId: { sort: 'asc', nulls: 'first' } },
         { position: 'asc' },
         { id: 'asc' },
       ],
     });
+  }
+
+  listThreads(serverId: string, parentChannelId: string, includeArchived: boolean) {
+    return this.tx.channel.findMany({
+      where: {
+        serverId,
+        parentChannelId,
+        ...(includeArchived ? {} : { archived: false }),
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+    });
+  }
+
+  listThreadIds(parentChannelId: string) {
+    return this.tx.channel.findMany({
+      where: { parentChannelId },
+      select: { id: true, createdAt: true },
+    });
+  }
+
+  createThread(
+    serverId: string,
+    input: {
+      name: string;
+      parentChannelId: string;
+      ownerId: string;
+      sourceMessageId: string | null;
+    },
+  ) {
+    return this.tx.channel.create({
+      data: {
+        serverId,
+        name: input.name,
+        type: 'THREAD',
+        categoryId: null,
+        position: 0,
+        parentChannelId: input.parentChannelId,
+        ownerId: input.ownerId,
+        sourceMessageId: input.sourceMessageId,
+      },
+    });
+  }
+
+  updateThread(
+    threadId: string,
+    input: { name?: string; archived?: boolean; archivedAt?: Date | null },
+  ) {
+    return this.tx.channel.update({ where: { id: threadId }, data: input });
   }
 
   delete(channelId: string) {

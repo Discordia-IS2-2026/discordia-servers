@@ -57,11 +57,17 @@ const CHANNEL_PERMISSIONS = Object.freeze({
   VOICE: Object.freeze([PERMISSION_VIEW_CHANNEL, PERMISSION_CONNECT_VOICE] as const),
 });
 
-export const permissionsForChannelType = (type: 'TEXT' | 'VOICE'): readonly Permission[] =>
-  CHANNEL_PERMISSIONS[type];
+export type ChannelPermissionType = 'TEXT' | 'VOICE' | 'THREAD';
+
+/** Los hilos se comportan como canales de texto para sus permisos. */
+const permissionType = (type: ChannelPermissionType): 'TEXT' | 'VOICE' =>
+  type === 'VOICE' ? 'VOICE' : 'TEXT';
+
+export const permissionsForChannelType = (type: ChannelPermissionType): readonly Permission[] =>
+  CHANNEL_PERMISSIONS[permissionType(type)];
 
 export const areChannelPermissionsCompatible = (
-  type: 'TEXT' | 'VOICE',
+  type: ChannelPermissionType,
   permissions: readonly string[],
 ): boolean =>
   permissions.every((permission) =>

@@ -9,31 +9,31 @@ datasource db {
 
 model Server {
   // Database UUID generation also works when id participates in defaultRole's optional FK.
-  id        String   @id @default(dbgenerated("(gen_random_uuid())::text"))
-  name      String   @db.VarChar(100)
-  iconUrl   String?
-  bannerUrl String?
-  ownerId   String
+  id                 String    @id @default(dbgenerated("(gen_random_uuid())::text"))
+  name               String    @db.VarChar(100)
+  iconUrl            String?
+  bannerUrl          String?
+  ownerId            String
   // Optional automatic assignment on future joins, separate from defaultPermissions.
-  defaultRoleId String?
-  defaultRole Role? @relation("ServerDefaultRole", fields: [defaultRoleId, id], references: [id, serverId], onDelete: NoAction, onUpdate: NoAction, map: "Server_defaultRoleId_id_fkey")
+  defaultRoleId      String?
+  defaultRole        Role?     @relation("ServerDefaultRole", fields: [defaultRoleId, id], references: [id, serverId], onDelete: NoAction, onUpdate: NoAction, map: "Server_defaultRoleId_id_fkey")
   /**
    * Permisos base de todo miembro, independientes del rol predeterminado.
    * El owner/ADMINISTRATOR los edita con
    * `PUT /servers/{serverId}/permissions`; quitarlos revoca esa capacidad a
    * quien no la tenga además por un rol. Ver `DEFAULT_MEMBER_PERMISSIONS`.
    */
-  defaultPermissions String[] @default(["VIEW_CHANNEL", "SEND_MESSAGES", "CONNECT_VOICE", "MENTION_ROLES"])
+  defaultPermissions String[]  @default(["VIEW_CHANNEL", "SEND_MESSAGES", "CONNECT_VOICE", "MENTION_ROLES"])
   /**
    * Palabras prohibidas del servidor (filtro automático). Messaging las recibe en
    * check-membership y rechaza los mensajes que las contengan como palabra
    * completa. Las edita el owner/ADMINISTRATOR con `PUT /servers/{serverId}/word-filter`.
    */
-  blockedWords String[] @default([])
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  blockedWords       String[]  @default([])
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
   // Estado vigente: no nulo = suspendido. El detalle y el historial viven en ServerSuspension.
-  suspendedAt DateTime?
+  suspendedAt        DateTime?
 
   memberships        Membership[]
   membershipJoins    MembershipJoin[]
@@ -41,7 +41,7 @@ model Server {
   channels           Channel[]
   categories         Category[]
   ownershipTransfers OwnershipTransfer[]
-  roles              Role[] @relation("ServerRoles")
+  roles              Role[]              @relation("ServerRoles")
   bans               ServerBan[]
   suspensions        ServerSuspension[]
   reports            ServerReport[]
@@ -120,9 +120,9 @@ model Role {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  server Server @relation("ServerRoles", fields: [serverId], references: [id], onDelete: Cascade)
-  defaultForServers Server[] @relation("ServerDefaultRole")
-  memberships MembershipRole[]
+  server             Server                  @relation("ServerRoles", fields: [serverId], references: [id], onDelete: Cascade)
+  defaultForServers  Server[]                @relation("ServerDefaultRole")
+  memberships        MembershipRole[]
   channelPermissions ChannelRolePermission[]
 
   // DEFERRABLE INITIALLY DEFERRED in the role_hierarchy SQL migration.
@@ -159,8 +159,8 @@ model Membership {
   userId   String
   joinedAt DateTime @default(now())
 
-  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
-  roles MembershipRole[]
+  server Server           @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  roles  MembershipRole[]
 
   @@unique([serverId, userId])
   @@index([userId])
@@ -168,7 +168,7 @@ model Membership {
 
 // Append-only join history survives leave and ban; removed with its server.
 model MembershipJoin {
-  id       String   @id
+  id       String    @id
   serverId String
   userId   String
   joinedAt DateTime
@@ -184,7 +184,7 @@ model MembershipRole {
   roleId       String
 
   membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
-  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
 
   @@id([membershipId, roleId])
   @@index([roleId])
@@ -257,18 +257,26 @@ model Invitation {
 }
 
 model Channel {
-  id         String      @id @default(uuid())
-  serverId   String
-  name       String
-  type       ChannelType
-  topic      String?
-  categoryId String?
-  position   Int
-  createdAt  DateTime    @default(now())
-  permissionsVersion Int @default(0)
+  id                 String      @id @default(uuid())
+  serverId           String
+  name               String
+  type               ChannelType
+  topic              String?
+  categoryId         String?
+  position           Int
+  createdAt          DateTime    @default(now())
+  permissionsVersion Int         @default(0)
+  // Hilos: un canal THREAD cuelga de un canal TEXT y hereda sus overrides.
+  parentChannelId    String?
+  ownerId            String?
+  archived           Boolean     @default(false)
+  archivedAt         DateTime?
+  sourceMessageId    String?
 
-  server   Server    @relation(fields: [serverId], references: [id])
-  category Category? @relation(fields: [categoryId], references: [id])
+  server          Server                  @relation(fields: [serverId], references: [id])
+  category        Category?               @relation(fields: [categoryId], references: [id])
+  parentChannel   Channel?                @relation("ChannelThreads", fields: [parentChannelId], references: [id], onDelete: Cascade)
+  threads         Channel[]               @relation("ChannelThreads")
   rolePermissions ChannelRolePermission[]
 
   @@unique([id, serverId]) // Legacy, retained because of compatibility with the old schema
@@ -276,19 +284,20 @@ model Channel {
   // Sin este índice, borrar un servidor (deleteMany y el chequeo de la FK) recorre
   // toda la tabla y en Serializable bloquea toda la tabla para otros servidores.
   @@index([serverId])
+  @@index([parentChannelId, archived])
 }
 
 model ChannelRolePermission {
-  channelId String
-  roleId    String
-  serverId  String
+  channelId   String
+  roleId      String
+  serverId    String
   // Internal FK discriminator; never supplied by the HTTP client.
   channelType ChannelType
-  allow     String[] @default([])
-  deny      String[] @default([])
+  allow       String[]    @default([])
+  deny        String[]    @default([])
 
   channel Channel @relation(fields: [channelId, serverId, channelType], references: [id, serverId, type], onDelete: Cascade, onUpdate: Cascade)
-  role Role @relation(fields: [roleId, serverId], references: [id, serverId], onDelete: Cascade)
+  role    Role    @relation(fields: [roleId, serverId], references: [id, serverId], onDelete: Cascade)
 
   @@id([channelId, roleId])
   @@index([roleId, serverId])
@@ -323,4 +332,5 @@ model OutboxEvent {
 enum ChannelType {
   TEXT
   VOICE
+  THREAD
 }

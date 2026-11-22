@@ -419,6 +419,24 @@ export const createApp = (
         else await categoriesController.create(req, res, categoryRoute[1]);
         return;
       }
+      const threadsRoute = /^\/servers\/([^/]+)\/channels\/([^/]+)\/threads\/?$/.exec(pathname);
+      if (threadsRoute) {
+        if (req.method === 'GET')
+          await channelsController.listThreads(req, res, threadsRoute[1], threadsRoute[2]);
+        else await channelsController.createThread(req, res, threadsRoute[1], threadsRoute[2]);
+        return;
+      }
+
+      const threadRoute = /^\/servers\/([^/]+)\/threads\/([^/]+)\/?$/.exec(pathname);
+      if (threadRoute) {
+        if (req.method === 'GET')
+          await channelsController.getThread(req, res, threadRoute[1], threadRoute[2]);
+        else if (req.method === 'PATCH')
+          await channelsController.updateThread(req, res, threadRoute[1], threadRoute[2]);
+        else await channelsController.deleteThread(req, res, threadRoute[1], threadRoute[2]);
+        return;
+      }
+
       const channelDetailRoute = /^\/servers\/([^/]+)\/channels\/([^/]+)\/?$/.exec(pathname);
       if (channelDetailRoute) {
         if (req.method === 'DELETE') {
