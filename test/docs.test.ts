@@ -238,7 +238,14 @@ test('Swagger documentation is available without database access', async (t) => 
   assert.equal(spec.components.schemas.ChannelRolePermissionsInput.additionalProperties, false);
   assert.deepEqual(
     spec.components.schemas.ChannelRolePermissionsInput.properties.allow.items.enum,
-    ['VIEW_CHANNEL', 'SEND_MESSAGES', 'MENTION_ROLES', 'MENTION_EVERYONE', 'PIN_MESSAGES', 'CONNECT_VOICE'],
+    [
+      'VIEW_CHANNEL',
+      'SEND_MESSAGES',
+      'MENTION_ROLES',
+      'MENTION_EVERYONE',
+      'PIN_MESSAGES',
+      'CONNECT_VOICE',
+    ],
   );
   const aggregate = spec.paths['/servers/{serverId}/channels/{channelId}/permissions'].get;
   assert.equal(aggregate.operationId, 'listChannelRolePermissions');

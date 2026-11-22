@@ -11,7 +11,13 @@ comienzan en `0`. El GET y el batch devuelven `Cache-Control: private, no-store`
   "channelId": "11111111-1111-4111-8111-111111111111",
   "channelType": "TEXT",
   "version": 5,
-  "availablePermissions": ["VIEW_CHANNEL", "SEND_MESSAGES", "MENTION_ROLES", "MENTION_EVERYONE", "PIN_MESSAGES"],
+  "availablePermissions": [
+    "VIEW_CHANNEL",
+    "SEND_MESSAGES",
+    "MENTION_ROLES",
+    "MENTION_EVERYONE",
+    "PIN_MESSAGES"
+  ],
   "data": [
     {
       "channelId": "11111111-1111-4111-8111-111111111111",

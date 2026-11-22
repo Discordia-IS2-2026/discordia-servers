@@ -1877,7 +1877,13 @@ autoridad owner/administrador por rol y devuelve `200`:
   "channelId": "uuid",
   "channelType": "TEXT",
   "version": 0,
-  "availablePermissions": ["VIEW_CHANNEL", "SEND_MESSAGES", "MENTION_ROLES", "MENTION_EVERYONE", "PIN_MESSAGES"],
+  "availablePermissions": [
+    "VIEW_CHANNEL",
+    "SEND_MESSAGES",
+    "MENTION_ROLES",
+    "MENTION_EVERYONE",
+    "PIN_MESSAGES"
+  ],
   "data": [
     {
       "channelId": "uuid",
