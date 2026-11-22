@@ -27,6 +27,7 @@ test('server default permissions HTTP contract (CA2)', async (t) => {
     'MANAGE_ROLES',
     'MENTION_EVERYONE',
     'MENTION_ROLES',
+    'PIN_MESSAGES',
     'SEND_MESSAGES',
     'VIEW_CHANNEL',
   ];

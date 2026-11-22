@@ -587,7 +587,7 @@ vencida equivale a "no aislado" y no hace falta ningún job (CA2). Mientras est�
 vigente:
 
 - el endpoint interno de membresía y `GET /servers/{serverId}/channels` quitan
-  `SEND_MESSAGES`, `MENTION_ROLES` y `MENTION_EVERYONE`;
+  `SEND_MESSAGES`, `MENTION_ROLES`, `MENTION_EVERYONE` y `PIN_MESSAGES`;
 - `VIEW_CHANNEL` y `CONNECT_VOICE` se conservan;
 - el endpoint interno agrega `timedOutUntil`;
 - `GET /servers/{serverId}/members` informa `timedOutUntil` (o `null`) en cada
@@ -1501,6 +1501,9 @@ defecto cualquier miembro puede ver y enviar en los canales y mencionar roles.
 `MENTION_EVERYONE` (CA3) es **opt-in**: no viene en el default; se concede
 agregándolo a `defaultPermissions` con este mismo `PUT` o asignándolo a un rol.
 Owner y `ADMINISTRATOR` siempre pueden mencionar a todo el servidor.
+`PIN_MESSAGES` (fijar y desfijar mensajes de un canal de texto, como en Discord)
+también es **opt-in** y funciona igual: se concede en el default, a un rol o
+como override de un canal de texto. Messaging lo exige para fijar y desfijar.
 Sin `VIEW_CHANNEL` en esta base, un miembro sin roles no puede abrir canales
 (check-membership responde `allowed: false`).
 
@@ -1719,7 +1722,8 @@ para enviar; para voz, allowed=true, channelType=VOICE y CONNECT_VOICE. Esta US
 no modifica Messaging ni Voice ni confirma que ya hagan esas comprobaciones.
 
 **Aislamiento temporal (timeout).** Mientras el usuario esté aislado, la respuesta
-deja de traer `SEND_MESSAGES`, `MENTION_ROLES` y `MENTION_EVERYONE`, y agrega
+deja de traer `SEND_MESSAGES`, `MENTION_ROLES`, `MENTION_EVERYONE` y
+`PIN_MESSAGES`, y agrega
 `timedOutUntil`, el fin del aislamiento en ISO 8601 UTC. El campo es aditivo y
 solo aparece si hay un aislamiento vigente; ausente quiere decir "no aislado".
 Para el owner nunca aparece.
@@ -1802,7 +1806,7 @@ PUT reemplaza completamente ambos arrays, que son obligatorios:
 
 Acepta [] y strings exactos del catálogo central aplicables al tipo de canal:
 
-- TEXT: VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE.
+- TEXT: VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE, PIN_MESSAGES.
 - VOICE: VIEW_CHANNEL, CONNECT_VOICE.
 - ADMINISTRATOR no es configurable en ningún canal.
 
@@ -1873,7 +1877,7 @@ autoridad owner/administrador por rol y devuelve `200`:
   "channelId": "uuid",
   "channelType": "TEXT",
   "version": 0,
-  "availablePermissions": ["VIEW_CHANNEL", "SEND_MESSAGES", "MENTION_ROLES", "MENTION_EVERYONE"],
+  "availablePermissions": ["VIEW_CHANNEL", "SEND_MESSAGES", "MENTION_ROLES", "MENTION_EVERYONE", "PIN_MESSAGES"],
   "data": [
     {
       "channelId": "uuid",

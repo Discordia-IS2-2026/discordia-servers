@@ -119,6 +119,7 @@ test('helpers: duration whitelist, active comparison and revoked permissions', (
   assert.deepEqual([...MEMBER_TIMEOUT_REVOKED_PERMISSIONS].sort(), [
     'MENTION_EVERYONE',
     'MENTION_ROLES',
+    'PIN_MESSAGES',
     'SEND_MESSAGES',
   ]);
   assert.deepEqual(

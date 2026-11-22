@@ -89,7 +89,7 @@ GET/PUT/DELETE `/servers/{serverId}/channels/{channelId}/permissions/roles/{role
 permiten consultar, reemplazar y resetear esos overrides con autoridad owner o
 ADMINISTRATOR base. El PUT recibe `{ allow: [...], deny: [...] }`, con arrays
 del catálogo, sin intersección y duplicados normalizados. Ausencia es INHERIT;
-TEXT admite VIEW_CHANNEL/SEND_MESSAGES/MENTION_ROLES/MENTION_EVERYONE; VOICE
+TEXT admite VIEW_CHANNEL/SEND_MESSAGES/MENTION_ROLES/MENTION_EVERYONE/PIN_MESSAGES; VOICE
 admite VIEW_CHANNEL/CONNECT_VOICE. ADMINISTRATOR se rechaza en todos los
 overrides y en Server.defaultPermissions. Incompatibles nuevos: 400 Problem
 Details, sin conversión. Role.permissions conserva todo el catálogo.
