@@ -1307,8 +1307,9 @@ export const openapi = {
                     },
                     channelType: {
                       type: 'string',
-                      enum: ['TEXT', 'VOICE'],
-                      description: 'Tipo del canal (v2). Voice exige VOICE.',
+                      enum: ['TEXT', 'VOICE', 'THREAD'],
+                      description:
+                        'Tipo del canal (v2). Voice exige VOICE. THREAD hereda los overrides y defaults del canal padre.',
                     },
                     permissions: {
                       type: 'array',
@@ -2303,7 +2304,7 @@ export const openapi = {
         operationId: 'listChannels',
         summary: 'Consultar los canales visibles y permisos efectivos del actor',
         description:
-          'Disponible para el propietario y los miembros. Solo incluye canales con VIEW_CHANNEL efectivo para la identidad autenticada, nunca un userId elegido por query. Conserva los campos de Channel y agrega effectivePermissions (incluye SEND_MESSAGES solo si está concedido). Resuelve defaults, roles y overrides jerárquicos igual que check-membership. Owner y ADMINISTRATOR por rol tienen bypass. Orden por categoryId (sin categoría primero), posición e ID; no renumera posiciones al filtrar. Cache-Control: private, no-store.',
+          'Disponible para el propietario y los miembros. Solo incluye canales con VIEW_CHANNEL efectivo para la identidad autenticada, nunca un userId elegido por query. Conserva los campos de Channel y agrega effectivePermissions (incluye SEND_MESSAGES solo si está concedido). Resuelve defaults, roles y overrides jerárquicos igual que check-membership. Owner y ADMINISTRATOR por rol tienen bypass. Excluye los hilos (type=THREAD), que se consultan por canal padre. Orden por categoryId (sin categoría primero), posición e ID; no renumera posiciones al filtrar. Cache-Control: private, no-store.',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -2488,6 +2489,188 @@ export const openapi = {
           },
           '413': errorResponse('Cuerpo mayor a 16 KiB'),
           '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/channels/{channelId}/threads': {
+      get: {
+        tags: ['Canales'],
+        operationId: 'listChannelThreads',
+        summary: 'Listar los hilos de un canal de texto',
+        description:
+          'Requiere VIEW_CHANNEL efectivo sobre el canal padre; los permisos de los hilos se heredan de él. Solo admite canales TEXT. Devuelve los hilos ordenados por creación descendente. Los archivados se omiten salvo includeArchived=true. Los hilos no aparecen en GET /servers/{serverId}/channels.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          ...['serverId', 'channelId'].map((name) => ({
+            name,
+            in: 'path' as const,
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          })),
+          {
+            name: 'includeArchived',
+            in: 'query' as const,
+            required: false,
+            schema: { type: 'boolean', default: false },
+            description: 'true incluye hilos archivados además de los activos.',
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Hilos visibles del canal, con sus permisos efectivos',
+            content: {
+              'application/json': {
+                schema: { type: 'array', items: { $ref: '#/components/schemas/Thread' } },
+              },
+            },
+          },
+          '400': errorResponse('UUID inválido o includeArchived distinto de true/false'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('El usuario no pertenece al servidor o no puede ver el canal'),
+          '404': errorResponse('Servidor o canal inexistente, o el canal no es de texto'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, POST'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+      post: {
+        tags: ['Canales'],
+        operationId: 'createChannelThread',
+        summary: 'Crear un hilo en un canal de texto',
+        description:
+          'Requiere VIEW_CHANNEL y SEND_MESSAGES efectivos sobre el canal padre. El creador queda como owner. sourceMessageId es opcional y permite vincular el hilo al mensaje del que nace; messaging no se modifica porque los mensajes usan el UUID del hilo como canal. El nombre se recorta y admite entre 1 y 100 caracteres.',
+        security: [{ MockUserId: [] }],
+        parameters: ['serverId', 'channelId'].map((name) => ({
+          name,
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        })),
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/CreateThread' },
+              examples: {
+                fromMessage: {
+                  summary: 'Hilo nacido de un mensaje',
+                  value: {
+                    name: 'Plan de lanzamiento',
+                    sourceMessageId: '44444444-4444-4444-8444-444444444444',
+                  },
+                },
+                plain: { value: { name: 'Dudas del canal' } },
+              },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Hilo creado',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Thread' } } },
+          },
+          '400': errorResponse('JSON o UUID inválido; nombre vacío o mayor a 100 caracteres'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('El usuario no pertenece al servidor o no puede enviar mensajes'),
+          '404': errorResponse('Servidor o canal inexistente, o el canal no es de texto'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, POST'] } } },
+          },
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/threads/{threadId}': {
+      parameters: ['serverId', 'threadId'].map((name) => ({
+        name,
+        in: 'path',
+        required: true,
+        schema: { type: 'string', format: 'uuid' },
+      })),
+      get: {
+        tags: ['Canales'],
+        operationId: 'getThread',
+        summary: 'Consultar un hilo',
+        description:
+          'Requiere VIEW_CHANNEL efectivo heredado del canal padre. Devuelve el hilo con archived y effectivePermissions. Cache-Control: private, no-store.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '200': {
+            description: 'Hilo visible',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Thread' } } },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('El usuario no pertenece al servidor o no puede ver el canal'),
+          '404': errorResponse('Servidor o hilo inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, PATCH, DELETE'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+      patch: {
+        tags: ['Canales'],
+        operationId: 'updateThread',
+        summary: 'Renombrar o archivar un hilo',
+        description:
+          'El owner del hilo o un miembro con ADMINISTRATOR por rol asignado puede editarlo. Al archivar se registra archivedAt; desarchivar lo limpia. Un hilo archivado queda de solo lectura salvo para su owner o un administrador. Cambiar el nombre registra una entrada en renames. Crear y editar un hilo publica server.order.updated para que los clientes recarguen sus hilos. Los campos omitidos se conservan.',
+        security: [{ MockUserId: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/UpdateThread' },
+              examples: {
+                rename: { value: { name: 'Plan de lanzamiento v2' } },
+                archive: { value: { archived: true } },
+                unarchive: { value: { archived: false } },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Hilo actualizado',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Thread' } } },
+          },
+          '400': errorResponse('JSON inválido, sin campos o nombre fuera de rango'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Requiere ser owner del hilo o ADMINISTRATOR'),
+          '404': errorResponse('Servidor o hilo inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, PATCH, DELETE'] } } },
+          },
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+      delete: {
+        tags: ['Canales'],
+        operationId: 'deleteThread',
+        summary: 'Eliminar un hilo',
+        description:
+          'El owner del hilo o un miembro con ADMINISTRATOR por rol asignado puede eliminarlo. Se emite channel.deleted para el hilo y su historial queda inaccesible por el borrado en cascada.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '204': { description: 'Hilo eliminado; sin cuerpo' },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Requiere ser owner del hilo o ADMINISTRATOR'),
+          '404': errorResponse('Servidor o hilo inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, PATCH, DELETE'] } } },
+          },
           '500': errorResponse('Error interno'),
         },
       },
@@ -3582,6 +3765,102 @@ export const openapi = {
             },
           },
         ],
+      },
+      CreateThread: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name'],
+        properties: {
+          name: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 100,
+            description: 'Se recortan los espacios externos.',
+          },
+          sourceMessageId: {
+            type: 'string',
+            format: 'uuid',
+            nullable: true,
+            description:
+              'Opcional. Mensaje del canal padre desde el que se crea el hilo; no se valida contra messaging.',
+          },
+        },
+      },
+      UpdateThread: {
+        type: 'object',
+        additionalProperties: false,
+        minProperties: 1,
+        properties: {
+          name: { type: 'string', minLength: 1, maxLength: 100 },
+          archived: {
+            type: 'boolean',
+            description:
+              'true registra archivedAt y deja el hilo de solo lectura; false lo reactiva y limpia archivedAt.',
+          },
+        },
+      },
+      Thread: {
+        type: 'object',
+        additionalProperties: false,
+        required: [
+          'id',
+          'serverId',
+          'name',
+          'type',
+          'topic',
+          'categoryId',
+          'position',
+          'createdAt',
+          'parentChannelId',
+          'ownerId',
+          'archived',
+          'archivedAt',
+          'sourceMessageId',
+          'effectivePermissions',
+          'renames',
+        ],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          type: { type: 'string', enum: ['THREAD'] },
+          topic: { type: 'string', nullable: true, maxLength: 1024 },
+          categoryId: { type: 'string', format: 'uuid', nullable: true },
+          position: { type: 'integer', minimum: 0 },
+          createdAt: { type: 'string', format: 'date-time' },
+          parentChannelId: {
+            type: 'string',
+            format: 'uuid',
+            description: 'Canal TEXT del que se heredan los permisos.',
+          },
+          ownerId: { type: 'string', format: 'uuid' },
+          archived: { type: 'boolean' },
+          archivedAt: { type: 'string', format: 'date-time', nullable: true },
+          sourceMessageId: { type: 'string', format: 'uuid', nullable: true },
+          renames: {
+            type: 'array',
+            description:
+              'Cambios de nombre en orden cronológico. Los clientes los muestran como avisos del sistema dentro del hilo.',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['id', 'actorId', 'name', 'createdAt'],
+              properties: {
+                id: { type: 'string', format: 'uuid' },
+                actorId: { type: 'string', format: 'uuid' },
+                name: { type: 'string' },
+                createdAt: { type: 'string', format: 'date-time' },
+              },
+            },
+          },
+          effectivePermissions: {
+            type: 'array',
+            uniqueItems: true,
+            items: { type: 'string', enum: VALID_PERMISSIONS },
+            description:
+              'Permisos efectivos heredados del canal padre. En hilos archivados SEND_MESSAGES solo aparece para el owner o un administrador.',
+          },
+        },
       },
       CreateInvitation: {
         type: 'object',

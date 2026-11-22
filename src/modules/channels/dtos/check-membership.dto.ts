@@ -12,7 +12,7 @@ export interface CheckMembershipResponseDto {
   /*Servidor al que pertenece el canal (lo usa Messaging para sus eventos). */
   serverId: string;
   /*tipo del canal; Voice exige 'VOICE'. */
-  channelType: 'TEXT' | 'VOICE';
+  channelType: 'TEXT' | 'VOICE' | 'THREAD';
   /* Permisos base + overrides de este canal; pueden existir sin VIEW_CHANNEL. */
   permissions: string[];
   /**

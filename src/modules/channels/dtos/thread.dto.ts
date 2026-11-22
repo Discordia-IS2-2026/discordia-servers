@@ -1,0 +1,77 @@
+import type { Channel, ThreadRename } from '../../../generated/prisma/client.js';
+import { BadRequestError } from '../../../http/errors.js';
+import { isUuid } from '../../../http/identity.js';
+import type { ChannelResponseDto } from './channel-response.dto.js';
+import { toChannelResponse } from './channel-response.dto.js';
+
+export interface CreateThreadInput {
+  name: string;
+  sourceMessageId: string | null;
+}
+
+export const parseCreateThread = (body: unknown): CreateThreadInput => {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    throw new BadRequestError('body must be a JSON object');
+  }
+  const data = body as Record<string, unknown>;
+  if (Object.keys(data).some((key) => !['name', 'sourceMessageId'].includes(key))) {
+    throw new BadRequestError('body contains unknown fields');
+  }
+  if (typeof data.name !== 'string' || !data.name.trim() || data.name.trim().length > 100) {
+    throw new BadRequestError('name must contain between 1 and 100 characters');
+  }
+  if (
+    data.sourceMessageId !== undefined &&
+    data.sourceMessageId !== null &&
+    !isUuid(data.sourceMessageId)
+  ) {
+    throw new BadRequestError('sourceMessageId must be a UUID or null');
+  }
+  return {
+    name: data.name.trim(),
+    sourceMessageId: (data.sourceMessageId as string | null | undefined) ?? null,
+  };
+};
+
+export interface ThreadResponseDto extends ChannelResponseDto {
+  parentChannelId: string;
+  ownerId: string;
+  archived: boolean;
+  archivedAt: string | null;
+  sourceMessageId: string | null;
+  effectivePermissions: string[];
+  /** Renombres en orden cronológico, para los avisos del sistema dentro del hilo. */
+  renames: ThreadRenameResponseDto[];
+}
+
+export interface ThreadRenameResponseDto {
+  id: string;
+  actorId: string;
+  name: string;
+  createdAt: string;
+}
+
+export const toThreadResponse = (
+  thread: Channel & { threadRenames?: ThreadRename[] },
+  effectivePermissions: string[],
+  renames: ThreadRename[] = thread.threadRenames ?? [],
+): ThreadResponseDto => {
+  if (!thread.parentChannelId || !thread.ownerId) {
+    throw new Error('thread metadata is incomplete');
+  }
+  return {
+    ...toChannelResponse(thread),
+    parentChannelId: thread.parentChannelId,
+    ownerId: thread.ownerId,
+    archived: thread.archived,
+    archivedAt: thread.archivedAt?.toISOString() ?? null,
+    sourceMessageId: thread.sourceMessageId,
+    effectivePermissions,
+    renames: renames.map((rename) => ({
+      id: rename.id,
+      actorId: rename.actorId,
+      name: rename.name,
+      createdAt: rename.createdAt.toISOString(),
+    })),
+  };
+};

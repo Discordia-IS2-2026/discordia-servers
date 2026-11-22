@@ -1,11 +1,14 @@
 import { effectivePermissions } from '../roles/effective-permissions.js';
+import type { Channel } from '../../generated/prisma/client.js';
 import { effectiveChannelPermissions } from '../roles/effective-channel-permissions.js';
 import { requireServerAdministration } from '../roles/server-administration.js';
 import {
   PERMISSION_ADMINISTRATOR,
+  PERMISSION_SEND_MESSAGES,
   PERMISSION_VIEW_CHANNEL,
   areChannelPermissionsCompatible,
   permissionsForChannelType,
+  type ChannelPermissionType,
 } from '../roles/permissions.js';
 import type {
   ChannelRolePermissionsInput,
@@ -38,6 +41,9 @@ import {
 } from './dtos/channel-response.dto.js';
 import type { CreateChannelInput } from './dtos/create-channel.dto.js';
 import type { UpdateChannelInput } from './dtos/update-channel.dto.js';
+import type { CreateThreadInput, ThreadResponseDto } from './dtos/thread.dto.js';
+import { toThreadResponse } from './dtos/thread.dto.js';
+import type { UpdateThreadInput } from './dtos/update-thread.dto.js';
 import {
   MAX_PERMISSIONS_VERSION,
   type BatchChannelPermissionsInput,
@@ -96,6 +102,8 @@ export class ChannelsService {
     await this.requireChannelAdministration(repository, serverId, userId);
     const channel = await repository.findChannel(channelId);
     if (!channel || channel.serverId !== serverId) throw new NotFoundError('channel not found');
+    if (channel.type === 'THREAD')
+      throw new BadRequestError('thread permissions are inherited from the parent channel');
     if (roleId !== undefined) {
       const role = await repository.findRole(roleId);
       if (!role || role.serverId !== serverId) throw new NotFoundError('role not found');
@@ -129,7 +137,7 @@ export class ChannelsService {
     repository: ChannelsTransactionRepository,
     serverId: string,
     channelId: string,
-    channelType: 'TEXT' | 'VOICE',
+    channelType: ChannelPermissionType,
     version: number,
   ): Promise<ChannelPermissionsResponseDto> {
     const roles = await repository.listRolesWithChannelPermissions(serverId, channelId);
@@ -150,7 +158,10 @@ export class ChannelsService {
     };
   }
 
-  private validateChannelPermissions(type: 'TEXT' | 'VOICE', input: ChannelRolePermissionsInput) {
+  private validateChannelPermissions(
+    type: ChannelPermissionType,
+    input: ChannelRolePermissionsInput,
+  ) {
     if (!areChannelPermissionsCompatible(type, [...input.allow, ...input.deny]))
       throw new BadRequestError(
         `allow and deny may only contain ${permissionsForChannelType(type).join(', ')} for ${type} channels`,
@@ -304,6 +315,72 @@ export class ChannelsService {
     return { server, isMember: isOwner || membership !== null, isOwner, membership };
   }
 
+  private async permissionChannel(
+    repository: ChannelsTransactionRepository,
+    channel: Channel,
+  ): Promise<Channel | null> {
+    return channel.parentChannelId ? repository.findChannel(channel.parentChannelId) : channel;
+  }
+
+  private async actorPermissionContext(
+    repository: ChannelsTransactionRepository,
+    server: { defaultPermissions: readonly string[] },
+    serverId: string,
+    userId: string,
+    isOwner: boolean,
+    membership: {
+      roles: readonly { role: { id: string; permissions: readonly string[] } }[];
+    } | null,
+    permissionChannelId: string,
+  ) {
+    const roles = membership?.roles.map(({ role }) => role) ?? [];
+    const basePermissions = effectivePermissions({
+      isOwner,
+      roles,
+      serverDefaults: server.defaultPermissions,
+    });
+    const roleIds = roles.map((role) => role.id);
+    const overrides =
+      !isOwner && !basePermissions.includes(PERMISSION_ADMINISTRATOR) && roleIds.length > 0
+        ? await repository.findChannelRolePermissions(permissionChannelId, serverId, roleIds)
+        : [];
+    const timedOutUntil = await this.activeTimeout(repository, serverId, userId, isOwner);
+    return { isOwner, basePermissions, overrides, timedOutUntil };
+  }
+
+  private permissionsFromContext(
+    context: {
+      isOwner: boolean;
+      basePermissions: readonly string[];
+      overrides: readonly {
+        roleId: string;
+        position: number;
+        allow: readonly string[];
+        deny: readonly string[];
+      }[];
+      timedOutUntil: Date | null;
+    },
+    channel: { archived?: boolean },
+  ): string[] {
+    const permissions = withoutTimedOutPermissions(
+      effectiveChannelPermissions({
+        isOwner: context.isOwner,
+        basePermissions: context.basePermissions,
+        channelRolePermissions: context.overrides,
+      }),
+      context.timedOutUntil,
+    );
+    // Un hilo archivado queda de solo lectura, salvo para el owner/ADMINISTRATOR,
+    // que puede desarchivarlo.
+    if (
+      channel.archived &&
+      !context.isOwner &&
+      !context.basePermissions.includes(PERMISSION_ADMINISTRATOR)
+    )
+      return permissions.filter((permission) => permission !== PERMISSION_SEND_MESSAGES);
+    return permissions;
+  }
+
   // Lo consultan messaging (REST y handshake WS) y voice. Un servidor suspendido
   // responde 200 { allowed: false }: esos clientes solo entienden 200/403, y un
   // código nuevo los haría fallar con 5xx en vez de negar el acceso.
@@ -328,39 +405,36 @@ export class ChannelsService {
           blockedWords: [],
         };
       }
-      const basePermissions = effectivePermissions({
-        isOwner,
-        roles: membership?.roles.map(({ role }) => role) ?? [],
-        serverDefaults: server.defaultPermissions,
-      });
-      const roleIds = membership?.roles.map(({ role }) => role.id) ?? [];
-      const overrides =
-        !isOwner && !basePermissions.includes(PERMISSION_ADMINISTRATOR) && roleIds.length > 0
-          ? await repository.findChannelRolePermissions(input.channelId, channel.serverId, roleIds)
-          : [];
-      // Un aislamiento vigente quita SEND_MESSAGES/MENTION_* después de resolver
-      // todo (ver withoutTimedOutPermissions); VIEW_CHANNEL y CONNECT_VOICE quedan.
-      const timedOutUntil = await this.activeTimeout(
+      // Los hilos heredan los overrides de su canal padre.
+      const permissionChannel = await this.permissionChannel(repository, channel);
+      if (!permissionChannel) {
+        return {
+          allowed: false,
+          serverId: channel.serverId,
+          channelType: channel.type,
+          permissions: [],
+          blockedWords: [],
+        };
+      }
+      const context = await this.actorPermissionContext(
         repository,
+        server,
         channel.serverId,
         input.userId,
         isOwner,
+        membership,
+        permissionChannel.id || input.channelId,
       );
-      const permissions = withoutTimedOutPermissions(
-        effectiveChannelPermissions({
-          isOwner,
-          basePermissions,
-          channelRolePermissions: overrides,
-        }),
-        timedOutUntil,
-      );
+      // Un aislamiento vigente quita SEND_MESSAGES/MENTION_* después de resolver
+      // todo (ver withoutTimedOutPermissions); VIEW_CHANNEL y CONNECT_VOICE quedan.
+      const permissions = this.permissionsFromContext(context, channel);
       return {
         allowed: permissions.includes(PERMISSION_VIEW_CHANNEL),
         serverId: channel.serverId,
         channelType: channel.type,
         permissions,
         blockedWords: permissions.includes(PERMISSION_VIEW_CHANNEL) ? server.blockedWords : [],
-        ...(timedOutUntil ? { timedOutUntil: timedOutUntil.toISOString() } : {}),
+        ...(context.timedOutUntil ? { timedOutUntil: context.timedOutUntil.toISOString() } : {}),
       };
     });
   }
@@ -383,6 +457,9 @@ export class ChannelsService {
         channel.serverId,
         input.userIds.filter((userId) => userId !== server.ownerId),
       );
+      // Los hilos heredan los overrides del canal padre.
+      const permissionChannel = await this.permissionChannel(repository, channel);
+      if (!permissionChannel) return { ...result, visibleUserIds: [] };
       const members = new Map(
         memberships.map(({ userId, roles }) => {
           const memberRoles = roles.map(({ role }) => role);
@@ -402,7 +479,11 @@ export class ChannelsService {
       );
       const overrides =
         roleIds.size > 0
-          ? await repository.findChannelRolePermissions(channel.id, channel.serverId, [...roleIds])
+          ? await repository.findChannelRolePermissions(
+              permissionChannel.id || channel.id,
+              channel.serverId,
+              [...roleIds],
+            )
           : [];
 
       const visibleUserIds = input.userIds.filter((userId) => {
@@ -417,6 +498,190 @@ export class ChannelsService {
         }).includes(PERMISSION_VIEW_CHANNEL);
       });
       return { ...result, visibleUserIds };
+    });
+  }
+
+  private async requireTextChannel(
+    repository: ChannelsTransactionRepository,
+    serverId: string,
+    channelId: string,
+  ) {
+    const channel = await repository.findChannel(channelId);
+    if (
+      !channel ||
+      channel.serverId !== serverId ||
+      channel.type !== 'TEXT' ||
+      channel.parentChannelId !== null
+    )
+      throw new NotFoundError('channel not found');
+    return channel;
+  }
+
+  private async requireThread(
+    repository: ChannelsTransactionRepository,
+    serverId: string,
+    threadId: string,
+  ) {
+    const thread = await repository.findChannel(threadId);
+    if (
+      !thread ||
+      thread.serverId !== serverId ||
+      thread.type !== 'THREAD' ||
+      !thread.parentChannelId ||
+      !thread.ownerId
+    )
+      throw new NotFoundError('thread not found');
+    return thread;
+  }
+
+  private async threadPermissionContext(
+    repository: ChannelsTransactionRepository,
+    serverId: string,
+    userId: string,
+    parentChannelId: string,
+  ) {
+    const { server, isMember, isOwner, membership } = await this.findServerForMember(
+      repository,
+      serverId,
+      userId,
+    );
+    if (!isMember) throw new ForbiddenError('only server members can view threads');
+    assertServerNotSuspended(server);
+    return {
+      server,
+      context: await this.actorPermissionContext(
+        repository,
+        server,
+        serverId,
+        userId,
+        isOwner,
+        membership,
+        parentChannelId,
+      ),
+    };
+  }
+
+  listThreads(
+    serverId: string,
+    parentChannelId: string,
+    userId: string,
+    includeArchived: boolean,
+  ): Promise<ThreadResponseDto[]> {
+    return this.repository.transaction(async (repository) => {
+      const parent = await this.requireTextChannel(repository, serverId, parentChannelId);
+      const { context } = await this.threadPermissionContext(
+        repository,
+        serverId,
+        userId,
+        parent.id,
+      );
+      if (!this.permissionsFromContext(context, parent).includes(PERMISSION_VIEW_CHANNEL))
+        throw new ForbiddenError('only members who can view the channel can view its threads');
+      const threads = await repository.listThreads(serverId, parent.id, includeArchived);
+      return threads.map((thread) =>
+        toThreadResponse(thread, this.permissionsFromContext(context, thread)),
+      );
+    });
+  }
+
+  getThread(serverId: string, threadId: string, userId: string): Promise<ThreadResponseDto> {
+    return this.repository.transaction(async (repository) => {
+      const thread = await this.requireThread(repository, serverId, threadId);
+      const { context } = await this.threadPermissionContext(
+        repository,
+        serverId,
+        userId,
+        thread.parentChannelId!,
+      );
+      const permissions = this.permissionsFromContext(context, thread);
+      if (!permissions.includes(PERMISSION_VIEW_CHANNEL))
+        throw new ForbiddenError('only members who can view the channel can view its threads');
+      return toThreadResponse(thread, permissions, await repository.listThreadRenames(thread.id));
+    });
+  }
+
+  createThread(
+    serverId: string,
+    parentChannelId: string,
+    userId: string,
+    input: CreateThreadInput,
+  ): Promise<ThreadResponseDto> {
+    return this.repository.transaction(async (repository, outbox) => {
+      const parent = await this.requireTextChannel(repository, serverId, parentChannelId);
+      const { context } = await this.threadPermissionContext(
+        repository,
+        serverId,
+        userId,
+        parent.id,
+      );
+      const parentPermissions = this.permissionsFromContext(context, parent);
+      if (
+        !parentPermissions.includes(PERMISSION_VIEW_CHANNEL) ||
+        !parentPermissions.includes(PERMISSION_SEND_MESSAGES)
+      )
+        throw new ForbiddenError('sending messages in the channel is required to create a thread');
+      const thread = await repository.createThread(serverId, {
+        name: input.name,
+        parentChannelId: parent.id,
+        ownerId: userId,
+        sourceMessageId: input.sourceMessageId,
+      });
+      // Los clientes del servidor recargan los hilos y muestran el aviso
+      // "X inició un hilo" en el canal padre.
+      await outbox.append([serverOrderUpdatedEvent(serverId)]);
+      return toThreadResponse(thread, this.permissionsFromContext(context, thread));
+    });
+  }
+
+  updateThread(
+    serverId: string,
+    threadId: string,
+    userId: string,
+    input: UpdateThreadInput,
+  ): Promise<ThreadResponseDto> {
+    return this.repository.transaction(async (repository, outbox) => {
+      const thread = await this.requireThread(repository, serverId, threadId);
+      const server = await repository.findServer(serverId);
+      if (!server) throw new NotFoundError('server not found');
+      if (thread.ownerId !== userId)
+        await this.requireChannelAdministration(repository, serverId, userId);
+      assertServerNotSuspended(server);
+      // Cada cambio de nombre queda como aviso del sistema dentro del hilo.
+      if (input.name !== undefined && input.name !== thread.name)
+        await repository.createThreadRename({ threadId, actorId: userId, name: input.name });
+      const archivedAt =
+        input.archived === undefined
+          ? undefined
+          : input.archived
+            ? (thread.archivedAt ?? new Date())
+            : null;
+      const updated = await repository.updateThread(threadId, {
+        ...input,
+        ...(archivedAt !== undefined ? { archivedAt } : {}),
+      });
+      await outbox.append([serverOrderUpdatedEvent(serverId)]);
+      const { context } = await this.threadPermissionContext(
+        repository,
+        serverId,
+        userId,
+        updated.parentChannelId!,
+      );
+      return toThreadResponse(updated, this.permissionsFromContext(context, updated));
+    });
+  }
+
+  deleteThread(serverId: string, threadId: string, userId: string): Promise<void> {
+    return this.repository.transaction(async (repository, outbox) => {
+      const thread = await this.requireThread(repository, serverId, threadId);
+      const server = await repository.findServer(serverId);
+      if (!server) throw new NotFoundError('server not found');
+      if (thread.ownerId !== userId)
+        await this.requireChannelAdministration(repository, serverId, userId);
+      assertServerNotSuspended(server);
+      await repository.delete(threadId);
+      await outbox.append([
+        channelDeletedEvent(serverId, threadId, userId, new Date(), thread.createdAt),
+      ]);
     });
   }
 
@@ -478,13 +743,22 @@ export class ChannelsService {
       assertServerNotSuspended(server);
       const channel = await repository.findChannel(channelId);
       if (!channel || channel.serverId !== serverId) throw new NotFoundError('channel not found');
+      // Messaging guarda los mensajes por channelId: los hilos también necesitan
+      // su propio channel.deleted antes de que el ON DELETE CASCADE los borre.
+      const threads = channel.type === 'TEXT' ? await repository.listThreadIds(channelId) : [];
       await repository.delete(channelId);
-      await repository.closePositionGap(
-        { serverId, categoryId: channel.categoryId },
-        channel.position,
-      );
+      if (channel.type !== 'THREAD') {
+        await repository.closePositionGap(
+          { serverId, categoryId: channel.categoryId },
+          channel.position,
+        );
+      }
+      const occurredAt = new Date();
       await outbox.append([
-        channelDeletedEvent(serverId, channelId, userId, new Date(), channel.createdAt),
+        channelDeletedEvent(serverId, channelId, userId, occurredAt, channel.createdAt),
+        ...threads.map((thread) =>
+          channelDeletedEvent(serverId, thread.id, userId, occurredAt, thread.createdAt),
+        ),
       ]);
     });
   }
