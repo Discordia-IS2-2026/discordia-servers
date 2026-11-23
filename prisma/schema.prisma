@@ -46,6 +46,7 @@ model Server {
   suspensions        ServerSuspension[]
   reports            ServerReport[]
   memberTimeouts     MemberTimeout[]
+  emojis             ServerEmoji[]
 }
 
 // Aislamiento temporal ("timeout") de un usuario en un servidor: mientras
@@ -224,6 +225,31 @@ model ServerReport {
   server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
 
   @@index([serverId, status, createdAt, id])
+}
+
+// Emojis personalizados de un servidor. Los carga y elimina el owner o quien tenga
+// MANAGE_EMOJIS/ADMINISTRATOR. Eliminar es una baja lógica (deletedAt): la imagen
+// sigue en el storage para que los mensajes y reacciones viejos se sigan viendo,
+// pero deja de contar para la capacidad y de poder usarse. El nombre es único
+// (sin distinguir mayúsculas) entre los activos: índice parcial en la migración.
+model ServerEmoji {
+  id          String    @id @default(uuid())
+  serverId    String
+  name        String    @db.VarChar(32)
+  // Clave del archivo en discordia-media (`emoji/<uuid>.<ext>`) y su URL pública.
+  objectKey   String    @unique
+  url         String
+  contentType String
+  sizeBytes   Int
+  animated    Boolean   @default(false)
+  createdBy   String
+  createdAt   DateTime  @default(now())
+  deletedAt   DateTime?
+  deletedBy   String?
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@index([serverId, createdAt, id])
 }
 
 model ServerBan {

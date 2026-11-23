@@ -820,6 +820,77 @@ servidor suspendido `403` (`server is suspended`), servidor inexistente `404`,
 método incorrecto `405` (`Allow: GET, PUT`), body demasiado grande `413`,
 content-type incorrecto `415`.
 
+### Emojis personalizados de un servidor
+
+```http
+GET    /servers/{serverId}/emojis
+POST   /servers/{serverId}/emojis
+DELETE /servers/{serverId}/emojis/{emojiId}
+GET    /servers/emojis?ids=<uuid>,<uuid>
+GET    /internal/emojis?ids=<uuid>,<uuid>&userId=<uuid>
+Content-Type: application/json
+X-User-Id: <UUID del actor>
+
+{ "name": "party_blob", "objectKey": "emoji/<uuid>.png" }
+```
+
+Tabla `ServerEmoji`. Carga y elimina el owner (aun sin Membership) o un miembro
+con un rol que tenga `MANAGE_EMOJIS` o `ADMINISTRATOR`
+(`EMOJI_MANAGE_PERMISSIONS`, en `RoleEmojiPermissionChecker`). `MANAGE_EMOJIS`
+es un permiso de rol: como `ADMINISTRATOR` y `MANAGE_ROLES`, no se acepta en
+`defaultPermissions` ni en los overrides de canal. El resto recibe `403`
+(`only the server owner or a member with MANAGE_EMOJIS or ADMINISTRATOR can manage emojis`).
+
+**Listar** (`GET`, cualquier miembro y el owner): `200 { serverId, emojis, capacity, canManage }`
+con los activos en orden de carga. `capacity` es `MAX_EMOJIS_PER_SERVER` (50,
+estáticos y animados juntos); `canManage` le dice a la UI si muestra la gestión.
+Quien no es miembro recibe `403`.
+
+**Cargar** (`POST`) en dos pasos:
+
+1. El cliente pide `POST /media/presign` con `purpose: "emoji"`. Media ya
+   rechaza con `422` un formato que no sea PNG, WebP o GIF o un archivo de más
+   de 5 MB, **antes** de subir nada. Después sube el archivo con el `PUT` firmado.
+2. Manda `{ name, objectKey }` acá. Servers:
+   - exige que `objectKey` tenga la forma `emoji/<uuid>.<png|webp|gif>` (`400`);
+   - autoriza (existencia `404` → permiso `403` → suspensión `403`);
+   - valida el nombre: 2 a 32 letras sin tildes, números o `_` (`400`);
+   - consulta el archivo **real** en media (`GET /media/objects/{key}`): si no
+     existe, no es PNG/WebP/GIF o pesa más de 5 MB → `422 emoji_invalid_file`;
+   - en una transacción Serializable vuelve a autorizar, cuenta los activos
+     (`422 emoji_capacity_reached` si ya hay 50) y mira que no haya otro activo
+     con el mismo nombre sin distinguir mayúsculas (`409 emoji_name_taken`).
+     El índice parcial `ServerEmoji_active_name_per_server` lo garantiza
+     también ante dos cargas simultáneas.
+   - Responde `201` con el emoji. Un GIF queda `animated: true`.
+
+Si la carga se rechaza **después** del permiso, servers borra el archivo del
+storage (`DELETE /media/{key}`), salvo que ya sea la imagen de otro emoji: no
+queda nada persistido (CA2). Sin permiso no se toca el archivo. Si media no
+responde: `503`, y el archivo se conserva para reintentar.
+
+**Eliminar** (`DELETE`): baja lógica (`deletedAt`, `deletedBy`), `204`. Libera
+el lugar y el nombre. La imagen **queda** en el storage: los mensajes y
+reacciones anteriores la siguen mostrando (CA3). Emoji inexistente, de otro
+servidor o ya eliminado → `404`.
+
+**Resolver** (`GET /servers/emojis?ids=`, cualquier usuario autenticado, hasta
+100 ids): `200 { emojis: [{ id, serverId, name, url, animated, available }] }`,
+incluidos los eliminados (`available: false`). Los clientes lo usan para
+dibujar emojis de otros servidores o ya eliminados que aparecen en mensajes y
+reacciones. `Cache-Control: private, max-age=60`.
+
+**Interno** (`GET /internal/emojis?ids=&userId=`, messaging): devuelve solo los
+que ese usuario puede usar ahora: activos, de un servidor no suspendido del que
+es owner o miembro. Messaging lo llama al enviar, editar y reaccionar, solo si
+el contenido trae emojis personalizados.
+
+Formato en mensajes y reacciones (lo valida messaging): `<:nombre:id>` para un
+emoji estático y `<a:nombre:id>` para uno animado.
+
+No se publican eventos: los clientes vuelven a pedir la lista al abrir el
+selector o el panel.
+
 ### Listar servidores de la plataforma (staff)
 
 ```http
@@ -1504,6 +1575,8 @@ Owner y `ADMINISTRATOR` siempre pueden mencionar a todo el servidor.
 `PIN_MESSAGES` (fijar y desfijar mensajes de un canal de texto, como en Discord)
 también es **opt-in** y funciona igual: se concede en el default, a un rol o
 como override de un canal de texto. Messaging lo exige para fijar y desfijar.
+`MANAGE_EMOJIS` (cargar y eliminar emojis personalizados) **no** se acepta acá,
+igual que `ADMINISTRATOR` y `MANAGE_ROLES`: solo se concede con un rol.
 Sin `VIEW_CHANNEL` en esta base, un miembro sin roles no puede abrir canales
 (check-membership responde `allowed: false`).
 

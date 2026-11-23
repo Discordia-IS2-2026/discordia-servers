@@ -41,6 +41,7 @@ test('Swagger documentation is available without database access', async (t) => 
   assert.deepEqual(Object.keys(spec.paths).sort(), [
     '/internal/channels/{channelId}/membership',
     '/internal/channels/{channelId}/visibility',
+    '/internal/emojis',
     '/internal/servers/{serverId}/mentions',
     '/invites/{code}',
     '/invites/{code}/join',
@@ -49,6 +50,7 @@ test('Swagger documentation is available without database access', async (t) => 
     '/readyz',
     '/servers',
     '/servers/common/{userId}',
+    '/servers/emojis',
     '/servers/me',
     '/servers/{serverId}',
     '/servers/{serverId}/bans',
@@ -62,6 +64,8 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}',
     '/servers/{serverId}/channels/{channelId}/threads',
     '/servers/{serverId}/default-role',
+    '/servers/{serverId}/emojis',
+    '/servers/{serverId}/emojis/{emojiId}',
     '/servers/{serverId}/invites',
     '/servers/{serverId}/invites/{invitationId}',
     '/servers/{serverId}/members',
@@ -321,6 +325,7 @@ test('Swagger documentation is available without database access', async (t) => 
       'MENTION_ROLES',
       'MENTION_EVERYONE',
       'PIN_MESSAGES',
+      'MANAGE_EMOJIS',
     ],
   );
   for (const status of ['400', '401', '403', '404', '405', '500'])

@@ -24,6 +24,7 @@ test('server default permissions HTTP contract (CA2)', async (t) => {
     'ADMINISTRATOR',
     'CONNECT_VOICE',
     'CREATE_INVITES',
+    'MANAGE_EMOJIS',
     'MANAGE_ROLES',
     'MENTION_EVERYONE',
     'MENTION_ROLES',

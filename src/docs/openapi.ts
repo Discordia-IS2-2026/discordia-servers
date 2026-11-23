@@ -89,6 +89,7 @@ export const openapi = {
     { name: 'Baneos' },
     { name: 'Reportes' },
     { name: 'Palabras prohibidas' },
+    { name: 'Emojis personalizados' },
     { name: 'Canales' },
     { name: 'Roles' },
     { name: 'Invitaciones' },
@@ -953,6 +954,147 @@ export const openapi = {
         },
       },
     },
+    '/servers/{serverId}/emojis': {
+      parameters: [
+        {
+          name: 'serverId',
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        },
+      ],
+      get: {
+        tags: ['Emojis personalizados'],
+        operationId: 'listServerEmojis',
+        summary: 'Listar los emojis personalizados del servidor',
+        description:
+          'Emojis activos (sin los eliminados), en orden de carga, con la capacidad (MAX_EMOJIS_PER_SERVER = 50) y canManage: si el actor puede cargar y eliminar (owner, MANAGE_EMOJIS o ADMINISTRATOR). Lo ve cualquier miembro y el owner.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '200': {
+            description: 'Emojis del servidor',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/ServerEmojiList' } },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('No es miembro, o el servidor está suspendido'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': errorResponse('Método no permitido'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+      post: {
+        tags: ['Emojis personalizados'],
+        operationId: 'createServerEmoji',
+        summary: 'Cargar un emoji personalizado',
+        description:
+          'Owner o miembro con MANAGE_EMOJIS o ADMINISTRATOR. El archivo se sube antes con POST /media/presign (purpose emoji: PNG, WebP o GIF de hasta 5 MB) y acá se manda su objectKey. Servers valida el archivo real contra media (no lo que declara el cliente), la capacidad y que el nombre no se repita entre los activos sin distinguir mayúsculas, todo en una transacción Serializable. Si la carga se rechaza después del permiso, el archivo se borra del storage. Un GIF queda animated: true.',
+        security: [{ MockUserId: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/CreateServerEmoji' } },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Emoji cargado',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/ServerEmoji' } },
+            },
+          },
+          '400': errorResponse('UUID, body, nombre u objectKey inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse(
+            'Requiere owner, MANAGE_EMOJIS o ADMINISTRATOR, o el servidor está suspendido',
+          ),
+          '404': errorResponse('Servidor inexistente'),
+          '405': errorResponse('Método no permitido'),
+          '409': errorResponse('Ya hay un emoji activo con ese nombre (code emoji_name_taken)'),
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '422': errorResponse(
+            'Archivo inexistente, de otro formato o mayor a 5 MB (code emoji_invalid_file), o servidor sin lugar (code emoji_capacity_reached)',
+          ),
+          '500': errorResponse('Error interno'),
+          '503': errorResponse('Media no responde'),
+        },
+      },
+    },
+    '/servers/{serverId}/emojis/{emojiId}': {
+      parameters: [
+        {
+          name: 'serverId',
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        },
+        { name: 'emojiId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+      ],
+      delete: {
+        tags: ['Emojis personalizados'],
+        operationId: 'deleteServerEmoji',
+        summary: 'Eliminar un emoji personalizado',
+        description:
+          'Owner o miembro con MANAGE_EMOJIS o ADMINISTRATOR. Baja lógica: deja de listarse, libera el lugar y el nombre, y messaging deja de aceptarlo en mensajes y reacciones nuevos. La imagen queda en el storage para que los mensajes y reacciones anteriores se sigan viendo.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '204': { description: 'Emoji eliminado' },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse(
+            'Requiere owner, MANAGE_EMOJIS o ADMINISTRATOR, o el servidor está suspendido',
+          ),
+          '404': errorResponse('Servidor o emoji inexistente (o ya eliminado)'),
+          '405': errorResponse('Método no permitido'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/emojis': {
+      get: {
+        tags: ['Emojis personalizados'],
+        operationId: 'resolveEmojis',
+        summary: 'Resolver emojis por id para dibujarlos',
+        description:
+          'Cualquier usuario autenticado. Devuelve nombre, imagen y servidor de hasta 100 ids, incluidos los eliminados (available: false), para que los clientes dibujen mensajes y reacciones con emojis de otros servidores o ya eliminados. Ids inexistentes se omiten.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'ids',
+            in: 'query',
+            required: true,
+            schema: { type: 'string' },
+            description: 'UUIDs separados por coma (hasta 100)',
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Emojis encontrados',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['emojis'],
+                  properties: {
+                    emojis: {
+                      type: 'array',
+                      items: { $ref: '#/components/schemas/ResolvedEmoji' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '400': errorResponse('ids ausente, inválido o más de 100'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '405': errorResponse('Método no permitido'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/servers/{serverId}/word-filter': {
       parameters: [
         {
@@ -1249,6 +1391,61 @@ export const openapi = {
           },
           '413': errorResponse('Cuerpo mayor a 16 KiB'),
           '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/internal/emojis': {
+      get: {
+        tags: ['Emojis personalizados'],
+        operationId: 'usableEmojis',
+        summary: 'Emojis que un usuario puede usar (interno, messaging)',
+        description:
+          'Messaging lo llama al enviar o editar un mensaje y al reaccionar, solo si hay emojis personalizados. Devuelve, de los ids pedidos, los activos de un servidor no suspendido del que userId es owner o miembro. Los demás (eliminados, de servidores ajenos) no vienen: messaging los deja como texto en el mensaje y rechaza la reacción.',
+        parameters: [
+          {
+            name: 'ids',
+            in: 'query',
+            required: true,
+            schema: { type: 'string' },
+            description: 'UUIDs separados por coma (hasta 100)',
+          },
+          {
+            name: 'userId',
+            in: 'query',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Emojis utilizables',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['emojis'],
+                  properties: {
+                    emojis: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        required: ['id', 'serverId', 'name', 'animated'],
+                        properties: {
+                          id: { type: 'string', format: 'uuid' },
+                          serverId: { type: 'string', format: 'uuid' },
+                          name: { type: 'string' },
+                          animated: { type: 'boolean' },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '400': errorResponse('ids o userId inválido'),
+          '405': errorResponse('Método no permitido'),
           '500': errorResponse('Error interno'),
         },
       },
@@ -3208,6 +3405,50 @@ export const openapi = {
             description:
               'Reemplazo completo. Vacío permitido; duplicados se normalizan y el resultado se ordena.',
           },
+        },
+      },
+      ServerEmoji: {
+        type: 'object',
+        required: ['id', 'serverId', 'name', 'url', 'animated', 'createdBy', 'createdAt'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          name: { type: 'string', pattern: '^[A-Za-z0-9_]{2,32}$' },
+          url: { type: 'string', format: 'uri' },
+          animated: { type: 'boolean' },
+          createdBy: { type: 'string', format: 'uuid' },
+          createdAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      ServerEmojiList: {
+        type: 'object',
+        required: ['serverId', 'emojis', 'capacity', 'canManage'],
+        properties: {
+          serverId: { type: 'string', format: 'uuid' },
+          emojis: { type: 'array', items: { $ref: '#/components/schemas/ServerEmoji' } },
+          capacity: { type: 'integer', example: 50 },
+          canManage: { type: 'boolean' },
+        },
+      },
+      CreateServerEmoji: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name', 'objectKey'],
+        properties: {
+          name: { type: 'string', pattern: '^[A-Za-z0-9_]{2,32}$', example: 'party_blob' },
+          objectKey: { type: 'string', example: 'emoji/0b0f7c4e-8e57-4b3c-9d8e-2a3c1d9f0a11.png' },
+        },
+      },
+      ResolvedEmoji: {
+        type: 'object',
+        required: ['id', 'serverId', 'name', 'url', 'animated', 'available'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          url: { type: 'string', format: 'uri' },
+          animated: { type: 'boolean' },
+          available: { type: 'boolean', description: 'false si el emoji fue eliminado' },
         },
       },
       UpdateWordFilter: {
