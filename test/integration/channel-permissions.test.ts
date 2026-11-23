@@ -109,6 +109,9 @@ test('channel role permissions against PostgreSQL', async (t) => {
       permissions,
       allowed: permissions.includes('VIEW_CHANNEL'),
       blockedWords: [],
+      ...(permissions.includes('VIEW_CHANNEL')
+        ? { serverName: 'Channel overrides', channelName: channel.name }
+        : {}),
     });
   };
   const reset = async () => {

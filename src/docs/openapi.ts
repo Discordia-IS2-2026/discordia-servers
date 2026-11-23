@@ -1520,6 +1520,16 @@ export const openapi = {
                       description:
                         'Solo presente mientras el usuario está aislado temporalmente (campo aditivo: ausente = no aislado). Voice no lo deja publicar audio; messaging rechaza el envío. El owner nunca lo trae.',
                     },
+                    serverName: {
+                      type: 'string',
+                      description:
+                        'Nombre del servidor. Solo si allowed (campo aditivo). Messaging lo guarda al reenviar un mensaje mostrando su origen.',
+                    },
+                    channelName: {
+                      type: 'string',
+                      description:
+                        'Nombre del canal (o del hilo). Solo si allowed (campo aditivo). Messaging lo guarda al reenviar un mensaje mostrando su origen.',
+                    },
                   },
                 },
                 examples: {
@@ -1530,6 +1540,8 @@ export const openapi = {
                       channelType: 'VOICE',
                       permissions: ['VIEW_CHANNEL', 'SEND_MESSAGES', 'CONNECT_VOICE'],
                       blockedWords: ['spoiler'],
+                      serverName: 'Discordia',
+                      channelName: 'general',
                     },
                   },
                   outsider: {
