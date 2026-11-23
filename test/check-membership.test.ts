@@ -32,11 +32,11 @@ test('internal check-membership HTTP contract', async (t) => {
     channelRolePermission: { findMany: async () => [] },
     channel: {
       findUnique: async () =>
-        channelExists ? { id: channelId, serverId: channelServerId, type } : null,
+        channelExists ? { id: channelId, serverId: channelServerId, type, name: 'general' } : null,
     },
     server: {
       findUnique: async () =>
-        serverExists ? { id: channelServerId, ownerId, blockedWords } : null,
+        serverExists ? { id: channelServerId, ownerId, blockedWords, name: 'Discordia' } : null,
     },
     membership: {
       findUnique: async ({
@@ -92,6 +92,8 @@ test('internal check-membership HTTP contract', async (t) => {
       channelType: type,
       permissions,
       blockedWords: allowed ? blockedWords : [],
+      // Los nombres solo van a quien ve el canal (los usa el reenvío de mensajes).
+      ...(allowed ? { serverName: 'Discordia', channelName: 'general' } : {}),
     });
   };
 
@@ -172,6 +174,8 @@ test('internal check-membership HTTP contract', async (t) => {
       channelType: type,
       permissions: PERMS,
       blockedWords,
+      serverName: 'Discordia',
+      channelName: 'general',
     });
 
     const deniedResponse = await request(outsiderId);

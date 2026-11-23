@@ -103,6 +103,9 @@ test('check-membership reads current role permissions from PostgreSQL', async (t
       allowed: permissions.includes('VIEW_CHANNEL'),
       // El fixture no carga palabras prohibidas (ver word-filter.test.ts).
       blockedWords: [],
+      ...(permissions.includes('VIEW_CHANNEL')
+        ? { serverName: 'Permission check fixture', channelName: channel.name }
+        : {}),
     });
   };
   const assignments = () =>
