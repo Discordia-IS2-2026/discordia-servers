@@ -28,6 +28,7 @@ import { PlatformMetricsService } from './modules/metrics/platform-metrics.servi
 import { createReportsController, type ReportsDependencies } from './modules/reports/index.js';
 import { createRolesController } from './modules/roles/index.js';
 import { createWordFilterController } from './modules/word-filter/index.js';
+import { createEmojisController, type EmojisDependencies } from './modules/emojis/index.js';
 import { createMemberTimeoutsController } from './modules/timeouts/index.js';
 import { config } from './config/index.js';
 import { issueSubscription, type RevocationCheck } from './realtime/protocol.js';
@@ -41,6 +42,7 @@ export const createApp = (
   realtimeDependencies: { secret?: string; isRevoked?: RevocationCheck } = {},
   staffDependencies: { secret?: string; isSessionRevoked?: SessionRevocationCheck } = {},
   reportDependencies: ReportsDependencies = {},
+  emojiDependencies: EmojisDependencies = {},
 ): http.Server => {
   const channelsController = createChannelsController(db);
   const categoriesController = createCategoriesController(db);
@@ -62,6 +64,7 @@ export const createApp = (
   const bansController = createBansController(db, banDependencies);
   const reportsController = createReportsController(db, reportDependencies);
   const wordFilterController = createWordFilterController(db);
+  const emojisController = createEmojisController(db, emojiDependencies);
   const staffController = createStaffController(
     db,
     createStaffAuthenticator(
@@ -246,6 +249,11 @@ export const createApp = (
         return;
       }
 
+      if (/^\/internal\/emojis\/?$/.test(pathname)) {
+        await emojisController.usable(req, res);
+        return;
+      }
+
       const resolveMentionsRoute = /^\/internal\/servers\/([^/]+)\/mentions\/?$/.exec(pathname);
       if (resolveMentionsRoute) {
         await membershipsController.resolveMentions(req, res, resolveMentionsRoute[1]);
@@ -280,6 +288,12 @@ export const createApp = (
 
       if (/^\/ownership-transfers\/me\/?$/.test(pathname)) {
         await ownershipController.listCurrentUserPending(req, res);
+        return;
+      }
+
+      // Antes que serverDetailRoute: "emojis" no es un serverId.
+      if (/^\/servers\/emojis\/?$/.test(pathname)) {
+        await emojisController.resolve(req, res);
         return;
       }
 
@@ -347,6 +361,18 @@ export const createApp = (
       const serverWordFilterRoute = /^\/servers\/([^/]+)\/word-filter\/?$/.exec(pathname);
       if (serverWordFilterRoute) {
         await wordFilterController.handle(req, res, serverWordFilterRoute[1]);
+        return;
+      }
+
+      const serverEmojiRoute = /^\/servers\/([^/]+)\/emojis\/([^/]+)\/?$/.exec(pathname);
+      if (serverEmojiRoute) {
+        await emojisController.item(req, res, serverEmojiRoute[1], serverEmojiRoute[2]);
+        return;
+      }
+
+      const serverEmojisRoute = /^\/servers\/([^/]+)\/emojis\/?$/.exec(pathname);
+      if (serverEmojisRoute) {
+        await emojisController.collection(req, res, serverEmojisRoute[1]);
         return;
       }
 

@@ -7,6 +7,7 @@ export const PERMISSION_CONNECT_VOICE = 'CONNECT_VOICE';
 export const PERMISSION_MENTION_ROLES = 'MENTION_ROLES';
 export const PERMISSION_MENTION_EVERYONE = 'MENTION_EVERYONE';
 export const PERMISSION_PIN_MESSAGES = 'PIN_MESSAGES';
+export const PERMISSION_MANAGE_EMOJIS = 'MANAGE_EMOJIS';
 
 export const VALID_PERMISSIONS = Object.freeze([
   PERMISSION_ADMINISTRATOR,
@@ -18,6 +19,7 @@ export const VALID_PERMISSIONS = Object.freeze([
   PERMISSION_MENTION_ROLES,
   PERMISSION_MENTION_EVERYONE,
   PERMISSION_PIN_MESSAGES,
+  PERMISSION_MANAGE_EMOJIS,
 ] as const);
 
 export type Permission = (typeof VALID_PERMISSIONS)[number];
@@ -38,17 +40,22 @@ export const DEFAULT_MEMBER_PERMISSIONS: readonly Permission[] = Object.freeze([
 export const isPermission = (value: unknown): value is Permission =>
   typeof value === 'string' && VALID_PERMISSIONS.some((permission) => permission === value);
 
+// Permisos administrativos: solo se conceden con un rol, nunca a todo miembro.
+// `MANAGE_EMOJIS` (cargar y eliminar emojis personalizados) entra en este grupo.
+const ROLE_ONLY_PERMISSIONS: readonly string[] = Object.freeze([
+  PERMISSION_ADMINISTRATOR,
+  PERMISSION_MANAGE_ROLES,
+  PERMISSION_MANAGE_EMOJIS,
+]);
+
 export const VALID_DEFAULT_PERMISSIONS = Object.freeze(
-  VALID_PERMISSIONS.filter(
-    (permission) =>
-      permission !== PERMISSION_ADMINISTRATOR && permission !== PERMISSION_MANAGE_ROLES,
-  ),
+  VALID_PERMISSIONS.filter((permission) => !ROLE_ONLY_PERMISSIONS.includes(permission)),
 );
 
 export const isDefaultPermission = (
   value: unknown,
 ): value is (typeof VALID_DEFAULT_PERMISSIONS)[number] =>
-  isPermission(value) && value !== PERMISSION_ADMINISTRATOR && value !== PERMISSION_MANAGE_ROLES;
+  isPermission(value) && !ROLE_ONLY_PERMISSIONS.includes(value);
 
 const CHANNEL_PERMISSIONS = Object.freeze({
   TEXT: Object.freeze([
