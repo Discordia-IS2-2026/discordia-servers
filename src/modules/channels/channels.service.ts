@@ -428,13 +428,17 @@ export class ChannelsService {
       // Un aislamiento vigente quita SEND_MESSAGES/MENTION_* después de resolver
       // todo (ver withoutTimedOutPermissions); VIEW_CHANNEL y CONNECT_VOICE quedan.
       const permissions = this.permissionsFromContext(context, channel);
+      const allowed = permissions.includes(PERMISSION_VIEW_CHANNEL);
       return {
-        allowed: permissions.includes(PERMISSION_VIEW_CHANNEL),
+        allowed,
         serverId: channel.serverId,
         channelType: channel.type,
         permissions,
-        blockedWords: permissions.includes(PERMISSION_VIEW_CHANNEL) ? server.blockedWords : [],
+        blockedWords: allowed ? server.blockedWords : [],
         ...(context.timedOutUntil ? { timedOutUntil: context.timedOutUntil.toISOString() } : {}),
+        // Solo a quien ve el canal; messaging los usa al reenviar un mensaje.
+        ...(allowed && server.name ? { serverName: server.name } : {}),
+        ...(allowed && channel.name ? { channelName: channel.name } : {}),
       };
     });
   }

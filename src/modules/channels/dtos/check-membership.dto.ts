@@ -26,6 +26,13 @@ export interface CheckMembershipResponseDto {
    * ya viene sin SEND_MESSAGES/MENTION_*; voice lo usa para no dejarlo publicar audio.
    */
   timedOutUntil?: string;
+  /**
+   * Nombres del servidor y del canal, solo si `allowed` (campos aditivos).
+   * Messaging los guarda al reenviar un mensaje, para mostrar de dónde viene a
+   * quien no está en ese servidor.
+   */
+  serverName?: string;
+  channelName?: string;
 }
 
 export const parseCheckMembership = (
