@@ -2830,7 +2830,7 @@ export const openapi = {
         operationId: 'updateThread',
         summary: 'Renombrar, archivar o resolver un hilo',
         description:
-          'Solo el owner del hilo (quien lo inició) puede renombrarlo, archivarlo o marcarlo como resuelto; el owner del servidor y ADMINISTRATOR reciben 403. Como en Stack Overflow, acceptedMessageId destaca el mensaje que respondió y deja el hilo resuelto (resolvedAt se conserva si ya lo estaba); resolved false lo reabre y quita la respuesta destacada; acceptedMessageId null solo quita el destacado. messaging no se consulta: el mensaje no se valida y los clientes lo resaltan si lo encuentran en el hilo. Al archivar se registra archivedAt; desarchivar lo limpia. Un hilo archivado queda de solo lectura salvo para su owner o un administrador. Cambiar el nombre registra una entrada en renames. Crear y editar un hilo publica server.order.updated para que los clientes recarguen sus hilos. Los campos omitidos se conservan.',
+          'Solo el owner del hilo (quien lo inició) puede renombrarlo, archivarlo o marcarlo como resuelto; el owner del servidor y ADMINISTRATOR reciben 403. Como en Stack Overflow, acceptedMessageId destaca el mensaje que respondió y deja el hilo resuelto (resolvedAt se conserva si ya lo estaba); resolved false lo reabre y quita la respuesta destacada; acceptedMessageId null solo quita el destacado. Resolver, destacar una respuesta nueva y reabrir agregan una entrada a resolutionEvents (RESOLVED, ANSWER_ACCEPTED con messageId, REOPENED); quitar el destacado no. messaging no se consulta: el mensaje no se valida y los clientes lo resaltan si lo encuentran en el hilo. Al archivar se registra archivedAt; desarchivar lo limpia. Un hilo archivado queda de solo lectura salvo para su owner o un administrador. Cambiar el nombre registra una entrada en renames. Crear y editar un hilo publica server.order.updated para que los clientes recarguen sus hilos. Los campos omitidos se conservan.',
         security: [{ MockUserId: [] }],
         requestBody: {
           required: true,
@@ -4093,6 +4093,7 @@ export const openapi = {
           'acceptedMessageId',
           'effectivePermissions',
           'renames',
+          'resolutionEvents',
         ],
         properties: {
           id: { type: 'string', format: 'uuid' },
@@ -4132,6 +4133,28 @@ export const openapi = {
                 id: { type: 'string', format: 'uuid' },
                 actorId: { type: 'string', format: 'uuid' },
                 name: { type: 'string' },
+                createdAt: { type: 'string', format: 'date-time' },
+              },
+            },
+          },
+          resolutionEvents: {
+            type: 'array',
+            description:
+              'Resoluciones en orden cronológico. Los clientes las muestran como avisos del sistema dentro del hilo.',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['id', 'actorId', 'kind', 'messageId', 'createdAt'],
+              properties: {
+                id: { type: 'string', format: 'uuid' },
+                actorId: { type: 'string', format: 'uuid' },
+                kind: { type: 'string', enum: ['RESOLVED', 'ANSWER_ACCEPTED', 'REOPENED'] },
+                messageId: {
+                  type: 'string',
+                  format: 'uuid',
+                  nullable: true,
+                  description: 'Mensaje destacado; solo en ANSWER_ACCEPTED.',
+                },
                 createdAt: { type: 'string', format: 'date-time' },
               },
             },

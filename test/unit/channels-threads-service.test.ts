@@ -66,6 +66,8 @@ const repositoryFor = (
           updateThread: async () => thread,
           listThreadRenames: async () => [],
           createThreadRename: async () => undefined,
+          listThreadResolutionEvents: async () => [],
+          createThreadResolutionEvents: async () => undefined,
           delete: async () => undefined,
           ...overrides,
         },
@@ -329,14 +331,18 @@ const ANSWER_ID = '11111111-1111-4111-8111-111111111111';
 
 const recordingRepository = (current: object = thread) => {
   const updates: Record<string, unknown>[] = [];
+  const events: Record<string, unknown>[] = [];
   const repository = repositoryFor({
+    createThreadResolutionEvents: async (input: Record<string, unknown>[]) => {
+      events.push(...input);
+    },
     findChannel: async (id: string) => (id === 'parent' ? parent : current),
     updateThread: async (_threadId: string, input: Record<string, unknown>) => {
       updates.push(input);
       return { ...current, ...input };
     },
   });
-  return { repository, updates };
+  return { repository, updates, events };
 };
 
 test('accepting an answer resolves the thread and highlights the message', async () => {
@@ -403,4 +409,66 @@ test('only the thread owner can resolve it or accept an answer', async () => {
     /only the member who started the thread/,
   );
   assert.equal(updates.length, 0);
+});
+
+const resolvedThread = {
+  ...thread,
+  resolved: true,
+  resolvedAt: new Date('2026-11-03T00:00:00.000Z'),
+  acceptedMessageId: ANSWER_ID,
+};
+
+test('resolution changes are recorded as system notices inside the thread', async () => {
+  const cases: [object, Parameters<ChannelsService['updateThread']>[3], unknown[]][] = [
+    [thread, { resolved: true }, [{ kind: 'RESOLVED', messageId: null }]],
+    [thread, { acceptedMessageId: ANSWER_ID }, [{ kind: 'ANSWER_ACCEPTED', messageId: ANSWER_ID }]],
+    [
+      resolvedThread,
+      { acceptedMessageId: '22222222-2222-4222-8222-222222222222' },
+      [{ kind: 'ANSWER_ACCEPTED', messageId: '22222222-2222-4222-8222-222222222222' }],
+    ],
+    [resolvedThread, { resolved: false }, [{ kind: 'REOPENED', messageId: null }]],
+    [resolvedThread, { acceptedMessageId: null }, []],
+    [resolvedThread, { acceptedMessageId: ANSWER_ID }, []],
+    [resolvedThread, { resolved: true }, []],
+    [thread, { resolved: false }, []],
+    [thread, { name: 'Otro nombre' }, []],
+  ];
+  for (const [current, input, expected] of cases) {
+    const { repository, events } = recordingRepository(current);
+    await new ChannelsService(repository).updateThread('server', 'thread', 'owner', input);
+    assert.deepEqual(
+      events,
+      (expected as object[]).map((event) => ({ ...event, threadId: 'thread', actorId: 'owner' })),
+      JSON.stringify(input),
+    );
+  }
+});
+
+test('getThread returns the resolution history in order', async () => {
+  const createdAt = new Date('2026-11-04T00:00:00.000Z');
+  const repository = repositoryFor({
+    listThreadResolutionEvents: async () => [
+      {
+        id: 'e1',
+        threadId: 'thread',
+        actorId: 'owner',
+        kind: 'RESOLVED',
+        messageId: null,
+        createdAt,
+      },
+    ],
+  });
+
+  const result = await new ChannelsService(repository).getThread('server', 'thread', 'owner');
+
+  assert.deepEqual(result.resolutionEvents, [
+    {
+      id: 'e1',
+      actorId: 'owner',
+      kind: 'RESOLVED',
+      messageId: null,
+      createdAt: createdAt.toISOString(),
+    },
+  ]);
 });

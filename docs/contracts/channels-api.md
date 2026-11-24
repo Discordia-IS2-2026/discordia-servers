@@ -145,6 +145,10 @@ Cada hilo guarda `parentChannelId`, `ownerId`, `archived`, `archivedAt`, el
   `{ "resolved": false }` lo reabre y quita la respuesta. El hilo expone
   `resolved`, `resolvedAt` y `acceptedMessageId`; Messaging no se consulta, así
   que los clientes resaltan el mensaje si lo encuentran en el hilo.
+  Resolver, destacar una respuesta nueva y reabrir agregan una entrada a
+  `resolutionEvents` (`{ id, actorId, kind, messageId, createdAt }`, con `kind`
+  `RESOLVED`, `ANSWER_ACCEPTED` o `REOPENED`), que los clientes muestran como
+  aviso del sistema dentro del hilo; quitar el destacado no deja aviso.
 - `DELETE /servers/{serverId}/threads/{threadId}` devuelve `204`, emite
   `channel.deleted` para el hilo y elimina el registro en cascada.
 

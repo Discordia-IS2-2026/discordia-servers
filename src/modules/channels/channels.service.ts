@@ -77,6 +77,24 @@ const threadResolution = (
   };
 };
 
+/**
+ * Avisos del cambio de resolución: destacar una respuesta nueva (aunque eso
+ * también resuelva el hilo) da un solo aviso; quitar el destacado no da ninguno.
+ */
+const threadResolutionEvents = (
+  thread: { resolved: boolean; acceptedMessageId: string | null },
+  next: { resolved?: boolean; acceptedMessageId?: string | null },
+): { kind: 'RESOLVED' | 'ANSWER_ACCEPTED' | 'REOPENED'; messageId: string | null }[] => {
+  const resolved = next.resolved ?? thread.resolved;
+  if (thread.resolved && !resolved) return [{ kind: 'REOPENED', messageId: null }];
+  const accepted =
+    next.acceptedMessageId === undefined ? thread.acceptedMessageId : next.acceptedMessageId;
+  if (accepted && accepted !== thread.acceptedMessageId)
+    return [{ kind: 'ANSWER_ACCEPTED', messageId: accepted }];
+  if (!thread.resolved && resolved) return [{ kind: 'RESOLVED', messageId: null }];
+  return [];
+};
+
 export class ChannelsService {
   constructor(
     private readonly repository: ChannelsRepository,
@@ -620,7 +638,11 @@ export class ChannelsService {
       const permissions = this.permissionsFromContext(context, thread);
       if (!permissions.includes(PERMISSION_VIEW_CHANNEL))
         throw new ForbiddenError('only members who can view the channel can view its threads');
-      return toThreadResponse(thread, permissions, await repository.listThreadRenames(thread.id));
+      const [renames, resolutionEvents] = await Promise.all([
+        repository.listThreadRenames(thread.id),
+        repository.listThreadResolutionEvents(thread.id),
+      ]);
+      return toThreadResponse(thread, permissions, renames, resolutionEvents);
     });
   }
 
@@ -683,10 +705,17 @@ export class ChannelsService {
           : input.archived
             ? (thread.archivedAt ?? new Date())
             : null;
+      const resolution = threadResolution(thread, input);
+      // Resolver, destacar una respuesta y reabrir quedan como avisos dentro del hilo.
+      const resolutionEvents = threadResolutionEvents(thread, { ...input, ...resolution });
+      if (resolutionEvents.length)
+        await repository.createThreadResolutionEvents(
+          resolutionEvents.map((event) => ({ ...event, threadId, actorId: userId })),
+        );
       const updated = await repository.updateThread(threadId, {
         ...input,
         ...(archivedAt !== undefined ? { archivedAt } : {}),
-        ...threadResolution(thread, input),
+        ...resolution,
       });
       await outbox.append([serverOrderUpdatedEvent(serverId)]);
       const { context } = await this.threadPermissionContext(
