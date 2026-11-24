@@ -297,6 +297,12 @@ export const createApp = (
         return;
       }
 
+      // Antes que serverDetailRoute: "templates" no es un serverId.
+      if (/^\/servers\/templates\/?$/.test(pathname)) {
+        serversController.listTemplates(req, res);
+        return;
+      }
+
       if (/^\/servers\/me\/?$/.test(pathname)) {
         await serversController.listCurrentUser(req, res);
         return;

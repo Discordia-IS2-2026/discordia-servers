@@ -44,15 +44,20 @@ test('parseCreateServer trims valid fields and enforces exact boundaries', () =>
   assert.deepEqual(parseCreateServer({ name: ` ${maximum} ` }), {
     name: maximum,
     iconUrl: null,
+    template: 'custom',
   });
   assert.deepEqual(
     parseCreateServer({ name: ' Server ', iconUrl: ` ${media}/server_icon/a.png ` }),
-    { name: 'Server', iconUrl: `${media}/server_icon/a.png` },
+    { name: 'Server', iconUrl: `${media}/server_icon/a.png`, template: 'custom' },
   );
   assert.deepEqual(parseCreateServer({ name: 'Server', iconUrl: null }), {
     name: 'Server',
     iconUrl: null,
+    template: 'custom',
   });
+  for (const template of ['custom', 'gaming', 'friends', 'study', 'school']) {
+    assert.equal(parseCreateServer({ name: 'Server', template }).template, template);
+  }
   rejects(parseCreateServer, [
     null,
     [],
@@ -67,6 +72,10 @@ test('parseCreateServer trims valid fields and enforces exact boundaries', () =>
     { name: 'Server', iconUrl: 3 },
     { name: 'Server', iconUrl: 'https://evil.example/icon.png' },
     { name: 'Server', unknown: true },
+    { name: 'Server', template: 'unknown' },
+    { name: 'Server', template: 'GAMING' },
+    { name: 'Server', template: null },
+    { name: 'Server', template: 1 },
   ]);
 });
 

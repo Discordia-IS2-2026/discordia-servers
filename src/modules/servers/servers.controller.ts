@@ -6,6 +6,7 @@ import { readJson, sendJson } from '../../http/json.js';
 import { parseCreateServer } from './dtos/create-server.dto.js';
 import { parseUpdateServer } from './dtos/update-server.dto.js';
 import type { ServersService } from './servers.service.js';
+import { listServerTemplates } from './servers.templates.js';
 
 export class ServersController {
   constructor(
@@ -46,6 +47,13 @@ export class ServersController {
 
     const userId = getUserId(req.headers);
     sendJson(res, 200, await this.service.listForUser(userId));
+  }
+
+  /** Catálogo de plantillas para "Crear servidor". Es fijo: no toca la base. */
+  listTemplates(req: IncomingMessage, res: ServerResponse): void {
+    if (req.method !== 'GET') throw new MethodNotAllowedError(['GET']);
+    getUserId(req.headers);
+    sendJson(res, 200, listServerTemplates());
   }
 
   async listCommon(

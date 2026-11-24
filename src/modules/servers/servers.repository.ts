@@ -9,7 +9,7 @@ export interface DefaultChannelData {
   name: string;
   type: 'TEXT' | 'VOICE';
   position: number;
-  categoryId: null;
+  categoryId: string | null;
 }
 
 export class ServersTransactionRepository {
@@ -59,6 +59,15 @@ export class ServersTransactionRepository {
 
   createMembership(serverId: string, userId: string) {
     return this.tx.membership.create({ data: { serverId, userId } });
+  }
+
+  /** Crea una categoría y devuelve su id (los canales de la plantilla lo necesitan). */
+  async createCategory(serverId: string, name: string, position: number) {
+    const category = await this.tx.category.create({
+      data: { serverId, name, position },
+      select: { id: true },
+    });
+    return category.id;
   }
 
   createChannels(serverId: string, channels: readonly DefaultChannelData[]) {
