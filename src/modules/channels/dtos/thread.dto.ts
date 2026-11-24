@@ -39,6 +39,11 @@ export interface ThreadResponseDto extends ChannelResponseDto {
   archived: boolean;
   archivedAt: string | null;
   sourceMessageId: string | null;
+  /** Marcado como resuelto por quien inició el hilo. */
+  resolved: boolean;
+  resolvedAt: string | null;
+  /** Mensaje del hilo destacado como respuesta (null si no hay). */
+  acceptedMessageId: string | null;
   effectivePermissions: string[];
   /** Renombres en orden cronológico, para los avisos del sistema dentro del hilo. */
   renames: ThreadRenameResponseDto[];
@@ -66,6 +71,9 @@ export const toThreadResponse = (
     archived: thread.archived,
     archivedAt: thread.archivedAt?.toISOString() ?? null,
     sourceMessageId: thread.sourceMessageId,
+    resolved: thread.resolved,
+    resolvedAt: thread.resolvedAt?.toISOString() ?? null,
+    acceptedMessageId: thread.acceptedMessageId,
     effectivePermissions,
     renames: renames.map((rename) => ({
       id: rename.id,

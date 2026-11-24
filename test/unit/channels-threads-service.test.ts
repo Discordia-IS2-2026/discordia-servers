@@ -19,6 +19,9 @@ const parent = {
   archived: false,
   archivedAt: null,
   sourceMessageId: null,
+  resolved: false,
+  resolvedAt: null,
+  acceptedMessageId: null,
 };
 
 const thread = {
@@ -35,6 +38,9 @@ const thread = {
   archived: false,
   archivedAt: null,
   sourceMessageId: 'message',
+  resolved: false,
+  resolvedAt: null,
+  acceptedMessageId: null,
 };
 
 const repositoryFor = (
@@ -317,4 +323,84 @@ test('the member who started a thread can rename and archive it', async () => {
 
   assert.equal(renamed.name, 'Nuevo');
   assert.equal(archived.archived, true);
+});
+
+const ANSWER_ID = '11111111-1111-4111-8111-111111111111';
+
+const recordingRepository = (current: object = thread) => {
+  const updates: Record<string, unknown>[] = [];
+  const repository = repositoryFor({
+    findChannel: async (id: string) => (id === 'parent' ? parent : current),
+    updateThread: async (_threadId: string, input: Record<string, unknown>) => {
+      updates.push(input);
+      return { ...current, ...input };
+    },
+  });
+  return { repository, updates };
+};
+
+test('accepting an answer resolves the thread and highlights the message', async () => {
+  const { repository, updates } = recordingRepository();
+
+  const result = await new ChannelsService(repository).updateThread('server', 'thread', 'owner', {
+    acceptedMessageId: ANSWER_ID,
+  });
+
+  assert.equal(updates[0]?.resolved, true);
+  assert.ok(updates[0]?.resolvedAt instanceof Date);
+  assert.equal(result.resolved, true);
+  assert.equal(result.acceptedMessageId, ANSWER_ID);
+  assert.equal(typeof result.resolvedAt, 'string');
+});
+
+test('reopening a thread clears the accepted answer', async () => {
+  const { repository, updates } = recordingRepository({
+    ...thread,
+    resolved: true,
+    resolvedAt: new Date('2026-11-03T00:00:00.000Z'),
+    acceptedMessageId: ANSWER_ID,
+  });
+
+  const result = await new ChannelsService(repository).updateThread('server', 'thread', 'owner', {
+    resolved: false,
+  });
+
+  assert.deepEqual(updates[0], { resolved: false, resolvedAt: null, acceptedMessageId: null });
+  assert.equal(result.resolved, false);
+  assert.equal(result.acceptedMessageId, null);
+  assert.equal(result.resolvedAt, null);
+});
+
+test('changing or removing the accepted answer keeps the thread resolved since the same date', async () => {
+  const resolvedAt = new Date('2026-11-03T00:00:00.000Z');
+  const { repository, updates } = recordingRepository({
+    ...thread,
+    resolved: true,
+    resolvedAt,
+    acceptedMessageId: ANSWER_ID,
+  });
+  const service = new ChannelsService(repository);
+
+  await service.updateThread('server', 'thread', 'owner', {
+    acceptedMessageId: '22222222-2222-4222-8222-222222222222',
+  });
+  await service.updateThread('server', 'thread', 'owner', { acceptedMessageId: null });
+
+  assert.equal(updates[0]?.resolvedAt, resolvedAt);
+  assert.deepEqual(updates[1], { acceptedMessageId: null });
+});
+
+test('only the thread owner can resolve it or accept an answer', async () => {
+  const { repository, updates } = recordingRepository();
+  const service = new ChannelsService(repository);
+
+  await assert.rejects(
+    service.updateThread('server', 'thread', 'member', { resolved: true }),
+    /only the member who started the thread/,
+  );
+  await assert.rejects(
+    service.updateThread('server', 'thread', 'member', { acceptedMessageId: ANSWER_ID }),
+    /only the member who started the thread/,
+  );
+  assert.equal(updates.length, 0);
 });

@@ -3,6 +3,7 @@ import test from 'node:test';
 import { BadRequestError, NotFoundError } from '../../src/http/errors.js';
 import { parseCreateChannel } from '../../src/modules/channels/dtos/create-channel.dto.js';
 import { parseUpdateChannel } from '../../src/modules/channels/dtos/update-channel.dto.js';
+import { parseUpdateThread } from '../../src/modules/channels/dtos/update-thread.dto.js';
 import { parseCreateInvitation } from '../../src/modules/invitations/dtos/create-invitation.dto.js';
 import { parseInvitationCode } from '../../src/modules/invitations/dtos/invitation-code.dto.js';
 import { parseCreateServer as parseCreate } from '../../src/modules/servers/dtos/create-server.dto.js';
@@ -156,5 +157,25 @@ test('parseInvitationCode accepts only the current URL-safe 32-character contrac
   assert.equal(parseInvitationCode(code), code);
   for (const value of [undefined, '', 'a'.repeat(31), 'a'.repeat(33), 'invalid/code']) {
     assert.throws(() => parseInvitationCode(value), NotFoundError);
+  }
+});
+
+test('parseUpdateThread accepts resolution fields and rejects contradictions', () => {
+  const answer = '11111111-1111-4111-8111-111111111111';
+  assert.deepEqual(parseUpdateThread({ resolved: true }), { resolved: true });
+  assert.deepEqual(parseUpdateThread({ acceptedMessageId: answer }), { acceptedMessageId: answer });
+  assert.deepEqual(parseUpdateThread({ acceptedMessageId: null }), { acceptedMessageId: null });
+  assert.deepEqual(parseUpdateThread({ resolved: false, acceptedMessageId: null }), {
+    resolved: false,
+    acceptedMessageId: null,
+  });
+  for (const body of [
+    { resolved: 'yes' },
+    { acceptedMessageId: 'not-a-uuid' },
+    { acceptedMessageId: 42 },
+    { resolved: false, acceptedMessageId: answer },
+    { solved: true },
+  ]) {
+    assert.throws(() => parseUpdateThread(body), BadRequestError);
   }
 });

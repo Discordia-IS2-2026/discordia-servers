@@ -2828,9 +2828,9 @@ export const openapi = {
       patch: {
         tags: ['Canales'],
         operationId: 'updateThread',
-        summary: 'Renombrar o archivar un hilo',
+        summary: 'Renombrar, archivar o resolver un hilo',
         description:
-          'Solo el owner del hilo (quien lo inició) puede renombrarlo o archivarlo; el owner del servidor y ADMINISTRATOR reciben 403. Al archivar se registra archivedAt; desarchivar lo limpia. Un hilo archivado queda de solo lectura salvo para su owner o un administrador. Cambiar el nombre registra una entrada en renames. Crear y editar un hilo publica server.order.updated para que los clientes recarguen sus hilos. Los campos omitidos se conservan.',
+          'Solo el owner del hilo (quien lo inició) puede renombrarlo, archivarlo o marcarlo como resuelto; el owner del servidor y ADMINISTRATOR reciben 403. Como en Stack Overflow, acceptedMessageId destaca el mensaje que respondió y deja el hilo resuelto (resolvedAt se conserva si ya lo estaba); resolved false lo reabre y quita la respuesta destacada; acceptedMessageId null solo quita el destacado. messaging no se consulta: el mensaje no se valida y los clientes lo resaltan si lo encuentran en el hilo. Al archivar se registra archivedAt; desarchivar lo limpia. Un hilo archivado queda de solo lectura salvo para su owner o un administrador. Cambiar el nombre registra una entrada en renames. Crear y editar un hilo publica server.order.updated para que los clientes recarguen sus hilos. Los campos omitidos se conservan.',
         security: [{ MockUserId: [] }],
         requestBody: {
           required: true,
@@ -2841,6 +2841,11 @@ export const openapi = {
                 rename: { value: { name: 'Plan de lanzamiento v2' } },
                 archive: { value: { archived: true } },
                 unarchive: { value: { archived: false } },
+                resolve: { value: { resolved: true } },
+                acceptAnswer: {
+                  value: { acceptedMessageId: '44444444-4444-4444-8444-444444444444' },
+                },
+                reopen: { value: { resolved: false } },
               },
             },
           },
@@ -2850,7 +2855,9 @@ export const openapi = {
             description: 'Hilo actualizado',
             content: { 'application/json': { schema: { $ref: '#/components/schemas/Thread' } } },
           },
-          '400': errorResponse('JSON inválido, sin campos o nombre fuera de rango'),
+          '400': errorResponse(
+            'JSON inválido, sin campos, nombre fuera de rango o resolved false con acceptedMessageId',
+          ),
           '401': errorResponse('Identidad ausente o inválida'),
           '403': errorResponse('Requiere ser owner del hilo o ADMINISTRATOR'),
           '404': errorResponse('Servidor o hilo inexistente'),
@@ -4050,6 +4057,18 @@ export const openapi = {
             description:
               'true registra archivedAt y deja el hilo de solo lectura; false lo reactiva y limpia archivedAt.',
           },
+          resolved: {
+            type: 'boolean',
+            description:
+              'true marca el hilo como resuelto; false lo reabre y quita acceptedMessageId.',
+          },
+          acceptedMessageId: {
+            type: 'string',
+            format: 'uuid',
+            nullable: true,
+            description:
+              'Mensaje del hilo destacado como respuesta; un UUID deja el hilo resuelto y null quita el destacado.',
+          },
         },
       },
       Thread: {
@@ -4069,6 +4088,9 @@ export const openapi = {
           'archived',
           'archivedAt',
           'sourceMessageId',
+          'resolved',
+          'resolvedAt',
+          'acceptedMessageId',
           'effectivePermissions',
           'renames',
         ],
@@ -4090,6 +4112,14 @@ export const openapi = {
           archived: { type: 'boolean' },
           archivedAt: { type: 'string', format: 'date-time', nullable: true },
           sourceMessageId: { type: 'string', format: 'uuid', nullable: true },
+          resolved: { type: 'boolean' },
+          resolvedAt: { type: 'string', format: 'date-time', nullable: true },
+          acceptedMessageId: {
+            type: 'string',
+            format: 'uuid',
+            nullable: true,
+            description: 'Mensaje del hilo destacado como respuesta.',
+          },
           renames: {
             type: 'array',
             description:

@@ -117,8 +117,9 @@ en la API; el repositorio web aún no tiene una interfaz implementada.
 Los hilos son canales con `type: "THREAD"`. No aparecen en
 `GET /servers/{serverId}/channels`; se consultan desde su canal padre y
 reutilizan los mensajes de Messaging con el UUID del hilo como `channelId`.
-Cada hilo guarda `parentChannelId`, `ownerId`, `archived`, `archivedAt` y el
-`sourceMessageId` opcional del mensaje que lo originó.
+Cada hilo guarda `parentChannelId`, `ownerId`, `archived`, `archivedAt`, el
+`sourceMessageId` opcional del mensaje que lo originó y su estado de resuelto
+(`resolved`, `resolvedAt`, `acceptedMessageId`).
 
 - `GET /servers/{serverId}/channels/{channelId}/threads?includeArchived=true|false`
   devuelve `200` con los hilos del canal padre, ordenados por creación
@@ -137,6 +138,13 @@ Cada hilo guarda `parentChannelId`, `ownerId`, `archived`, `archivedAt` y el
   lo limpia. Cambiar el nombre agrega una entrada a `renames`
   (`{ id, actorId, name, createdAt }`), que los clientes muestran como aviso del
   sistema dentro del hilo.
+- El mismo `PATCH` marca el hilo como resuelto, como en Stack Overflow (también
+  solo su owner): `{ "resolved": true }` lo resuelve sin destacar respuesta,
+  `{ "acceptedMessageId": "uuid" }` destaca el mensaje que lo resolvió y lo deja
+  resuelto, `{ "acceptedMessageId": null }` quita el destacado y
+  `{ "resolved": false }` lo reabre y quita la respuesta. El hilo expone
+  `resolved`, `resolvedAt` y `acceptedMessageId`; Messaging no se consulta, así
+  que los clientes resaltan el mensaje si lo encuentran en el hilo.
 - `DELETE /servers/{serverId}/threads/{threadId}` devuelve `204`, emite
   `channel.deleted` para el hilo y elimina el registro en cascada.
 

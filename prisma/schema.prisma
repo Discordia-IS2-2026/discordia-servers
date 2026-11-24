@@ -298,6 +298,10 @@ model Channel {
   archived           Boolean     @default(false)
   archivedAt         DateTime?
   sourceMessageId    String?
+  // Hilo resuelto: lo marca quien lo inició y puede destacar la respuesta.
+  resolved           Boolean     @default(false)
+  resolvedAt         DateTime?
+  acceptedMessageId  String?
 
   server          Server                  @relation(fields: [serverId], references: [id])
   category        Category?               @relation(fields: [categoryId], references: [id])

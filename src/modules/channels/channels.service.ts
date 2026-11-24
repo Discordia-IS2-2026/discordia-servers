@@ -57,6 +57,26 @@ const versionConflict = () =>
 const samePermissions = (a: readonly string[], b: readonly string[]): boolean =>
   JSON.stringify([...new Set(a)].sort()) === JSON.stringify([...new Set(b)].sort());
 
+/**
+ * Estado de resuelto, estilo Stack Overflow: destacar una respuesta deja el hilo
+ * resuelto, y volver a abrirlo quita la respuesta destacada. messaging no se
+ * consulta: los clientes resaltan el mensaje si lo encuentran en el hilo.
+ */
+const threadResolution = (
+  thread: { resolved: boolean; resolvedAt: Date | null; acceptedMessageId: string | null },
+  input: UpdateThreadInput,
+): { resolved?: boolean; resolvedAt?: Date | null; acceptedMessageId?: string | null } => {
+  const resolved =
+    input.resolved ?? (typeof input.acceptedMessageId === 'string' ? true : undefined);
+  if (resolved === undefined) return {};
+  if (!resolved) return { resolved: false, resolvedAt: null, acceptedMessageId: null };
+  // Re-marcar un hilo ya resuelto (p. ej. cambiar la respuesta) conserva la fecha.
+  return {
+    resolved: true,
+    resolvedAt: thread.resolved && thread.resolvedAt ? thread.resolvedAt : new Date(),
+  };
+};
+
 export class ChannelsService {
   constructor(
     private readonly repository: ChannelsRepository,
@@ -650,7 +670,9 @@ export class ChannelsService {
       // Renombrar y archivar (o desarchivar) es solo de quien inició el hilo:
       // ni el owner del servidor ni un ADMINISTRATOR pueden hacerlo por él.
       if (thread.ownerId !== userId)
-        throw new ForbiddenError('only the member who started the thread can rename or archive it');
+        throw new ForbiddenError(
+          'only the member who started the thread can rename, archive or resolve it',
+        );
       assertServerNotSuspended(server);
       // Cada cambio de nombre queda como aviso del sistema dentro del hilo.
       if (input.name !== undefined && input.name !== thread.name)
@@ -664,6 +686,7 @@ export class ChannelsService {
       const updated = await repository.updateThread(threadId, {
         ...input,
         ...(archivedAt !== undefined ? { archivedAt } : {}),
+        ...threadResolution(thread, input),
       });
       await outbox.append([serverOrderUpdatedEvent(serverId)]);
       const { context } = await this.threadPermissionContext(

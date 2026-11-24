@@ -215,7 +215,14 @@ export class ChannelsTransactionRepository {
 
   updateThread(
     threadId: string,
-    input: { name?: string; archived?: boolean; archivedAt?: Date | null },
+    input: {
+      name?: string;
+      archived?: boolean;
+      archivedAt?: Date | null;
+      resolved?: boolean;
+      resolvedAt?: Date | null;
+      acceptedMessageId?: string | null;
+    },
   ) {
     return this.tx.channel.update({
       where: { id: threadId },
