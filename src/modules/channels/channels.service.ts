@@ -57,6 +57,44 @@ const versionConflict = () =>
 const samePermissions = (a: readonly string[], b: readonly string[]): boolean =>
   JSON.stringify([...new Set(a)].sort()) === JSON.stringify([...new Set(b)].sort());
 
+/**
+ * Estado de resuelto, estilo Stack Overflow: destacar una respuesta deja el hilo
+ * resuelto, y volver a abrirlo quita la respuesta destacada. messaging no se
+ * consulta: los clientes resaltan el mensaje si lo encuentran en el hilo.
+ */
+const threadResolution = (
+  thread: { resolved: boolean; resolvedAt: Date | null; acceptedMessageId: string | null },
+  input: UpdateThreadInput,
+): { resolved?: boolean; resolvedAt?: Date | null; acceptedMessageId?: string | null } => {
+  const resolved =
+    input.resolved ?? (typeof input.acceptedMessageId === 'string' ? true : undefined);
+  if (resolved === undefined) return {};
+  if (!resolved) return { resolved: false, resolvedAt: null, acceptedMessageId: null };
+  // Re-marcar un hilo ya resuelto (p. ej. cambiar la respuesta) conserva la fecha.
+  return {
+    resolved: true,
+    resolvedAt: thread.resolved && thread.resolvedAt ? thread.resolvedAt : new Date(),
+  };
+};
+
+/**
+ * Avisos del cambio de resolución: destacar una respuesta nueva (aunque eso
+ * también resuelva el hilo) da un solo aviso; quitar el destacado no da ninguno.
+ */
+const threadResolutionEvents = (
+  thread: { resolved: boolean; acceptedMessageId: string | null },
+  next: { resolved?: boolean; acceptedMessageId?: string | null },
+): { kind: 'RESOLVED' | 'ANSWER_ACCEPTED' | 'REOPENED'; messageId: string | null }[] => {
+  const resolved = next.resolved ?? thread.resolved;
+  if (thread.resolved && !resolved) return [{ kind: 'REOPENED', messageId: null }];
+  const accepted =
+    next.acceptedMessageId === undefined ? thread.acceptedMessageId : next.acceptedMessageId;
+  if (accepted && accepted !== thread.acceptedMessageId)
+    return [{ kind: 'ANSWER_ACCEPTED', messageId: accepted }];
+  if (!thread.resolved && resolved) return [{ kind: 'RESOLVED', messageId: null }];
+  return [];
+};
+
 export class ChannelsService {
   constructor(
     private readonly repository: ChannelsRepository,
@@ -600,7 +638,11 @@ export class ChannelsService {
       const permissions = this.permissionsFromContext(context, thread);
       if (!permissions.includes(PERMISSION_VIEW_CHANNEL))
         throw new ForbiddenError('only members who can view the channel can view its threads');
-      return toThreadResponse(thread, permissions, await repository.listThreadRenames(thread.id));
+      const [renames, resolutionEvents] = await Promise.all([
+        repository.listThreadRenames(thread.id),
+        repository.listThreadResolutionEvents(thread.id),
+      ]);
+      return toThreadResponse(thread, permissions, renames, resolutionEvents);
     });
   }
 
@@ -650,7 +692,9 @@ export class ChannelsService {
       // Renombrar y archivar (o desarchivar) es solo de quien inició el hilo:
       // ni el owner del servidor ni un ADMINISTRATOR pueden hacerlo por él.
       if (thread.ownerId !== userId)
-        throw new ForbiddenError('only the member who started the thread can rename or archive it');
+        throw new ForbiddenError(
+          'only the member who started the thread can rename, archive or resolve it',
+        );
       assertServerNotSuspended(server);
       // Cada cambio de nombre queda como aviso del sistema dentro del hilo.
       if (input.name !== undefined && input.name !== thread.name)
@@ -661,9 +705,17 @@ export class ChannelsService {
           : input.archived
             ? (thread.archivedAt ?? new Date())
             : null;
+      const resolution = threadResolution(thread, input);
+      // Resolver, destacar una respuesta y reabrir quedan como avisos dentro del hilo.
+      const resolutionEvents = threadResolutionEvents(thread, { ...input, ...resolution });
+      if (resolutionEvents.length)
+        await repository.createThreadResolutionEvents(
+          resolutionEvents.map((event) => ({ ...event, threadId, actorId: userId })),
+        );
       const updated = await repository.updateThread(threadId, {
         ...input,
         ...(archivedAt !== undefined ? { archivedAt } : {}),
+        ...resolution,
       });
       await outbox.append([serverOrderUpdatedEvent(serverId)]);
       const { context } = await this.threadPermissionContext(

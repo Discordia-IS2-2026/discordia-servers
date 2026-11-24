@@ -19,6 +19,9 @@ const parent = {
   archived: false,
   archivedAt: null,
   sourceMessageId: null,
+  resolved: false,
+  resolvedAt: null,
+  acceptedMessageId: null,
 };
 
 const thread = {
@@ -35,6 +38,9 @@ const thread = {
   archived: false,
   archivedAt: null,
   sourceMessageId: 'message',
+  resolved: false,
+  resolvedAt: null,
+  acceptedMessageId: null,
 };
 
 const repositoryFor = (
@@ -60,6 +66,8 @@ const repositoryFor = (
           updateThread: async () => thread,
           listThreadRenames: async () => [],
           createThreadRename: async () => undefined,
+          listThreadResolutionEvents: async () => [],
+          createThreadResolutionEvents: async () => undefined,
           delete: async () => undefined,
           ...overrides,
         },
@@ -317,4 +325,150 @@ test('the member who started a thread can rename and archive it', async () => {
 
   assert.equal(renamed.name, 'Nuevo');
   assert.equal(archived.archived, true);
+});
+
+const ANSWER_ID = '11111111-1111-4111-8111-111111111111';
+
+const recordingRepository = (current: object = thread) => {
+  const updates: Record<string, unknown>[] = [];
+  const events: Record<string, unknown>[] = [];
+  const repository = repositoryFor({
+    createThreadResolutionEvents: async (input: Record<string, unknown>[]) => {
+      events.push(...input);
+    },
+    findChannel: async (id: string) => (id === 'parent' ? parent : current),
+    updateThread: async (_threadId: string, input: Record<string, unknown>) => {
+      updates.push(input);
+      return { ...current, ...input };
+    },
+  });
+  return { repository, updates, events };
+};
+
+test('accepting an answer resolves the thread and highlights the message', async () => {
+  const { repository, updates } = recordingRepository();
+
+  const result = await new ChannelsService(repository).updateThread('server', 'thread', 'owner', {
+    acceptedMessageId: ANSWER_ID,
+  });
+
+  assert.equal(updates[0]?.resolved, true);
+  assert.ok(updates[0]?.resolvedAt instanceof Date);
+  assert.equal(result.resolved, true);
+  assert.equal(result.acceptedMessageId, ANSWER_ID);
+  assert.equal(typeof result.resolvedAt, 'string');
+});
+
+test('reopening a thread clears the accepted answer', async () => {
+  const { repository, updates } = recordingRepository({
+    ...thread,
+    resolved: true,
+    resolvedAt: new Date('2026-11-03T00:00:00.000Z'),
+    acceptedMessageId: ANSWER_ID,
+  });
+
+  const result = await new ChannelsService(repository).updateThread('server', 'thread', 'owner', {
+    resolved: false,
+  });
+
+  assert.deepEqual(updates[0], { resolved: false, resolvedAt: null, acceptedMessageId: null });
+  assert.equal(result.resolved, false);
+  assert.equal(result.acceptedMessageId, null);
+  assert.equal(result.resolvedAt, null);
+});
+
+test('changing or removing the accepted answer keeps the thread resolved since the same date', async () => {
+  const resolvedAt = new Date('2026-11-03T00:00:00.000Z');
+  const { repository, updates } = recordingRepository({
+    ...thread,
+    resolved: true,
+    resolvedAt,
+    acceptedMessageId: ANSWER_ID,
+  });
+  const service = new ChannelsService(repository);
+
+  await service.updateThread('server', 'thread', 'owner', {
+    acceptedMessageId: '22222222-2222-4222-8222-222222222222',
+  });
+  await service.updateThread('server', 'thread', 'owner', { acceptedMessageId: null });
+
+  assert.equal(updates[0]?.resolvedAt, resolvedAt);
+  assert.deepEqual(updates[1], { acceptedMessageId: null });
+});
+
+test('only the thread owner can resolve it or accept an answer', async () => {
+  const { repository, updates } = recordingRepository();
+  const service = new ChannelsService(repository);
+
+  await assert.rejects(
+    service.updateThread('server', 'thread', 'member', { resolved: true }),
+    /only the member who started the thread/,
+  );
+  await assert.rejects(
+    service.updateThread('server', 'thread', 'member', { acceptedMessageId: ANSWER_ID }),
+    /only the member who started the thread/,
+  );
+  assert.equal(updates.length, 0);
+});
+
+const resolvedThread = {
+  ...thread,
+  resolved: true,
+  resolvedAt: new Date('2026-11-03T00:00:00.000Z'),
+  acceptedMessageId: ANSWER_ID,
+};
+
+test('resolution changes are recorded as system notices inside the thread', async () => {
+  const cases: [object, Parameters<ChannelsService['updateThread']>[3], unknown[]][] = [
+    [thread, { resolved: true }, [{ kind: 'RESOLVED', messageId: null }]],
+    [thread, { acceptedMessageId: ANSWER_ID }, [{ kind: 'ANSWER_ACCEPTED', messageId: ANSWER_ID }]],
+    [
+      resolvedThread,
+      { acceptedMessageId: '22222222-2222-4222-8222-222222222222' },
+      [{ kind: 'ANSWER_ACCEPTED', messageId: '22222222-2222-4222-8222-222222222222' }],
+    ],
+    [resolvedThread, { resolved: false }, [{ kind: 'REOPENED', messageId: null }]],
+    [resolvedThread, { acceptedMessageId: null }, []],
+    [resolvedThread, { acceptedMessageId: ANSWER_ID }, []],
+    [resolvedThread, { resolved: true }, []],
+    [thread, { resolved: false }, []],
+    [thread, { name: 'Otro nombre' }, []],
+  ];
+  for (const [current, input, expected] of cases) {
+    const { repository, events } = recordingRepository(current);
+    await new ChannelsService(repository).updateThread('server', 'thread', 'owner', input);
+    assert.deepEqual(
+      events,
+      (expected as object[]).map((event) => ({ ...event, threadId: 'thread', actorId: 'owner' })),
+      JSON.stringify(input),
+    );
+  }
+});
+
+test('getThread returns the resolution history in order', async () => {
+  const createdAt = new Date('2026-11-04T00:00:00.000Z');
+  const repository = repositoryFor({
+    listThreadResolutionEvents: async () => [
+      {
+        id: 'e1',
+        threadId: 'thread',
+        actorId: 'owner',
+        kind: 'RESOLVED',
+        messageId: null,
+        createdAt,
+      },
+    ],
+  });
+
+  const result = await new ChannelsService(repository).getThread('server', 'thread', 'owner');
+
+  assert.deepEqual(result.resolutionEvents, [
+    {
+      id: 'e1',
+      actorId: 'owner',
+      kind: 'RESOLVED',
+      messageId: null,
+      createdAt: createdAt.toISOString(),
+    },
+  ]);
 });

@@ -298,13 +298,18 @@ model Channel {
   archived           Boolean     @default(false)
   archivedAt         DateTime?
   sourceMessageId    String?
+  // Hilo resuelto: lo marca quien lo inició y puede destacar la respuesta.
+  resolved           Boolean     @default(false)
+  resolvedAt         DateTime?
+  acceptedMessageId  String?
 
-  server          Server                  @relation(fields: [serverId], references: [id])
-  category        Category?               @relation(fields: [categoryId], references: [id])
-  parentChannel   Channel?                @relation("ChannelThreads", fields: [parentChannelId], references: [id], onDelete: Cascade)
-  threads         Channel[]               @relation("ChannelThreads")
-  threadRenames   ThreadRename[]
-  rolePermissions ChannelRolePermission[]
+  server                 Server                  @relation(fields: [serverId], references: [id])
+  category               Category?               @relation(fields: [categoryId], references: [id])
+  parentChannel          Channel?                @relation("ChannelThreads", fields: [parentChannelId], references: [id], onDelete: Cascade)
+  threads                Channel[]               @relation("ChannelThreads")
+  threadRenames          ThreadRename[]
+  threadResolutionEvents ThreadResolutionEvent[]
+  rolePermissions        ChannelRolePermission[]
 
   @@unique([id, serverId]) // Legacy, retained because of compatibility with the old schema
   @@unique([id, serverId, type])
@@ -322,6 +327,28 @@ model ThreadRename {
   actorId   String
   name      String
   createdAt DateTime @default(now())
+
+  thread Channel @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@index([threadId, createdAt])
+}
+
+enum ThreadResolutionKind {
+  RESOLVED
+  ANSWER_ACCEPTED
+  REOPENED
+}
+
+// Historial de resoluciones de un hilo: los clientes lo muestran como avisos del
+// sistema dentro del hilo ("X marcó el hilo como resuelto", "X destacó una
+// respuesta", "X reabrió el hilo"). messageId solo en ANSWER_ACCEPTED.
+model ThreadResolutionEvent {
+  id        String               @id @default(uuid())
+  threadId  String
+  actorId   String
+  kind      ThreadResolutionKind
+  messageId String?
+  createdAt DateTime             @default(now())
 
   thread Channel @relation(fields: [threadId], references: [id], onDelete: Cascade)
 

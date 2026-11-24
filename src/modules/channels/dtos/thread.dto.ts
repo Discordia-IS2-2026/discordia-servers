@@ -1,4 +1,8 @@
-import type { Channel, ThreadRename } from '../../../generated/prisma/client.js';
+import type {
+  Channel,
+  ThreadRename,
+  ThreadResolutionEvent,
+} from '../../../generated/prisma/client.js';
 import { BadRequestError } from '../../../http/errors.js';
 import { isUuid } from '../../../http/identity.js';
 import type { ChannelResponseDto } from './channel-response.dto.js';
@@ -39,9 +43,25 @@ export interface ThreadResponseDto extends ChannelResponseDto {
   archived: boolean;
   archivedAt: string | null;
   sourceMessageId: string | null;
+  /** Marcado como resuelto por quien inició el hilo. */
+  resolved: boolean;
+  resolvedAt: string | null;
+  /** Mensaje del hilo destacado como respuesta (null si no hay). */
+  acceptedMessageId: string | null;
   effectivePermissions: string[];
   /** Renombres en orden cronológico, para los avisos del sistema dentro del hilo. */
   renames: ThreadRenameResponseDto[];
+  /** Resoluciones en orden cronológico, para los avisos del sistema dentro del hilo. */
+  resolutionEvents: ThreadResolutionEventResponseDto[];
+}
+
+export interface ThreadResolutionEventResponseDto {
+  id: string;
+  actorId: string;
+  kind: 'RESOLVED' | 'ANSWER_ACCEPTED' | 'REOPENED';
+  /** Mensaje destacado (solo ANSWER_ACCEPTED). */
+  messageId: string | null;
+  createdAt: string;
 }
 
 export interface ThreadRenameResponseDto {
@@ -52,9 +72,13 @@ export interface ThreadRenameResponseDto {
 }
 
 export const toThreadResponse = (
-  thread: Channel & { threadRenames?: ThreadRename[] },
+  thread: Channel & {
+    threadRenames?: ThreadRename[];
+    threadResolutionEvents?: ThreadResolutionEvent[];
+  },
   effectivePermissions: string[],
   renames: ThreadRename[] = thread.threadRenames ?? [],
+  resolutionEvents: ThreadResolutionEvent[] = thread.threadResolutionEvents ?? [],
 ): ThreadResponseDto => {
   if (!thread.parentChannelId || !thread.ownerId) {
     throw new Error('thread metadata is incomplete');
@@ -66,12 +90,22 @@ export const toThreadResponse = (
     archived: thread.archived,
     archivedAt: thread.archivedAt?.toISOString() ?? null,
     sourceMessageId: thread.sourceMessageId,
+    resolved: thread.resolved,
+    resolvedAt: thread.resolvedAt?.toISOString() ?? null,
+    acceptedMessageId: thread.acceptedMessageId,
     effectivePermissions,
     renames: renames.map((rename) => ({
       id: rename.id,
       actorId: rename.actorId,
       name: rename.name,
       createdAt: rename.createdAt.toISOString(),
+    })),
+    resolutionEvents: resolutionEvents.map((event) => ({
+      id: event.id,
+      actorId: event.actorId,
+      kind: event.kind,
+      messageId: event.messageId,
+      createdAt: event.createdAt.toISOString(),
     })),
   };
 };

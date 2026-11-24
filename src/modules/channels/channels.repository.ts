@@ -12,6 +12,9 @@ interface ChannelGroup {
 
 const THREAD_RENAMES = {
   threadRenames: { orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }] },
+  threadResolutionEvents: {
+    orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }],
+  },
 };
 
 export class ChannelsTransactionRepository {
@@ -182,6 +185,24 @@ export class ChannelsTransactionRepository {
     return this.tx.threadRename.create({ data: input });
   }
 
+  listThreadResolutionEvents(threadId: string) {
+    return this.tx.threadResolutionEvent.findMany({
+      where: { threadId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  createThreadResolutionEvents(
+    events: {
+      threadId: string;
+      actorId: string;
+      kind: 'RESOLVED' | 'ANSWER_ACCEPTED' | 'REOPENED';
+      messageId: string | null;
+    }[],
+  ) {
+    return this.tx.threadResolutionEvent.createMany({ data: events });
+  }
+
   listThreadIds(parentChannelId: string) {
     return this.tx.channel.findMany({
       where: { parentChannelId },
@@ -215,7 +236,14 @@ export class ChannelsTransactionRepository {
 
   updateThread(
     threadId: string,
-    input: { name?: string; archived?: boolean; archivedAt?: Date | null },
+    input: {
+      name?: string;
+      archived?: boolean;
+      archivedAt?: Date | null;
+      resolved?: boolean;
+      resolvedAt?: Date | null;
+      acceptedMessageId?: string | null;
+    },
   ) {
     return this.tx.channel.update({
       where: { id: threadId },
