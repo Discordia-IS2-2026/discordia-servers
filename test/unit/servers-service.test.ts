@@ -186,3 +186,80 @@ test('ServersService stops at the failing write and never runs later effects', a
     });
   }
 });
+
+test('ServersService creates the categories and channels of the chosen template', async () => {
+  const { service, calls, events, transactionRepository } = fixture();
+  const categories: Array<{ serverId: string; name: string; position: number }> = [];
+  let channelArguments: unknown;
+  Object.assign(transactionRepository, {
+    createCategory: async (receivedServerId: string, name: string, position: number) => {
+      calls.push('category');
+      categories.push({ serverId: receivedServerId, name, position });
+      return `category-${position}`;
+    },
+  });
+  transactionRepository.createChannels = async (...args: unknown[]) => {
+    calls.push('channels');
+    channelArguments = args;
+    return { count: 7 };
+  };
+
+  await service.create(ownerId, { name: 'Estudio', template: 'study' });
+
+  assert.deepEqual(calls, [
+    'transaction',
+    'server',
+    'membership',
+    'category',
+    'category',
+    'category',
+    'channels',
+    'outbox',
+  ]);
+  assert.deepEqual(categories, [
+    { serverId, name: 'Información', position: 0 },
+    { serverId, name: 'Canales de texto', position: 1 },
+    { serverId, name: 'Canales de voz', position: 2 },
+  ]);
+  assert.deepEqual(channelArguments, [
+    serverId,
+    [
+      { name: 'bienvenida-y-reglas', type: 'TEXT', position: 0, categoryId: 'category-0' },
+      { name: 'notas-y-recursos', type: 'TEXT', position: 1, categoryId: 'category-0' },
+      { name: 'general', type: 'TEXT', position: 0, categoryId: 'category-1' },
+      { name: 'ayuda-con-tareas', type: 'TEXT', position: 1, categoryId: 'category-1' },
+      { name: 'lluvia-de-ideas', type: 'TEXT', position: 2, categoryId: 'category-1' },
+      { name: 'Sala de estudio 1', type: 'VOICE', position: 0, categoryId: 'category-2' },
+      { name: 'Sala de estudio 2', type: 'VOICE', position: 1, categoryId: 'category-2' },
+    ],
+  ]);
+  // La plantilla no agrega eventos: los canales iniciales nunca se publicaron.
+  assert.deepEqual(
+    events.map((event) => event.type),
+    ['server.created', 'membership.added'],
+  );
+});
+
+test('every server template has a general text channel and at least one voice channel', async () => {
+  const { SERVER_TEMPLATES, SERVER_TEMPLATE_IDS } =
+    await import('../../src/modules/servers/servers.templates.js');
+  for (const id of SERVER_TEMPLATE_IDS) {
+    const template = SERVER_TEMPLATES[id];
+    const channels = [
+      ...template.uncategorized,
+      ...template.categories.flatMap((category) => category.channels),
+    ];
+    assert.ok(
+      channels.some((channel) => channel.name === 'general' && channel.type === 'TEXT'),
+      `${id} needs #general`,
+    );
+    assert.ok(
+      channels.some((channel) => channel.type === 'VOICE'),
+      `${id} needs a voice channel`,
+    );
+    const categoryNames = template.categories.map((category) => category.name);
+    assert.equal(new Set(categoryNames).size, categoryNames.length, `${id} repeats a category`);
+    for (const channel of channels)
+      assert.ok(channel.name.length >= 1 && channel.name.length <= 100);
+  }
+});

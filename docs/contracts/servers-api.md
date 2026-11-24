@@ -60,20 +60,73 @@ puerto no la evaden. Cualquier otra URL → **400**
 servicio solo persiste la referencia; formato MIME y tamaño los valida
 `discordia-media` en el presigned upload.
 
+`template` es opcional y elige la estructura inicial de categorías y canales.
+Valores: `custom` (por defecto), `gaming`, `friends`, `study`, `school`.
+Cualquier otro valor (incluido `null`) → **400**
+`template must be one of: custom, gaming, friends, study, school`.
+
 Comportamiento:
 
 - crea el servidor;
 - agrega al creador como miembro;
 - lo asigna como owner;
-- crea los canales por defecto acordados con el responsable de canales.
+- crea las categorías y canales de la plantilla elegida;
 - persiste `server.created` y `membership.added` en la outbox.
 
 La operación completa, incluida la outbox, es atómica.
 
-Los canales iniciales, ambos sin categoría, son:
+Con `custom` (o sin `template`) los canales iniciales, ambos sin categoría, son:
 
 - `general`, de tipo `TEXT`, en la posición 0;
 - `general-voice`, de tipo `VOICE`, en la posición 1.
+
+Las demás plantillas no crean canales sueltos: crean categorías (posiciones
+0..n en el servidor) y dentro de cada una sus canales (posiciones 0..n dentro de
+la categoría), igual que la creación manual. El catálogo está en
+`src/modules/servers/servers.templates.ts`:
+
+| `template` | Categoría → canales                                                                                                                                                                   |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gaming`   | Información → `bienvenida-y-reglas`, `anuncios` · Canales de texto → `general`, `clips-y-destacados` · Canales de voz → Sala de espera, Partida                                       |
+| `friends`  | Canales de texto → `general`, `juegos`, `música` · Canales de voz → Sala de estar, Streaming                                                                                          |
+| `study`    | Información → `bienvenida-y-reglas`, `notas-y-recursos` · Canales de texto → `general`, `ayuda-con-tareas`, `lluvia-de-ideas` · Canales de voz → Sala de estudio 1, Sala de estudio 2 |
+| `school`   | Información → `bienvenida-y-reglas`, `anuncios`, `recursos` · Canales de texto → `general`, `eventos`, `fuera-de-tema` · Canales de voz → Salón, Sala de reuniones                    |
+
+Las categorías y canales de la plantilla no generan eventos propios (como los
+dos canales por defecto de siempre): la outbox recibe solo `server.created` y
+`membership.added`.
+
+### `GET /servers/templates`
+
+Devuelve el catálogo de plantillas, en el orden en que se muestran (`custom`
+primero). Es fijo: no lee la base ni depende del usuario, pero exige identidad
+como el resto de `/servers` (sin `X-User-Id` → **401**; otro método → **405**).
+
+```json
+{
+  "data": [
+    {
+      "id": "study",
+      "title": "Grupo de estudio",
+      "emoji": "🍎",
+      "description": "Reglas y recursos, canales para tareas e ideas y dos salas de estudio.",
+      "uncategorized": [],
+      "categories": [
+        {
+          "name": "Información",
+          "channels": [
+            { "name": "bienvenida-y-reglas", "type": "TEXT" },
+            { "name": "notas-y-recursos", "type": "TEXT" }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+Es la misma fuente que usa `POST /servers`: lo que devuelve este endpoint es
+exactamente lo que se crea.
 
 Responde **201** con un DTO independiente de Prisma:
 

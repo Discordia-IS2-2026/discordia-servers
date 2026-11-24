@@ -15,12 +15,41 @@ import {
 } from './dtos/update-server.dto.js';
 import { canUseServerBanner } from './server-banner.js';
 import { assertServerNotSuspended, serverStatus } from './server-suspension.js';
-import type { DefaultChannelData, ServersRepository } from './servers.repository.js';
+import type {
+  DefaultChannelData,
+  ServersRepository,
+  ServersTransactionRepository,
+} from './servers.repository.js';
+import {
+  DEFAULT_SERVER_TEMPLATE,
+  SERVER_TEMPLATES,
+  type ServerTemplateId,
+} from './servers.templates.js';
 
-const DEFAULT_CHANNELS: readonly DefaultChannelData[] = [
-  { name: 'general', type: 'TEXT', position: 0, categoryId: null },
-  { name: 'general-voice', type: 'VOICE', position: 1, categoryId: null },
-];
+/**
+ * Crea las categorías y canales de la plantilla. Las posiciones siguen la misma
+ * regla que la creación manual: las categorías se numeran 0..n en el servidor y
+ * los canales 0..n dentro de su grupo (servidor + categoría, o sin categoría).
+ */
+const createTemplateStructure = async (
+  repository: ServersTransactionRepository,
+  serverId: string,
+  templateId: ServerTemplateId,
+) => {
+  const template = SERVER_TEMPLATES[templateId];
+  const channels: DefaultChannelData[] = template.uncategorized.map((channel, position) => ({
+    ...channel,
+    position,
+    categoryId: null,
+  }));
+  for (const [categoryPosition, category] of template.categories.entries()) {
+    const categoryId = await repository.createCategory(serverId, category.name, categoryPosition);
+    channels.push(
+      ...category.channels.map((channel, position) => ({ ...channel, position, categoryId })),
+    );
+  }
+  await repository.createChannels(serverId, channels);
+};
 
 type ServerRow = {
   id: string;
@@ -143,7 +172,11 @@ export class ServersService {
     return this.repository.transaction(async (repository, outbox) => {
       const server = await repository.createServer(input.name, userId, input.iconUrl ?? null);
       const membership = await repository.createMembership(server.id, userId);
-      await repository.createChannels(server.id, DEFAULT_CHANNELS);
+      await createTemplateStructure(
+        repository,
+        server.id,
+        input.template ?? DEFAULT_SERVER_TEMPLATE,
+      );
 
       const events: InitialServerDomainEvent[] = [
         {

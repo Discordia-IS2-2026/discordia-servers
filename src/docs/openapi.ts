@@ -1,4 +1,5 @@
 import { SERVER_NAME_MAX_LENGTH } from '../modules/servers/servers.constants.js';
+import { SERVER_TEMPLATE_IDS } from '../modules/servers/servers.templates.js';
 import {
   MAX_CHANNEL_PERMISSION_CHANGES,
   MAX_PERMISSIONS_VERSION,
@@ -1812,7 +1813,7 @@ export const openapi = {
         tags: ['Servidores'],
         operationId: 'createServer',
         summary: 'Crear un servidor',
-        description: `Crea atómicamente el servidor, la membresía del owner y los canales iniciales general (TEXT) y general-voice (VOICE). El nombre se guarda sin espacios externos y admite hasta ${SERVER_NAME_MAX_LENGTH} caracteres por decisión del equipo. iconUrl es una referencia opcional ya obtenida desde el servicio de media: tiene que empezar con MEDIA_PUBLIC_BASE_URL (la base pública de discordia-media). El cuerpo admite hasta 16 KiB.`,
+        description: `Crea atómicamente el servidor, la membresía del owner y la estructura inicial de la plantilla elegida (template). Sin template (o custom) crea general (TEXT) y general-voice (VOICE) sin categoría; gaming, friends, study y school crean categorías con sus canales. El nombre se guarda sin espacios externos y admite hasta ${SERVER_NAME_MAX_LENGTH} caracteres por decisión del equipo. iconUrl es una referencia opcional ya obtenida desde el servicio de media: tiene que empezar con MEDIA_PUBLIC_BASE_URL (la base pública de discordia-media). El cuerpo admite hasta 16 KiB.`,
         security: [{ MockUserId: [] }],
         requestBody: {
           required: true,
@@ -1882,6 +1883,29 @@ export const openapi = {
             headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
           },
           '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/templates': {
+      get: {
+        tags: ['Servidores'],
+        operationId: 'listServerTemplates',
+        summary: 'Listar las plantillas para crear un servidor',
+        description:
+          'Catálogo fijo de plantillas que acepta POST /servers en template: textos de la tarjeta y las categorías y canales que crea cada una. Orden de presentación: custom primero. No depende del usuario ni de la base, pero requiere identidad como el resto de /servers.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '200': {
+            description: 'Plantillas disponibles',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/ServerTemplateList' } },
+            },
+          },
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
         },
       },
     },
@@ -3829,6 +3853,62 @@ export const openapi = {
             description:
               'URL bajo MEDIA_PUBLIC_BASE_URL (almacenamiento de discordia-media) o null. Formato y tamaño los valida media en el presigned upload.',
           },
+          template: {
+            type: 'string',
+            enum: [...SERVER_TEMPLATE_IDS],
+            default: 'custom',
+            description:
+              'Estructura inicial de categorías y canales. custom = general + general-voice sin categoría.',
+          },
+        },
+      },
+      ServerTemplateChannel: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name', 'type'],
+        properties: {
+          name: { type: 'string' },
+          type: { type: 'string', enum: ['TEXT', 'VOICE'] },
+        },
+      },
+      ServerTemplate: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'title', 'emoji', 'description', 'uncategorized', 'categories'],
+        properties: {
+          id: { type: 'string', enum: [...SERVER_TEMPLATE_IDS] },
+          title: { type: 'string' },
+          emoji: { type: 'string' },
+          description: { type: 'string' },
+          uncategorized: {
+            type: 'array',
+            description: 'Canales sin categoría, en orden (posición 0..n).',
+            items: { $ref: '#/components/schemas/ServerTemplateChannel' },
+          },
+          categories: {
+            type: 'array',
+            description: 'Categorías en orden, cada una con sus canales en orden.',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['name', 'channels'],
+              properties: {
+                name: { type: 'string' },
+                channels: {
+                  type: 'array',
+                  items: { $ref: '#/components/schemas/ServerTemplateChannel' },
+                },
+              },
+            },
+          },
+        },
+      },
+      ServerTemplateList: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['data'],
+        properties: {
+          data: { type: 'array', items: { $ref: '#/components/schemas/ServerTemplate' } },
         },
       },
       UpdateServerRequest: {
