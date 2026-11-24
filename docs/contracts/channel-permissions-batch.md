@@ -70,7 +70,8 @@ La lectura del snapshot y las escrituras ocurren en la misma transacción.
 - No se mezclan reset y arrays; no se permiten campos desconocidos.
 - Se aplican catálogo, normalización de duplicados, disjunción y ámbitos actuales:
   TEXT admite VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE, PIN_MESSAGES;
-  VOICE admite VIEW_CHANNEL, CONNECT_VOICE. Sin conversión de requests.
+  VOICE admite VIEW_CHANNEL, CONNECT_VOICE, SEND_MESSAGES, MENTION_ROLES,
+  MENTION_EVERYONE (chat de texto del canal de voz). Sin conversión de requests.
 - Owner o Membership real con ADMINISTRATOR por roles asignados. MANAGE_ROLES,
   defaults y overrides no conceden esta autoridad. Sin límites jerárquicos nuevos.
 
