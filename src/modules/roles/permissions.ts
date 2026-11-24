@@ -65,7 +65,15 @@ const CHANNEL_PERMISSIONS = Object.freeze({
     PERMISSION_MENTION_EVERYONE,
     PERMISSION_PIN_MESSAGES,
   ] as const),
-  VOICE: Object.freeze([PERMISSION_VIEW_CHANNEL, PERMISSION_CONNECT_VOICE] as const),
+  // Los canales de voz también tienen chat de texto (como en Discord): se puede
+  // restringir quién escribe o menciona ahí. Fijar mensajes sigue siendo de TEXT.
+  VOICE: Object.freeze([
+    PERMISSION_VIEW_CHANNEL,
+    PERMISSION_CONNECT_VOICE,
+    PERMISSION_SEND_MESSAGES,
+    PERMISSION_MENTION_ROLES,
+    PERMISSION_MENTION_EVERYONE,
+  ] as const),
 });
 
 export type ChannelPermissionType = 'TEXT' | 'VOICE' | 'THREAD';

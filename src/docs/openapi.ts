@@ -199,7 +199,7 @@ export const openapi = {
         operationId: 'putChannelRolePermissions',
         summary: 'Reemplazar override de rol en un canal',
         description:
-          'Owner o miembro real con ADMINISTRATOR por rol asignado. TEXT admite VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE y PIN_MESSAGES; VOICE admite VIEW_CHANNEL y CONNECT_VOICE. ADMINISTRATOR nunca es un override. Requests incompatibles devuelven 400, sin conversión. Reemplaza ambos arrays, acepta vacío, normaliza duplicados y rechaza intersección. Para cada permiso gana la primera regla explícita del rol de mayor position; INHERIT continúa con roles inferiores. Owner/ADMINISTRATOR por rol hacen bypass.',
+          'Owner o miembro real con ADMINISTRATOR por rol asignado. TEXT admite VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE y PIN_MESSAGES; VOICE admite VIEW_CHANNEL, CONNECT_VOICE, SEND_MESSAGES, MENTION_ROLES y MENTION_EVERYONE (el chat de texto del canal de voz). ADMINISTRATOR nunca es un override. Requests incompatibles devuelven 400, sin conversión. Reemplaza ambos arrays, acepta vacío, normaliza duplicados y rechaza intersección. Para cada permiso gana la primera regla explícita del rol de mayor position; INHERIT continúa con roles inferiores. Owner/ADMINISTRATOR por rol hacen bypass.',
         security: [{ MockUserId: [] }],
         requestBody: {
           required: true,
@@ -3341,7 +3341,7 @@ export const openapi = {
         additionalProperties: false,
         required: ['allow', 'deny'],
         description:
-          'TEXT: VIEW_CHANNEL/SEND_MESSAGES/MENTION_ROLES/MENTION_EVERYONE/PIN_MESSAGES. VOICE: VIEW_CHANNEL/CONNECT_VOICE. ADMINISTRATOR prohibido. Sin intersección; duplicados normalizados. Incompatibles: 400 sin conversión histórica.',
+          'TEXT: VIEW_CHANNEL/SEND_MESSAGES/MENTION_ROLES/MENTION_EVERYONE/PIN_MESSAGES. VOICE: VIEW_CHANNEL/CONNECT_VOICE/SEND_MESSAGES/MENTION_ROLES/MENTION_EVERYONE. ADMINISTRATOR prohibido. Sin intersección; duplicados normalizados. Incompatibles: 400 sin conversión histórica.',
         properties: {
           allow: { type: 'array', items: { type: 'string', enum: configurableChannelPermissions } },
           deny: { type: 'array', items: { type: 'string', enum: configurableChannelPermissions } },

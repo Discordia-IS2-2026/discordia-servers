@@ -289,7 +289,13 @@ test('channel role permissions against PostgreSQL', async (t) => {
       );
       const voiceBody = await voiceList.json();
       assert.equal(voiceBody.channelType, 'VOICE');
-      assert.deepEqual(voiceBody.availablePermissions, ['VIEW_CHANNEL', 'CONNECT_VOICE']);
+      assert.deepEqual(voiceBody.availablePermissions, [
+        'VIEW_CHANNEL',
+        'CONNECT_VOICE',
+        'SEND_MESSAGES',
+        'MENTION_ROLES',
+        'MENTION_EVERYONE',
+      ]);
       assert.ok(voiceBody.data.every((row: { configured: boolean }) => !row.configured));
       await assertProblemDetails(await list(userId), { status: 403 });
       await assertProblemDetails(
