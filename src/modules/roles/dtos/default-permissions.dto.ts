@@ -5,7 +5,7 @@ import { parseUpdateRolePermissions } from './update-role-permissions.dto.js';
 export const validateDefaultPermissions = (permissions: readonly string[]): void => {
   if (!permissions.every(isDefaultPermission))
     throw new BadRequestError(
-      'default permissions must be known permissions other than ADMINISTRATOR or MANAGE_ROLES',
+      'default permissions must be known permissions other than ADMINISTRATOR, MANAGE_ROLES, MANAGE_MESSAGES or MANAGE_EMOJIS',
     );
 };
 

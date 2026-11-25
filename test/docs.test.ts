@@ -249,6 +249,7 @@ test('Swagger documentation is available without database access', async (t) => 
       'MENTION_ROLES',
       'MENTION_EVERYONE',
       'PIN_MESSAGES',
+      'MANAGE_MESSAGES',
       'CONNECT_VOICE',
     ],
   );
@@ -301,6 +302,7 @@ test('Swagger documentation is available without database access', async (t) => 
   for (const schema of ['UpdateDefaultPermissions', 'DefaultPermissions']) {
     const permissions = spec.components.schemas[schema].properties.permissions.items.enum;
     assert.equal(permissions.includes('MANAGE_ROLES'), false);
+    assert.equal(permissions.includes('MANAGE_MESSAGES'), false);
     assert.equal(permissions.includes('CREATE_INVITES'), true);
   }
   const channelPermissionCatalog =
@@ -326,6 +328,7 @@ test('Swagger documentation is available without database access', async (t) => 
       'MENTION_ROLES',
       'MENTION_EVERYONE',
       'PIN_MESSAGES',
+      'MANAGE_MESSAGES',
       'MANAGE_EMOJIS',
     ],
   );

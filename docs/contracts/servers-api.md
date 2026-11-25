@@ -642,6 +642,8 @@ vigente:
 - el endpoint interno de membresía y `GET /servers/{serverId}/channels` quitan
   `SEND_MESSAGES`, `MENTION_ROLES`, `MENTION_EVERYONE` y `PIN_MESSAGES`;
 - `VIEW_CHANNEL` y `CONNECT_VOICE` se conservan;
+- `MANAGE_MESSAGES` también: el aislamiento limita escribir y hablar, no moderar.
+  Un moderador aislado puede seguir eliminando mensajes;
 - el endpoint interno agrega `timedOutUntil`;
 - `GET /servers/{serverId}/members` informa `timedOutUntil` (o `null`) en cada
   miembro.
@@ -1628,8 +1630,13 @@ Owner y `ADMINISTRATOR` siempre pueden mencionar a todo el servidor.
 `PIN_MESSAGES` (fijar y desfijar mensajes de un canal de texto, como en Discord)
 también es **opt-in** y funciona igual: se concede en el default, a un rol o
 como override de un canal de texto. Messaging lo exige para fijar y desfijar.
-`MANAGE_EMOJIS` (cargar y eliminar emojis personalizados) **no** se acepta acá,
-igual que `ADMINISTRATOR` y `MANAGE_ROLES`: solo se concede con un rol.
+`MANAGE_EMOJIS` (cargar y eliminar emojis personalizados) y `MANAGE_MESSAGES`
+(eliminar mensajes de cualquier miembro) **no** se aceptan acá (`400`), igual que
+`ADMINISTRATOR` y `MANAGE_ROLES`: nunca se conceden a todos los miembros.
+`MANAGE_MESSAGES` se da con un rol y se puede permitir o denegar por rol como override
+de un canal de texto; owner y `ADMINISTRATOR` lo tienen implícito y ningún rol existente
+lo recibe al desplegar. Messaging lo exige para eliminar mensajes ajenos; no permite
+editarlos. En el chat de un canal de voz vale el permiso del rol, sin override por canal.
 Sin `VIEW_CHANNEL` en esta base, un miembro sin roles no puede abrir canales
 (check-membership responde `allowed: false`).
 
@@ -1854,7 +1861,7 @@ deja de traer `SEND_MESSAGES`, `MENTION_ROLES`, `MENTION_EVERYONE` y
 solo aparece si hay un aislamiento vigente; ausente quiere decir "no aislado".
 Para el owner nunca aparece.
 
-- `VIEW_CHANNEL` y `CONNECT_VOICE` se conservan.
+- `VIEW_CHANNEL`, `CONNECT_VOICE` y `MANAGE_MESSAGES` se conservan.
 - Voice no debe dejar publicar audio si viene `timedOutUntil`, porque el
   catálogo no tiene un permiso de "hablar".
 - Messaging ya rechaza el envío por la falta de `SEND_MESSAGES` y puede usar
@@ -1932,7 +1939,8 @@ PUT reemplaza completamente ambos arrays, que son obligatorios:
 
 Acepta [] y strings exactos del catálogo central aplicables al tipo de canal:
 
-- TEXT: VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE, PIN_MESSAGES.
+- TEXT: VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE, PIN_MESSAGES,
+  MANAGE_MESSAGES.
 - VOICE: VIEW_CHANNEL, CONNECT_VOICE.
 - ADMINISTRATOR no es configurable en ningún canal.
 
@@ -2008,7 +2016,8 @@ autoridad owner/administrador por rol y devuelve `200`:
     "SEND_MESSAGES",
     "MENTION_ROLES",
     "MENTION_EVERYONE",
-    "PIN_MESSAGES"
+    "PIN_MESSAGES",
+    "MANAGE_MESSAGES"
   ],
   "data": [
     {
