@@ -3,6 +3,7 @@ import { serializableTransaction } from '../../infra/database/transaction.js';
 import type { OutboxEventRepository } from '../outbox/outbox-event.repository.js';
 import { PrismaOutboxEventRepository } from '../outbox/prisma-outbox-event.repository.js';
 import type { ListReportsInput } from './dtos/list-reports.dto.js';
+import type { ReportedAttachment } from './message-lookup.js';
 import type {
   ReportAuthorityReader,
   ReportMemberRoles,
@@ -19,6 +20,8 @@ export type NewReport = {
   messageId: string | null;
   channelId: string | null;
   messageContent: string | null;
+  /** null en reportes de usuario. */
+  messageAttachments: ReportedAttachment[] | null;
   reason: string;
 };
 
@@ -100,8 +103,11 @@ export class ReportsTransactionRepository implements ReportReviewerReader {
     });
   }
 
-  createReport(data: NewReport) {
-    return this.tx.serverReport.create({ data });
+  createReport({ messageAttachments, ...data }: NewReport) {
+    return this.tx.serverReport.create({
+      // Prisma no acepta null en una columna Json: en reportes de usuario queda sin valor.
+      data: { ...data, ...(messageAttachments ? { messageAttachments } : {}) },
+    });
   }
 
   findReport(serverId: string, reportId: string) {

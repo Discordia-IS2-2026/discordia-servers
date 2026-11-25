@@ -769,8 +769,11 @@ Un reporte de mensaje lo busca en discordia-messaging
 `INTERNAL_SERVICE_TOKEN` está definido; URL en `MESSAGING_SERVICE_URL`). Si no
 existe, está borrado, es de otro servidor o de un canal que quien reporta no
 puede ver, responde **404** sin distinguir los casos. Si messaging no responde,
-**503**. Guarda una copia del texto (`messageContent`): el moderador ve lo que se
-reportó aunque después se edite o se borre.
+**503**. Guarda una copia del texto (`messageContent`) y de los adjuntos
+(`messageAttachments`: imágenes, videos, archivos y GIFs, con la forma del
+contrato de messaging): el moderador ve lo que se reportó aunque después se edite
+o se borre. Un adjunto mal formado se descarta; si messaging no manda
+`attachments`, queda `[]`.
 
 **CA 2:** a lo sumo un reporte `PENDING` por miembro y contenido (índice único
 parcial `ServerReport_one_pending_per_reporter_target`). Repetirlo responde
@@ -791,6 +794,14 @@ En la misma transacción `Serializable` crea el `ServerReport` y registra
   "messageId": "uuid",
   "channelId": "uuid",
   "messageContent": "texto al momento de reportar",
+  "messageAttachments": [
+    {
+      "url": "https://.../attachment/uuid.png",
+      "name": "foto.png",
+      "contentType": "image/png",
+      "sizeBytes": 2048
+    }
+  ],
   "reason": "Insultos",
   "status": "PENDING",
   "createdAt": "2026-10-31T12:00:00.000Z",
@@ -800,7 +811,10 @@ En la misma transacción `Serializable` crea el `ServerReport` y registra
 ```
 
 `targetUserId` es el usuario reportado o el autor del mensaje. En un reporte de
-usuario `messageId`, `channelId` y `messageContent` son `null`.
+usuario `messageId`, `channelId`, `messageContent` y `messageAttachments` son
+`null`. Los reportes de mensaje creados antes de guardar adjuntos devuelven
+`messageAttachments: []`. Un GIF trae además `kind: "gif"`, `stillUrl`, `gifUrl`,
+`width` y `height` cuando messaging los informa.
 
 #### Listar reportes
 
