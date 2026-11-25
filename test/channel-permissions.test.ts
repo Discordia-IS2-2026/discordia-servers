@@ -156,6 +156,7 @@ test('channel permissions HTTP contract', async (t) => {
             'MENTION_ROLES',
             'MENTION_EVERYONE',
             'PIN_MESSAGES',
+            'MANAGE_MESSAGES',
           ],
           data: [
             { channelId, roleId, name: 'Member', position: 0, configured, allow: [], deny: [] },

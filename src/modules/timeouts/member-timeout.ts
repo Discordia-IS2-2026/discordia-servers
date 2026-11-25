@@ -21,6 +21,9 @@ export const MAX_MEMBER_TIMEOUT_REASON_LENGTH = 512;
  *   que la respuesta no sugiera capacidades que no puede usar.
  * - `PIN_MESSAGES`: fijar o desfijar cambia el canal para todos, igual que escribir.
  *
+ * `MANAGE_MESSAGES` se conserva a propósito: el aislamiento limita escribir y hablar,
+ * no moderar. Un moderador aislado puede seguir eliminando mensajes.
+ *
  * Voz: el catálogo no tiene un permiso de "hablar" (solo `CONNECT_VOICE`, que se
  * conserva: puede entrar como oyente). Voice decide si deja publicar audio con
  * `timedOutUntil` de check-membership. `VIEW_CHANNEL` también se conserva.
