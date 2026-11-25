@@ -137,6 +137,7 @@ test('HttpMessageLookup reads the message from messaging', async () => {
     channelId: randomUUID(),
     authorId: randomUUID(),
     content: 'hola',
+    attachments: [],
   };
   const calls: { url: string; init?: RequestInit }[] = [];
   const lookup = new HttpMessageLookup('http://messaging:4030', 'secret', async (url, init) => {
@@ -147,6 +148,53 @@ test('HttpMessageLookup reads the message from messaging', async () => {
   assert.deepEqual(await lookup.find(messageId), message);
   assert.equal(calls[0]?.url, `http://messaging:4030/internal/messages/${messageId}`);
   assert.deepEqual(calls[0]?.init?.headers, { 'x-internal-token': 'secret' });
+});
+
+test('HttpMessageLookup keeps valid attachments and drops malformed ones', async () => {
+  const messageId = randomUUID();
+  const image = {
+    url: 'https://media.test/attachment/a.png',
+    name: 'a.png',
+    contentType: 'image/png',
+    sizeBytes: 10,
+  };
+  const gif = {
+    url: 'https://media.giphy.com/x.mp4',
+    name: 'gif.mp4',
+    contentType: 'video/mp4',
+    sizeBytes: 0,
+    kind: 'gif',
+    provider: 'giphy',
+    stillUrl: 'https://media.giphy.com/x.jpg',
+    gifUrl: 'https://media.giphy.com/x.gif',
+    width: 200,
+    height: 150,
+  };
+  const lookup = new HttpMessageLookup('http://messaging:4030', undefined, async () =>
+    Response.json({
+      messageId,
+      channelId: randomUUID(),
+      authorId: randomUUID(),
+      content: '',
+      attachments: [image, gif, { url: 'javascript:alert(1)', name: 'x' }, null],
+    }),
+  );
+
+  const found = await lookup.find(messageId);
+  assert.deepEqual(found?.attachments, [
+    image,
+    {
+      url: gif.url,
+      name: gif.name,
+      contentType: gif.contentType,
+      sizeBytes: 0,
+      kind: 'gif',
+      stillUrl: gif.stillUrl,
+      gifUrl: gif.gifUrl,
+      width: 200,
+      height: 150,
+    },
+  ]);
 });
 
 test('HttpMessageLookup maps 404 to null and anything else to 503', async () => {
