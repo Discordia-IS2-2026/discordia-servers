@@ -265,6 +265,12 @@ export const createApp = (
         return;
       }
 
+      const staffUserDossierRoute = /^\/staff\/users\/([^/]+)\/dossier\/?$/.exec(pathname);
+      if (staffUserDossierRoute) {
+        await staffController.userDossier(req, res, staffUserDossierRoute[1]);
+        return;
+      }
+
       if (/^\/staff\/servers\/?$/.test(pathname)) {
         await staffController.listServers(req, res);
         return;

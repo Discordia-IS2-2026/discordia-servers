@@ -70,6 +70,20 @@ model MemberTimeout {
   @@unique([serverId, userId])
 }
 
+// Audit survives removal of the ban, membership, timeout or server.
+model UserModerationAction {
+  id         String    @id @default(uuid())
+  userId     String
+  serverId   String
+  action     String    @db.VarChar(32)
+  actorId    String?
+  reason     String?   @db.VarChar(512)
+  occurredAt DateTime  @default(now())
+  until      DateTime?
+
+  @@index([userId, occurredAt, id])
+}
+
 // Minimal creation history without a foreign key: server deletion must not
 // erase platform usage counts or the server id needed for archived activity.
 model ServerCreation {
@@ -178,6 +192,7 @@ model MembershipJoin {
   server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
 
   @@index([serverId, joinedAt])
+  @@index([userId, joinedAt, id])
 }
 
 model MembershipRole {
@@ -225,6 +240,7 @@ model ServerReport {
   server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
 
   @@index([serverId, status, createdAt, id])
+  @@index([targetUserId, createdAt, id])
 }
 
 // Emojis personalizados de un servidor. Los carga y elimina el owner o quien tenga

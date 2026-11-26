@@ -24,6 +24,10 @@ export class StaffService {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
+  userDossier(userId: string) {
+    return this.repository.userDossier(userId);
+  }
+
   async listServers(input: ListStaffServersInput): Promise<ListStaffServersResponseDto> {
     const rows = await this.repository.listServers(input);
     const hasMore = rows.length > input.limit;

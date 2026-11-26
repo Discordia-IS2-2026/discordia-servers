@@ -88,7 +88,7 @@ export class BansService {
         throw new ForbiddenError('missing permission to revoke bans of this server');
       }
       assertServerNotSuspended(server);
-      if ((await repository.deleteBan(serverId, userId)).count === 0) {
+      if ((await repository.deleteBan(serverId, userId, actorId)).count === 0) {
         throw new NotFoundError('ban not found');
       }
     });

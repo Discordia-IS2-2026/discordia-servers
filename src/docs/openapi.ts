@@ -98,6 +98,40 @@ export const openapi = {
     { name: 'Staff' },
   ],
   paths: {
+    '/staff/users/{userId}/dossier': {
+      get: {
+        tags: ['Staff'],
+        operationId: 'getStaffUserDossier',
+        summary: 'Membresías, reportes y medidas de un usuario para el expediente de staff',
+        description:
+          'Requiere JWT de staff verificado y no revocado. Incluye servidores suspendidos, reportes de usuario y de mensajes del autor en todos sus estados, los últimos 20 ingresos y el historial de medidas. Las medidas sobreviven al borrado de servidor. No consulta la cuenta en users: un UUID sin contexto devuelve listas vacías; el backoffice comprueba la cuenta con GET /admin/users/{userId}/dossier.',
+        security: [{ StaffBearer: [] }],
+        parameters: [
+          {
+            name: 'userId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description:
+              'Contexto del expediente; listas completas salvo recentJoins (20 más recientes)',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/StaffUserDossier' } },
+            },
+          },
+          '400': errorResponse('userId inválido'),
+          '401': errorResponse('JWT ausente, inválido o revocado'),
+          '403': errorResponse('Requiere rol staff'),
+          '405': errorResponse('Método no permitido'),
+        },
+      },
+    },
     '/servers/{serverId}/channels/{channelId}/permissions/batch': {
       put: {
         tags: ['Canales'],
@@ -4504,6 +4538,117 @@ export const openapi = {
             type: 'string',
             nullable: true,
             description: 'Cursor opaco para solicitar la página siguiente; null al finalizar.',
+          },
+        },
+      },
+      DossierServer: {
+        type: 'object',
+        required: ['id', 'name', 'ownerId', 'suspendedAt'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          ownerId: { type: 'string', format: 'uuid' },
+          suspendedAt: { type: 'string', format: 'date-time', nullable: true },
+        },
+      },
+      StaffUserDossier: {
+        type: 'object',
+        required: ['memberships', 'reports', 'recentJoins', 'moderationActions'],
+        properties: {
+          memberships: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: ['id', 'joinedAt', 'server'],
+              properties: {
+                id: { type: 'string', format: 'uuid' },
+                joinedAt: { type: 'string', format: 'date-time' },
+                server: { $ref: '#/components/schemas/DossierServer' },
+              },
+            },
+          },
+          recentJoins: {
+            type: 'array',
+            maxItems: 20,
+            items: {
+              type: 'object',
+              required: ['id', 'joinedAt', 'leftAt', 'server'],
+              properties: {
+                id: { type: 'string', format: 'uuid' },
+                joinedAt: { type: 'string', format: 'date-time' },
+                leftAt: { type: 'string', format: 'date-time', nullable: true },
+                server: { $ref: '#/components/schemas/DossierServer' },
+              },
+            },
+          },
+          reports: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: [
+                'id',
+                'targetType',
+                'reporterId',
+                'messageId',
+                'channelId',
+                'messageContent',
+                'reason',
+                'status',
+                'createdAt',
+                'resolvedAt',
+                'resolvedBy',
+                'server',
+              ],
+              properties: {
+                id: { type: 'string', format: 'uuid' },
+                targetType: { type: 'string', enum: ['USER', 'MESSAGE'] },
+                reporterId: { type: 'string', format: 'uuid' },
+                messageId: { type: 'string', format: 'uuid', nullable: true },
+                channelId: { type: 'string', format: 'uuid', nullable: true },
+                messageContent: { type: 'string', nullable: true },
+                reason: { type: 'string' },
+                status: { type: 'string', enum: ['PENDING', 'RESOLVED', 'DISMISSED'] },
+                createdAt: { type: 'string', format: 'date-time' },
+                resolvedAt: { type: 'string', format: 'date-time', nullable: true },
+                resolvedBy: { type: 'string', format: 'uuid', nullable: true },
+                server: { $ref: '#/components/schemas/DossierServer' },
+              },
+            },
+          },
+          moderationActions: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: [
+                'id',
+                'serverId',
+                'serverName',
+                'action',
+                'actorId',
+                'reason',
+                'occurredAt',
+                'until',
+              ],
+              properties: {
+                id: { type: 'string', format: 'uuid' },
+                serverId: { type: 'string', format: 'uuid' },
+                serverName: { type: 'string', nullable: true },
+                action: {
+                  type: 'string',
+                  enum: [
+                    'SERVER_BANNED',
+                    'SERVER_UNBANNED',
+                    'SERVER_KICKED',
+                    'TIMEOUT_APPLIED',
+                    'TIMEOUT_REMOVED',
+                  ],
+                },
+                actorId: { type: 'string', format: 'uuid', nullable: true },
+                reason: { type: 'string', nullable: true },
+                occurredAt: { type: 'string', format: 'date-time' },
+                until: { type: 'string', format: 'date-time', nullable: true },
+              },
+            },
           },
         },
       },

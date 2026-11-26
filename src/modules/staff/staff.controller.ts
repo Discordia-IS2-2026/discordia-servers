@@ -15,6 +15,18 @@ export class StaffController {
     private readonly authenticate: StaffAuthenticator,
   ) {}
 
+  async userDossier(
+    req: IncomingMessage,
+    res: ServerResponse,
+    userId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'GET') throw new MethodNotAllowedError(['GET']);
+    await this.authenticate(req.headers);
+    if (!isUuid(userId)) throw new BadRequestError('userId must be a UUID');
+    res.setHeader('Cache-Control', 'private, no-store');
+    sendJson(res, 200, await this.service.userDossier(userId));
+  }
+
   async listServers(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method !== 'GET') throw new MethodNotAllowedError(['GET']);
     await this.authenticate(req.headers);

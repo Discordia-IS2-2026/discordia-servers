@@ -43,8 +43,17 @@ export class MembershipsTransactionRepository {
     return membership ? membership.roles.map(({ role }) => role) : null;
   }
 
-  deleteMembership(membershipId: string) {
-    return this.tx.membership.deleteMany({ where: { id: membershipId } });
+  async deleteMembership(
+    membershipId: string,
+    moderation?: { serverId: string; userId: string; actorId: string },
+  ) {
+    const result = await this.tx.membership.deleteMany({ where: { id: membershipId } });
+    if (result.count > 0 && moderation) {
+      await this.tx.userModerationAction.create({
+        data: { ...moderation, action: 'SERVER_KICKED' },
+      });
+    }
+    return result;
   }
 
   cancelPendingRecipientTransfer(serverId: string, userId: string, resolvedAt: Date) {

@@ -96,7 +96,9 @@ test('Swagger documentation is available without database access', async (t) => 
     '/staff/servers/{serverId}/reactivate',
     '/staff/servers/{serverId}/suspend',
     '/staff/servers/{serverId}/suspensions',
+    '/staff/users/{userId}/dossier',
   ]);
+  assert.deepEqual(spec.paths['/staff/users/{userId}/dossier'].get.security, [{ StaffBearer: [] }]);
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
   const updateServer = spec.paths['/servers/{serverId}'].patch;
   assert.equal(updateServer.operationId, 'updateServer');

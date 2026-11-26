@@ -129,7 +129,11 @@ export class MemberTimeoutsService {
       const now = this.now();
       const current = await repository.findTimeout(serverId, target.userId);
       if (!current) return;
-      await repository.deleteTimeout(serverId, target.userId);
+      await repository.deleteTimeout(
+        serverId,
+        target.userId,
+        activeTimeoutUntil(current, now) ? actorId : null,
+      );
       if (!activeTimeoutUntil(current, now)) return;
 
       const updated: MemberTimeoutUpdatedEvent = {

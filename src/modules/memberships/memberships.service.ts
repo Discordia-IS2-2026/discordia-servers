@@ -54,7 +54,10 @@ export class MembershipsService {
             ? BAN_TARGET_ROLE_TOO_HIGH_DETAIL
             : 'missing permission to kick members of this server',
         );
-      if ((await repository.deleteMembership(target.id)).count === 0)
+      if (
+        (await repository.deleteMembership(target.id, { serverId, userId: target.userId, actorId }))
+          .count === 0
+      )
         throw new NotFoundError('membership not found');
       const revokedAt = new Date();
       await repository.cancelPendingRecipientTransfer(serverId, target.userId, revokedAt);

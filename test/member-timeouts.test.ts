@@ -44,7 +44,14 @@ const fixture = () => {
   );
   const timeouts = new Map<string, { until: Date; moderatorId: string; reason: string | null }>();
   const outbox: OutboxRow[] = [];
+  const moderationActions: Record<string, unknown>[] = [];
   const tx = {
+    userModerationAction: {
+      create: async ({ data }: { data: Record<string, unknown> }) => {
+        moderationActions.push(data);
+        return data;
+      },
+    },
     server: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         where.id === serverId ? { id: serverId, ownerId: owner, suspendedAt: null } : null,
@@ -110,6 +117,7 @@ const fixture = () => {
     users: { owner, admin, peerAdmin, lowAdmin, manager, regular, target, equal, higher, outsider },
     members,
     timeouts,
+    moderationActions,
     outbox,
     db,
   };
@@ -294,6 +302,7 @@ test('PUT/DELETE member timeout HTTP contract', async (t) => {
     async () => {
       f.outbox.length = 0;
       assert.ok(f.timeouts.has(users.target));
+      const actionsBefore = f.moderationActions.length;
       for (const [label, actor, status] of [
         ['regular member', users.regular, 403],
         ['self', users.target, 403],
@@ -309,6 +318,9 @@ test('PUT/DELETE member timeout HTTP contract', async (t) => {
       assert.equal(lifted.status, 204);
       assert.equal(await lifted.text(), '');
       assert.equal(f.timeouts.has(users.target), false);
+      assert.equal(f.moderationActions.length, actionsBefore + 1);
+      assert.equal(f.moderationActions.at(-1)?.action, 'TIMEOUT_REMOVED');
+      assert.equal(f.moderationActions.at(-2)?.action, 'TIMEOUT_APPLIED');
       assert.deepEqual(
         f.outbox.map(({ type, payload }) => ({ type, payload })),
         [
@@ -322,6 +334,7 @@ test('PUT/DELETE member timeout HTTP contract', async (t) => {
       const again = await del(users.admin, membershipOf(users.target));
       assert.equal(again.status, 204);
       assert.equal(f.outbox.length, 1);
+      assert.equal(f.moderationActions.length, actionsBefore + 1);
 
       // Una fila ya vencida se borra sin avisar: no cambia nada para nadie.
       f.timeouts.set(users.target, {
@@ -333,6 +346,7 @@ test('PUT/DELETE member timeout HTTP contract', async (t) => {
       assert.equal(f.timeouts.has(users.target), false);
       assert.equal(f.outbox.length, 1);
       assert.equal((await del(users.admin, randomUUID())).status, 404);
+      assert.equal(f.moderationActions.length, actionsBefore + 1);
     },
   );
 

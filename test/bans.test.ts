@@ -28,10 +28,17 @@ const createFakeDb = (serverId: string, ownerId: string) => {
     transfers: [] as OwnershipTransfer[],
     outbox: [] as OutboxRow[],
     banQueries: [] as unknown[],
+    moderationActions: [] as Record<string, unknown>[],
   };
   const findBan = (userId: string) =>
     state.bans.find((ban) => ban.serverId === serverId && ban.userId === userId) ?? null;
   const tx = {
+    userModerationAction: {
+      create: async ({ data }: { data: Record<string, unknown> }) => {
+        state.moderationActions.push(data);
+        return data;
+      },
+    },
     server: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         state.serverExists && where.id === serverId ? { id: serverId, ownerId } : null,
@@ -177,6 +184,10 @@ test('POST /servers/{serverId}/bans bans a member atomically and idempotently', 
     assert.equal(body.userId, memberId);
     assert.equal(body.bannedBy, ownerId);
     assert.equal(body.reason, 'spam');
+    assert.equal(state.moderationActions.length, 1);
+    assert.equal(state.moderationActions[0]?.action, 'SERVER_BANNED');
+    assert.equal(state.moderationActions[0]?.reason, 'spam');
+    assert.equal(state.moderationActions[0]?.actorId, ownerId);
     assert.equal(state.memberships.has(memberId), false);
     assert.equal(state.transfers[0]?.status, 'CANCELLED');
     assert.ok(state.transfers[0]?.resolvedAt);
@@ -199,6 +210,7 @@ test('POST /servers/{serverId}/bans bans a member atomically and idempotently', 
     assert.equal(body.reason, 'spam');
     assert.equal(state.bans.length, 1);
     assert.equal(state.outbox.length, 1);
+    assert.equal(state.moderationActions.length, 1);
   });
 
   await t.test('banning a non-member creates the ban without emitting events', async () => {
@@ -361,6 +373,8 @@ test('DELETE /servers/{serverId}/bans/{userId} revokes bans', async (t) => {
     assert.equal(state.bans.length, 0);
     assert.equal(state.memberships.has(bannedId), false);
     assert.equal(state.outbox.length, 0);
+    assert.equal(state.moderationActions[0]?.action, 'SERVER_UNBANNED');
+    assert.equal(state.moderationActions[0]?.actorId, ownerId);
   });
 
   await t.test('missing ban or server returns 404', async () => {
