@@ -117,6 +117,7 @@ export class ReportsService {
         messageId: null,
         channelId: null,
         messageContent: null,
+        messageAttachments: null,
         reason: input.reason,
       };
     }
@@ -139,6 +140,7 @@ export class ReportsService {
       messageId: message.messageId,
       channelId: message.channelId,
       messageContent: message.content,
+      messageAttachments: message.attachments,
       reason: input.reason,
     };
   }

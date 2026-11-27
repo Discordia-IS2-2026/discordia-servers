@@ -190,6 +190,7 @@ test('channel role permissions against PostgreSQL', async (t) => {
         });
       }
       await assertProblemDetails(await writeDefaults(['ADMINISTRATOR']), { status: 400 });
+      await assertProblemDetails(await writeDefaults(['MANAGE_MESSAGES']), { status: 400 });
       assert.deepEqual(
         (await prisma.server.findUniqueOrThrow({ where: { id: serverId } })).defaultPermissions,
         defaults,
@@ -198,6 +199,12 @@ test('channel role permissions against PostgreSQL', async (t) => {
         prisma.server.update({
           where: { id: serverId },
           data: { defaultPermissions: ['VIEW_CHANNEL', 'ADMINISTRATOR'] },
+        }),
+      );
+      await assert.rejects(
+        prisma.server.update({
+          where: { id: serverId },
+          data: { defaultPermissions: ['VIEW_CHANNEL', 'MANAGE_MESSAGES'] },
         }),
       );
       assert.equal((await writeDefaults([], adminId)).status, 200);

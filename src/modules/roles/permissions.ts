@@ -7,6 +7,8 @@ export const PERMISSION_CONNECT_VOICE = 'CONNECT_VOICE';
 export const PERMISSION_MENTION_ROLES = 'MENTION_ROLES';
 export const PERMISSION_MENTION_EVERYONE = 'MENTION_EVERYONE';
 export const PERMISSION_PIN_MESSAGES = 'PIN_MESSAGES';
+/** Eliminar mensajes de cualquier miembro (messaging). No permite editarlos. */
+export const PERMISSION_MANAGE_MESSAGES = 'MANAGE_MESSAGES';
 export const PERMISSION_MANAGE_EMOJIS = 'MANAGE_EMOJIS';
 
 export const VALID_PERMISSIONS = Object.freeze([
@@ -19,6 +21,7 @@ export const VALID_PERMISSIONS = Object.freeze([
   PERMISSION_MENTION_ROLES,
   PERMISSION_MENTION_EVERYONE,
   PERMISSION_PIN_MESSAGES,
+  PERMISSION_MANAGE_MESSAGES,
   PERMISSION_MANAGE_EMOJIS,
 ] as const);
 
@@ -41,10 +44,12 @@ export const isPermission = (value: unknown): value is Permission =>
   typeof value === 'string' && VALID_PERMISSIONS.some((permission) => permission === value);
 
 // Permisos administrativos: solo se conceden con un rol, nunca a todo miembro.
-// `MANAGE_EMOJIS` (cargar y eliminar emojis personalizados) entra en este grupo.
+// `MANAGE_EMOJIS` (cargar y eliminar emojis personalizados) y `MANAGE_MESSAGES`
+// (eliminar mensajes ajenos) entran en este grupo.
 const ROLE_ONLY_PERMISSIONS: readonly string[] = Object.freeze([
   PERMISSION_ADMINISTRATOR,
   PERMISSION_MANAGE_ROLES,
+  PERMISSION_MANAGE_MESSAGES,
   PERMISSION_MANAGE_EMOJIS,
 ]);
 
@@ -64,9 +69,11 @@ const CHANNEL_PERMISSIONS = Object.freeze({
     PERMISSION_MENTION_ROLES,
     PERMISSION_MENTION_EVERYONE,
     PERMISSION_PIN_MESSAGES,
+    PERMISSION_MANAGE_MESSAGES,
   ] as const),
   // Los canales de voz también tienen chat de texto (como en Discord): se puede
-  // restringir quién escribe o menciona ahí. Fijar mensajes sigue siendo de TEXT.
+  // restringir quién escribe o menciona ahí. Fijar y gestionar mensajes son de
+  // TEXT: en voz vale lo que dé el rol, sin override por canal.
   VOICE: Object.freeze([
     PERMISSION_VIEW_CHANNEL,
     PERMISSION_CONNECT_VOICE,

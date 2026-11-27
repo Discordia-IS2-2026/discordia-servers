@@ -221,22 +221,24 @@ enum ServerReportStatus {
 // Reportes de miembros sobre un mensaje o un usuario del servidor, para que los
 // moderadores los revisen. A lo sumo uno PENDING por (reporter, contenido): índice
 // parcial en la migración. Un reporte de mensaje guarda una copia del texto para
-// que el moderador lo vea aunque el autor lo edite o lo borre después.
+// que el moderador lo vea aunque el autor lo edite o lo borre después, y de sus
+// adjuntos (imágenes, videos, archivos y GIFs; JSON como lo devuelve messaging).
 model ServerReport {
-  id             String                 @id @default(uuid())
-  serverId       String
-  reporterId     String
-  targetType     ServerReportTargetType
+  id                 String                 @id @default(uuid())
+  serverId           String
+  reporterId         String
+  targetType         ServerReportTargetType
   // Usuario reportado, o autor del mensaje reportado.
-  targetUserId   String
-  messageId      String?
-  channelId      String?
-  messageContent String?                @db.VarChar(2000)
-  reason         String                 @db.VarChar(512)
-  status         ServerReportStatus     @default(PENDING)
-  createdAt      DateTime               @default(now())
-  resolvedBy     String?
-  resolvedAt     DateTime?
+  targetUserId       String
+  messageId          String?
+  channelId          String?
+  messageContent     String?                @db.VarChar(2000)
+  messageAttachments Json?
+  reason             String                 @db.VarChar(512)
+  status             ServerReportStatus     @default(PENDING)
+  createdAt          DateTime               @default(now())
+  resolvedBy         String?
+  resolvedAt         DateTime?
 
   server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
 

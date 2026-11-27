@@ -642,6 +642,8 @@ vigente:
 - el endpoint interno de membresía y `GET /servers/{serverId}/channels` quitan
   `SEND_MESSAGES`, `MENTION_ROLES`, `MENTION_EVERYONE` y `PIN_MESSAGES`;
 - `VIEW_CHANNEL` y `CONNECT_VOICE` se conservan;
+- `MANAGE_MESSAGES` también: el aislamiento limita escribir y hablar, no moderar.
+  Un moderador aislado puede seguir eliminando mensajes;
 - el endpoint interno agrega `timedOutUntil`;
 - `GET /servers/{serverId}/members` informa `timedOutUntil` (o `null`) en cada
   miembro.
@@ -767,8 +769,11 @@ Un reporte de mensaje lo busca en discordia-messaging
 `INTERNAL_SERVICE_TOKEN` está definido; URL en `MESSAGING_SERVICE_URL`). Si no
 existe, está borrado, es de otro servidor o de un canal que quien reporta no
 puede ver, responde **404** sin distinguir los casos. Si messaging no responde,
-**503**. Guarda una copia del texto (`messageContent`): el moderador ve lo que se
-reportó aunque después se edite o se borre.
+**503**. Guarda una copia del texto (`messageContent`) y de los adjuntos
+(`messageAttachments`: imágenes, videos, archivos y GIFs, con la forma del
+contrato de messaging): el moderador ve lo que se reportó aunque después se edite
+o se borre. Un adjunto mal formado se descarta; si messaging no manda
+`attachments`, queda `[]`.
 
 **CA 2:** a lo sumo un reporte `PENDING` por miembro y contenido (índice único
 parcial `ServerReport_one_pending_per_reporter_target`). Repetirlo responde
@@ -789,6 +794,14 @@ En la misma transacción `Serializable` crea el `ServerReport` y registra
   "messageId": "uuid",
   "channelId": "uuid",
   "messageContent": "texto al momento de reportar",
+  "messageAttachments": [
+    {
+      "url": "https://.../attachment/uuid.png",
+      "name": "foto.png",
+      "contentType": "image/png",
+      "sizeBytes": 2048
+    }
+  ],
   "reason": "Insultos",
   "status": "PENDING",
   "createdAt": "2026-10-31T12:00:00.000Z",
@@ -798,7 +811,10 @@ En la misma transacción `Serializable` crea el `ServerReport` y registra
 ```
 
 `targetUserId` es el usuario reportado o el autor del mensaje. En un reporte de
-usuario `messageId`, `channelId` y `messageContent` son `null`.
+usuario `messageId`, `channelId`, `messageContent` y `messageAttachments` son
+`null`. Los reportes de mensaje creados antes de guardar adjuntos devuelven
+`messageAttachments: []`. Un GIF trae además `kind: "gif"`, `stillUrl`, `gifUrl`,
+`width` y `height` cuando messaging los informa.
 
 #### Listar reportes
 
@@ -1628,8 +1644,13 @@ Owner y `ADMINISTRATOR` siempre pueden mencionar a todo el servidor.
 `PIN_MESSAGES` (fijar y desfijar mensajes de un canal de texto, como en Discord)
 también es **opt-in** y funciona igual: se concede en el default, a un rol o
 como override de un canal de texto. Messaging lo exige para fijar y desfijar.
-`MANAGE_EMOJIS` (cargar y eliminar emojis personalizados) **no** se acepta acá,
-igual que `ADMINISTRATOR` y `MANAGE_ROLES`: solo se concede con un rol.
+`MANAGE_EMOJIS` (cargar y eliminar emojis personalizados) y `MANAGE_MESSAGES`
+(eliminar mensajes de cualquier miembro) **no** se aceptan acá (`400`), igual que
+`ADMINISTRATOR` y `MANAGE_ROLES`: nunca se conceden a todos los miembros.
+`MANAGE_MESSAGES` se da con un rol y se puede permitir o denegar por rol como override
+de un canal de texto; owner y `ADMINISTRATOR` lo tienen implícito y ningún rol existente
+lo recibe al desplegar. Messaging lo exige para eliminar mensajes ajenos; no permite
+editarlos. En el chat de un canal de voz vale el permiso del rol, sin override por canal.
 Sin `VIEW_CHANNEL` en esta base, un miembro sin roles no puede abrir canales
 (check-membership responde `allowed: false`).
 
@@ -1854,7 +1875,7 @@ deja de traer `SEND_MESSAGES`, `MENTION_ROLES`, `MENTION_EVERYONE` y
 solo aparece si hay un aislamiento vigente; ausente quiere decir "no aislado".
 Para el owner nunca aparece.
 
-- `VIEW_CHANNEL` y `CONNECT_VOICE` se conservan.
+- `VIEW_CHANNEL`, `CONNECT_VOICE` y `MANAGE_MESSAGES` se conservan.
 - Voice no debe dejar publicar audio si viene `timedOutUntil`, porque el
   catálogo no tiene un permiso de "hablar".
 - Messaging ya rechaza el envío por la falta de `SEND_MESSAGES` y puede usar
@@ -1932,7 +1953,8 @@ PUT reemplaza completamente ambos arrays, que son obligatorios:
 
 Acepta [] y strings exactos del catálogo central aplicables al tipo de canal:
 
-- TEXT: VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE, PIN_MESSAGES.
+- TEXT: VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE, PIN_MESSAGES,
+  MANAGE_MESSAGES.
 - VOICE: VIEW_CHANNEL, CONNECT_VOICE.
 - ADMINISTRATOR no es configurable en ningún canal.
 
@@ -2008,7 +2030,8 @@ autoridad owner/administrador por rol y devuelve `200`:
     "SEND_MESSAGES",
     "MENTION_ROLES",
     "MENTION_EVERYONE",
-    "PIN_MESSAGES"
+    "PIN_MESSAGES",
+    "MANAGE_MESSAGES"
   ],
   "data": [
     {

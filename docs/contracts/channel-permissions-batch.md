@@ -16,7 +16,8 @@ comienzan en `0`. El GET y el batch devuelven `Cache-Control: private, no-store`
     "SEND_MESSAGES",
     "MENTION_ROLES",
     "MENTION_EVERYONE",
-    "PIN_MESSAGES"
+    "PIN_MESSAGES",
+    "MANAGE_MESSAGES"
   ],
   "data": [
     {
@@ -69,7 +70,8 @@ La lectura del snapshot y las escrituras ocurren en la misma transacción.
 - Cada cambio es un reemplazo completo de ambos arrays o `reset: true`.
 - No se mezclan reset y arrays; no se permiten campos desconocidos.
 - Se aplican catálogo, normalización de duplicados, disjunción y ámbitos actuales:
-  TEXT admite VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE, PIN_MESSAGES;
+  TEXT admite VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE, PIN_MESSAGES,
+  MANAGE_MESSAGES;
   VOICE admite VIEW_CHANNEL, CONNECT_VOICE, SEND_MESSAGES, MENTION_ROLES,
   MENTION_EVERYONE (chat de texto del canal de voz). Sin conversión de requests.
 - Owner o Membership real con ADMINISTRATOR por roles asignados. MANAGE_ROLES,
