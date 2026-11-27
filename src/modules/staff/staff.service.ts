@@ -28,6 +28,16 @@ export class StaffService {
     return this.repository.userDossier(userId);
   }
 
+  async serverDossier(serverId: string) {
+    const dossier = await this.repository.serverDossier(serverId);
+    if (!dossier) throw new NotFoundError('server not found');
+    return {
+      ...dossier,
+      server: toStaffServerResponse(dossier.server),
+      suspensions: dossier.suspensions.map(toStaffServerSuspensionResponse),
+    };
+  }
+
   async listServers(input: ListStaffServersInput): Promise<ListStaffServersResponseDto> {
     const rows = await this.repository.listServers(input);
     const hasMore = rows.length > input.limit;

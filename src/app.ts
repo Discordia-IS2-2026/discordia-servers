@@ -271,6 +271,15 @@ export const createApp = (
         return;
       }
 
+      const staffServerDossierRoute =
+        /^\/staff\/servers\/([^/]+)\/(dossier|activity-metrics)\/?$/.exec(pathname);
+      if (staffServerDossierRoute) {
+        const [, serverId, action] = staffServerDossierRoute;
+        if (action === 'dossier') await staffController.serverDossier(req, res, serverId);
+        else await staffController.serverActivity(req, res, serverId);
+        return;
+      }
+
       if (/^\/staff\/servers\/?$/.test(pathname)) {
         await staffController.listServers(req, res);
         return;

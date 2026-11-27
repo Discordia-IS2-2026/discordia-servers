@@ -98,6 +98,81 @@ export const openapi = {
     { name: 'Staff' },
   ],
   paths: {
+    '/staff/servers/{serverId}/dossier': {
+      get: {
+        tags: ['Staff'],
+        operationId: 'getStaffServerDossier',
+        summary: 'Expediente consolidado de servidor para staff',
+        description:
+          'Incluye creación, cantidad actual de miembros, reportes de usuario y mensaje en todos sus estados, suspensiones y reactivaciones de plataforma y medidas sobre miembros. Permite investigar servidores suspendidos sin pertenecer a ellos. La actividad se consulta por separado para conservar el expediente si messaging no está disponible.',
+        security: [{ StaffBearer: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Expediente del servidor',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/StaffServerDossier' } },
+            },
+          },
+          '400': errorResponse('serverId inválido'),
+          '401': errorResponse('JWT ausente, inválido o revocado'),
+          '403': errorResponse('Requiere rol staff'),
+          '404': errorResponse('El servidor no existe'),
+          '405': errorResponse('Método no permitido'),
+        },
+      },
+    },
+    '/staff/servers/{serverId}/activity-metrics': {
+      get: {
+        tags: ['Staff'],
+        operationId: 'getStaffServerActivity',
+        summary: 'Actividad reciente de mensajería del servidor para staff',
+        description:
+          'Métricas agregadas por día UTC de canales de texto e hilos, incluido el archivo de actividad conservado. No expone contenidos de mensajes. No exige membresía y permite servidores suspendidos. Se consulta messaging con el token interno; una falla responde 503, nunca actividad cero inventada.',
+        security: [{ StaffBearer: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'period',
+            in: 'query',
+            required: true,
+            schema: { type: 'string', enum: ['7d', '30d', '90d'] },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Actividad del período [from, to)',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/StaffServerActivity' } },
+            },
+          },
+          '400': errorResponse('UUID o período inválido'),
+          '401': errorResponse('JWT ausente, inválido o revocado'),
+          '403': errorResponse('Requiere rol staff'),
+          '404': errorResponse('El servidor no existe'),
+          '405': errorResponse('Método no permitido'),
+          '503': errorResponse('Mensajería no disponible o no configurada'),
+        },
+      },
+    },
     '/staff/users/{userId}/dossier': {
       get: {
         tags: ['Staff'],
@@ -4647,6 +4722,117 @@ export const openapi = {
                 reason: { type: 'string', nullable: true },
                 occurredAt: { type: 'string', format: 'date-time' },
                 until: { type: 'string', format: 'date-time', nullable: true },
+              },
+            },
+          },
+        },
+      },
+      StaffServerDossier: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['server', 'reports', 'suspensions', 'moderationActions'],
+        properties: {
+          server: { $ref: '#/components/schemas/StaffServer' },
+          suspensions: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/StaffServerSuspension' },
+          },
+          reports: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/StaffServerDossierReport' },
+          },
+          moderationActions: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/StaffServerDossierAction' },
+          },
+        },
+      },
+      StaffServerDossierReport: {
+        type: 'object',
+        additionalProperties: false,
+        required: [
+          'id',
+          'targetType',
+          'targetUserId',
+          'reporterId',
+          'messageId',
+          'channelId',
+          'messageContent',
+          'reason',
+          'status',
+          'createdAt',
+          'resolvedAt',
+          'resolvedBy',
+        ],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          targetType: { type: 'string', enum: ['USER', 'MESSAGE'] },
+          targetUserId: { type: 'string', format: 'uuid' },
+          reporterId: { type: 'string', format: 'uuid' },
+          messageId: { type: 'string', format: 'uuid', nullable: true },
+          channelId: { type: 'string', format: 'uuid', nullable: true },
+          messageContent: { type: 'string', nullable: true },
+          reason: { type: 'string' },
+          status: { type: 'string', enum: ['PENDING', 'RESOLVED', 'DISMISSED'] },
+          createdAt: { type: 'string', format: 'date-time' },
+          resolvedAt: { type: 'string', format: 'date-time', nullable: true },
+          resolvedBy: { type: 'string', format: 'uuid', nullable: true },
+        },
+      },
+      StaffServerDossierAction: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'userId', 'action', 'actorId', 'reason', 'occurredAt', 'until'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          userId: { type: 'string', format: 'uuid' },
+          action: {
+            type: 'string',
+            enum: [
+              'SERVER_BANNED',
+              'SERVER_UNBANNED',
+              'SERVER_KICKED',
+              'TIMEOUT_APPLIED',
+              'TIMEOUT_REMOVED',
+            ],
+          },
+          actorId: { type: 'string', format: 'uuid', nullable: true },
+          reason: { type: 'string', nullable: true },
+          occurredAt: { type: 'string', format: 'date-time' },
+          until: { type: 'string', format: 'date-time', nullable: true },
+        },
+      },
+      StaffServerActivity: {
+        type: 'object',
+        required: [
+          'serverId',
+          'period',
+          'from',
+          'to',
+          'messagesSent',
+          'activeMembers',
+          'newMembers',
+          'hasActivity',
+        ],
+        properties: {
+          serverId: { type: 'string', format: 'uuid' },
+          period: { type: 'string', enum: ['7d', '30d', '90d'] },
+          from: { type: 'string', format: 'date-time' },
+          to: { type: 'string', format: 'date-time' },
+          messagesSent: { type: 'integer', minimum: 0 },
+          activeMembers: { type: 'integer', minimum: 0 },
+          newMembers: { type: 'integer', minimum: 0 },
+          hasActivity: { type: 'boolean' },
+          daily: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: ['date', 'messagesSent', 'newMembers'],
+              properties: {
+                date: { type: 'string', format: 'date' },
+                messagesSent: { type: 'integer', minimum: 0 },
+                newMembers: { type: 'integer', minimum: 0 },
+                activeMembers: { type: 'integer', minimum: 0 },
               },
             },
           },

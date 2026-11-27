@@ -82,6 +82,7 @@ model UserModerationAction {
   until      DateTime?
 
   @@index([userId, occurredAt, id])
+  @@index([serverId, occurredAt, id])
 }
 
 // Minimal creation history without a foreign key: server deletion must not

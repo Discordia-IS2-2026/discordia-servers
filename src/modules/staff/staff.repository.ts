@@ -108,6 +108,49 @@ export class StaffTransactionRepository {
 export class StaffRepository {
   constructor(private readonly db: PrismaClient) {}
 
+  async serverDossier(serverId: string) {
+    const server = await this.db.server.findUnique({
+      where: { id: serverId },
+      select: STAFF_SERVER_SELECT,
+    });
+    if (!server) return null;
+    const [reports, suspensions, moderationActions] = await Promise.all([
+      this.db.serverReport.findMany({
+        where: { serverId },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: {
+          id: true,
+          targetType: true,
+          targetUserId: true,
+          reporterId: true,
+          messageId: true,
+          channelId: true,
+          messageContent: true,
+          reason: true,
+          status: true,
+          createdAt: true,
+          resolvedAt: true,
+          resolvedBy: true,
+        },
+      }),
+      this.listSuspensions(serverId),
+      this.db.userModerationAction.findMany({
+        where: { serverId },
+        orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
+        select: {
+          id: true,
+          userId: true,
+          action: true,
+          actorId: true,
+          reason: true,
+          occurredAt: true,
+          until: true,
+        },
+      }),
+    ]);
+    return { server, reports, suspensions, moderationActions };
+  }
+
   async userDossier(userId: string) {
     const server = { select: { id: true, name: true, ownerId: true, suspendedAt: true } } as const;
     const [memberships, reports, recentJoins, moderationActions] = await Promise.all([
