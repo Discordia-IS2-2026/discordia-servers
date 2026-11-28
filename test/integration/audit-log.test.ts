@@ -124,6 +124,42 @@ test('audit log PostgreSQL: stable pages, isolation and history of former member
   await assert.rejects(service.list(server.id, userId, { limit: 2, cursor: null }), {
     status: 403,
   });
+  const moderator = randomUUID();
+  const membership = await db.membership.create({
+    data: { serverId: server.id, userId: moderator },
+  });
+  const foreignRole = await db.role.create({
+    data: {
+      serverId: other.id,
+      name: 'Admin externo',
+      position: 0,
+      permissions: ['ADMINISTRATOR'],
+    },
+  });
+  await db.membershipRole.create({ data: { membershipId: membership.id, roleId: foreignRole.id } });
+  await assert.rejects(service.list(server.id, moderator, { limit: 2, cursor: null }), {
+    status: 403,
+  });
+  await assert.rejects(service.participants(server.id, moderator), { status: 403 });
+  const role = await db.role.create({
+    data: { serverId: server.id, name: 'Moderación', position: 0, permissions: ['ADMINISTRATOR'] },
+  });
+  await db.membershipRole.create({ data: { membershipId: membership.id, roleId: role.id } });
+  assert.ok((await service.list(server.id, moderator, { limit: 2, cursor: null })).data.length > 0);
+  await service.participants(server.id, moderator);
+  await db.role.update({
+    where: { id: role.id },
+    data: { permissions: ['MANAGE_ROLES', 'MANAGE_MESSAGES'] },
+  });
+  await assert.rejects(service.list(server.id, moderator, { limit: 2, cursor: null }), {
+    status: 403,
+  });
+  await assert.rejects(service.participants(server.id, moderator), { status: 403 });
+  await db.role.update({ where: { id: role.id }, data: { permissions: ['ADMINISTRATOR'] } });
+  await db.membership.delete({ where: { id: membership.id } });
+  await assert.rejects(service.list(server.id, moderator, { limit: 2, cursor: null }), {
+    status: 403,
+  });
   await db.server.delete({ where: { id: server.id } });
   await assert.rejects(service.list(server.id, ownerId, { limit: 2, cursor: null }), {
     status: 404,

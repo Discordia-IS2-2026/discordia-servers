@@ -63,7 +63,11 @@ export const createApp = (
   );
   const rolesController = createRolesController(db);
   const bansController = createBansController(db, banDependencies);
-  const auditLogController = createAuditLogController(db);
+  const auditLogController = createAuditLogController(
+    db,
+    staffDependencies.secret ?? config.jwtSecret,
+    staffDependencies.isSessionRevoked ?? (async () => false),
+  );
   const reportsController = createReportsController(db, reportDependencies);
   const wordFilterController = createWordFilterController(db);
   const emojisController = createEmojisController(db, emojiDependencies);

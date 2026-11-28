@@ -6,6 +6,7 @@ import test from 'node:test';
 import type { PrismaClient } from '../src/generated/prisma/client.js';
 import { createApp } from '../src/app.js';
 import { BadRequestError } from '../src/http/errors.js';
+import { bearer, signAccessToken, TEST_JWT_SECRET } from './helpers/tokens.js';
 import {
   auditLogCursor,
   parseListAuditLog,
@@ -67,6 +68,9 @@ test('audit log HTTP: moderator access, chronological pages and no reads for den
   const adminId = randomUUID();
   const memberId = randomUUID();
   const targetId = randomUUID();
+  const revoked = new Set<string>();
+  let administrator = true;
+  let serverReads = 0;
   let server: { id: string; ownerId: string; suspendedAt: Date | null } | null = {
     id: serverId,
     ownerId,
@@ -83,7 +87,12 @@ test('audit log HTTP: moderator access, chronological pages and no reads for den
     until: null,
   }));
   const db = {
-    server: { findUnique: async () => server },
+    server: {
+      findUnique: async () => {
+        serverReads++;
+        return server;
+      },
+    },
     membership: {
       findUnique: async ({
         where,
@@ -96,7 +105,7 @@ test('audit log HTTP: moderator access, chronological pages and no reads for den
           roles: { where: { role: { serverId } }, include: { role: true } },
         });
         const id = where.serverId_userId.userId;
-        return id === adminId
+        return id === adminId && administrator
           ? { roles: [{ role: { permissions: ['ADMINISTRATOR'] } }] }
           : id === memberId
             ? { roles: [{ role: { permissions: ['MANAGE_ROLES', 'MANAGE_MESSAGES'] } }] }
@@ -114,20 +123,57 @@ test('audit log HTTP: moderator access, chronological pages and no reads for den
       },
     },
   } as unknown as PrismaClient;
-  const app = createApp(db);
+  const app = createApp(
+    db,
+    {},
+    {},
+    {},
+    { secret: TEST_JWT_SECRET, isSessionRevoked: async (id) => revoked.has(id) },
+  );
   app.listen(0, '127.0.0.1');
   await once(app, 'listening');
   t.after(() => new Promise<void>((resolve) => app.close(() => resolve())));
   const base = `http://127.0.0.1:${(app.address() as AddressInfo).port}/servers/${serverId}/audit-log`;
   const get = (userId?: string, query = '', method = 'GET') =>
-    fetch(base + query, { method, headers: userId ? { 'x-user-id': userId } : {} });
+    fetch(base + query, { method, headers: userId ? bearer(signAccessToken(userId, 'user')) : {} });
 
   assert.equal((await get()).status, 401);
   assert.equal((await get(memberId)).status, 403);
   assert.equal((await get(randomUUID())).status, 403);
   assert.equal(queries.length, 0);
+  const readsBeforeInvalid = serverReads;
+  for (const suffix of ['', '/participants']) {
+    for (const headers of [
+      { 'x-user-id': ownerId, 'x-user-role': 'staff' },
+      { ...bearer('invalid'), 'x-user-id': ownerId },
+      bearer(signAccessToken(ownerId, 'user', { type: 'refresh' })),
+      bearer(signAccessToken(ownerId, 'user', { secret: 'wrong-secret' })),
+      bearer(signAccessToken(ownerId, 'user', { iat: Math.floor(Date.now() / 1000) - 7200 })),
+    ])
+      assert.equal((await fetch(base + suffix, { headers })).status, 401);
+    const forged = await fetch(base + suffix, {
+      headers: {
+        ...bearer(signAccessToken(memberId, 'staff')),
+        'x-user-id': ownerId,
+        'x-user-role': 'staff',
+      },
+    });
+    assert.equal(forged.status, 403);
+  }
+  assert.equal(serverReads, readsBeforeInvalid + 2);
+  assert.equal(queries.length, 0);
+  revoked.add(ownerId);
+  const readsBeforeRevocation = serverReads;
+  for (const suffix of ['', '/participants']) {
+    assert.equal(
+      (await fetch(base + suffix, { headers: bearer(signAccessToken(ownerId, 'user')) })).status,
+      401,
+    );
+  }
+  assert.equal(serverReads, readsBeforeRevocation);
+  revoked.clear();
   const participantRequest = (id?: string) =>
-    fetch(base + '/participants', { headers: id ? { 'x-user-id': id } : {} });
+    fetch(base + '/participants', { headers: id ? bearer(signAccessToken(id, 'user')) : {} });
   assert.equal((await participantRequest()).status, 401);
   assert.equal((await participantRequest(memberId)).status, 403);
   assert.equal(queries.length, 0);
@@ -169,6 +215,12 @@ test('audit log HTTP: moderator access, chronological pages and no reads for den
   const participants = await participantRequest(ownerId);
   assert.equal(participants.headers.get('cache-control'), 'private, no-store');
   assert.deepEqual(await participants.json(), { actorIds: [adminId, null], userIds: [targetId] });
+  const beforeDowngrade = queries.length;
+  administrator = false;
+  assert.equal((await get(adminId)).status, 403);
+  assert.equal((await participantRequest(adminId)).status, 403);
+  assert.equal(queries.length, beforeDowngrade);
+  administrator = true;
   rows.length = 0;
   assert.deepEqual(await (await get(ownerId)).json(), { data: [], nextCursor: null });
   const reads = queries.length;

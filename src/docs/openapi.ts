@@ -2322,7 +2322,7 @@ export const openapi = {
         summary: 'Consultar el registro de auditoría de moderación del servidor',
         description:
           'Requiere propietario o miembro con ADMINISTRATOR. Incluye baneos, expulsiones, aislamientos y sus levantamientos, también de antiguos miembros. Filtra por action, actorId y userId. Orden estable por occurredAt e id, descendente por defecto o ascendente con order=asc. Reutiliza el historial de expedientes; no registra inicios de sesión ni reportes como sanciones.',
-        security: [{ MockUserId: [] }],
+        security: [{ AccessBearer: [] }],
         parameters: [
           {
             name: 'serverId',
@@ -2440,7 +2440,7 @@ export const openapi = {
         summary: 'Listar responsables y afectados de todo el historial',
         description:
           'Mismos permisos que el registro. Devuelve IDs únicos de todas las acciones del servidor, independientemente de la página y de los filtros. Incluye antiguos miembros y responsables no registrados (null).',
-        security: [{ MockUserId: [] }],
+        security: [{ AccessBearer: [] }],
         parameters: [
           {
             name: 'serverId',
@@ -3581,6 +3581,13 @@ export const openapi = {
   },
   components: {
     securitySchemes: {
+      AccessBearer: {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+        description:
+          'Access token de discordia-users. Servers verifica firma, vencimiento, revocación y permisos actuales del servidor; ignora X-User-Id y X-User-Role.',
+      },
       MockUserId: {
         type: 'apiKey',
         in: 'header',
