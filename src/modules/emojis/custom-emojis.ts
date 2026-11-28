@@ -1,4 +1,7 @@
-/** Capacidad de emojis personalizados por servidor (estáticos y animados juntos). */
+/**
+ * Capacidad base de emojis personalizados por servidor (estáticos y animados
+ * juntos), la del nivel 0 de boost. Los niveles la amplían: ver EMOJI_CAPACITY_BY_LEVEL.
+ */
 export const MAX_EMOJIS_PER_SERVER = 50;
 
 /** Mismo tope que media aplica al purpose `emoji` (RNF: 5 MB). */

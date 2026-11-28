@@ -33,6 +33,8 @@ test('PATCH /servers/{serverId} HTTP contract', async (t) => {
     updatedAt: createdAt,
   };
   const outboxEvents: { id: string; type: string; payload: Record<string, unknown> }[] = [];
+  // Nivel 2 de boost: el banner personalizado está habilitado.
+  let activeBoosts = 15;
   const permissionsByUser: Record<string, string[]> = {
     [adminId]: ['ADMINISTRATOR'],
     [memberId]: ['VIEW_CHANNEL', 'SEND_MESSAGES', 'MANAGE_ROLES', 'CREATE_INVITES'],
@@ -57,6 +59,7 @@ test('PATCH /servers/{serverId} HTTP contract', async (t) => {
         return permissions ? { roles: [{ role: { id: 'role', permissions } }] } : null;
       },
     },
+    serverBoost: { count: async () => activeBoosts },
     outboxEvent: {
       createMany: async ({ data }: { data: typeof outboxEvents }) => {
         outboxEvents.push(...data);
@@ -166,6 +169,22 @@ test('PATCH /servers/{serverId} HTTP contract', async (t) => {
       assert.equal(response.status, 200);
       assert.equal(((await response.json()) as { name: string }).name, 'Renamed');
     });
+  });
+
+  await t.test('a custom banner needs boost level 2 (15 boosts)', async () => {
+    activeBoosts = 14;
+    try {
+      await unchanged(async () => {
+        const response = await request({ bannerUrl: mediaUrl('server_banner/locked.png') });
+        assert.equal(response.status, 403);
+        assert.equal(((await response.json()) as { code: string }).code, 'CUSTOM_BANNER_LOCKED');
+      });
+      // Quitar el banner o editar otros campos sigue permitido sin nivel.
+      const response = await request({ name: 'Sin boosts', bannerUrl: null });
+      assert.equal(response.status, 200);
+    } finally {
+      activeBoosts = 15;
+    }
   });
 
   await t.test('members without ADMINISTRATOR and non-members get 403 (CA2)', async () => {

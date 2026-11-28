@@ -1079,7 +1079,7 @@ export const openapi = {
         operationId: 'listServerEmojis',
         summary: 'Listar los emojis personalizados del servidor',
         description:
-          'Emojis activos (sin los eliminados), en orden de carga, con la capacidad (MAX_EMOJIS_PER_SERVER = 50) y canManage: si el actor puede cargar y eliminar (owner, MANAGE_EMOJIS o ADMINISTRATOR). Lo ve cualquier miembro y el owner.',
+          'Emojis activos (sin los eliminados), en orden de carga, con la capacidad según el nivel de boost (50 / 100 / 150 / 250 en los niveles 0 a 3) y canManage: si el actor puede cargar y eliminar (owner, MANAGE_EMOJIS o ADMINISTRATOR). Lo ve cualquier miembro y el owner.',
         security: [{ MockUserId: [] }],
         responses: {
           '200': {
@@ -1203,6 +1203,93 @@ export const openapi = {
           '401': errorResponse('Identidad ausente o inválida'),
           '405': errorResponse('Método no permitido'),
           '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/boosts': {
+      parameters: [
+        {
+          name: 'serverId',
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        },
+      ],
+      get: {
+        tags: ['Boosts'],
+        operationId: 'getServerBoosts',
+        summary: 'Contador de boosts, nivel y beneficios del servidor',
+        description:
+          'Lo ve cualquier miembro (y el owner). Niveles: 1 con 5 boosts, 2 con 15 y 3 con 30. Beneficios: cupo de emojis (50 / 100 / 150 / 250) y banner personalizado desde el nivel 2. Incluye los boosts activos del actor (para retirarlos). Antes de responder reintenta los cobros pendientes del actor.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '200': {
+            description: 'Estado de boosts',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/ServerBoosts' } },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('No es miembro, o el servidor está suspendido'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': errorResponse('Método no permitido'),
+        },
+      },
+      post: {
+        tags: ['Boosts'],
+        operationId: 'boostServer',
+        summary: 'Boostear el servidor gastando puntos del saldo',
+        description:
+          'Sin body. Billing descuenta el precio de un boost (BOOST_PURCHASE) y el boost se suma al contador de forma permanente. El boost que alcanza un umbral sube el nivel (levelChanged). Sin saldo suficiente responde 402 BOOST_INSUFFICIENT_POINTS con pricePoints, balance y missingPoints. Si billing no responde, 503 BOOST_CHARGE_UNAVAILABLE: el boost queda pendiente (no cuenta) y se reintenta con el mismo id en la próxima consulta, sin cobrar dos veces.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '201': {
+            description: 'Boost registrado',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/ServerBoostMutation' } },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '402': errorResponse(
+            'BOOST_INSUFFICIENT_POINTS: saldo insuficiente; incluye pricePoints, balance y missingPoints',
+          ),
+          '403': errorResponse('No es miembro, o el servidor está suspendido'),
+          '404': errorResponse('Servidor inexistente'),
+          '503': errorResponse('BOOST_CHARGE_UNAVAILABLE: billing no confirmó el cobro'),
+        },
+      },
+    },
+    '/servers/{serverId}/boosts/{boostId}': {
+      parameters: [
+        {
+          name: 'serverId',
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        },
+        { name: 'boostId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+      ],
+      delete: {
+        tags: ['Boosts'],
+        operationId: 'withdrawServerBoost',
+        summary: 'Retirar un boost propio',
+        description:
+          'Resta el boost del contador sin reembolsar los puntos. Si el servidor cae por debajo de un umbral pierde el nivel; al perder el nivel 2 se quita el banner personalizado y se publica server.updated.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '200': {
+            description: 'Boost retirado',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/ServerBoostMutation' } },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('El boost es de otro miembro, o el servidor está suspendido'),
+          '404': errorResponse('Servidor o boost activo inexistente'),
+          '405': errorResponse('Método no permitido'),
         },
       },
     },
@@ -3602,6 +3689,75 @@ export const openapi = {
       },
     },
     schemas: {
+      BoostBenefits: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['emojiCapacity', 'customBanner'],
+        properties: {
+          emojiCapacity: { type: 'integer', example: 100 },
+          customBanner: { type: 'boolean' },
+        },
+      },
+      BoostLevel: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['level', 'requiredBoosts', 'benefits'],
+        properties: {
+          level: { type: 'integer', enum: [1, 2, 3] },
+          requiredBoosts: { type: 'integer', enum: [5, 15, 30] },
+          benefits: { $ref: '#/components/schemas/BoostBenefits' },
+        },
+      },
+      ServerBoosts: {
+        type: 'object',
+        additionalProperties: false,
+        required: [
+          'serverId',
+          'boostCount',
+          'level',
+          'benefits',
+          'nextLevel',
+          'levels',
+          'myBoosts',
+        ],
+        properties: {
+          serverId: { type: 'string', format: 'uuid' },
+          boostCount: { type: 'integer', minimum: 0 },
+          level: { type: 'integer', enum: [0, 1, 2, 3] },
+          benefits: { $ref: '#/components/schemas/BoostBenefits' },
+          nextLevel: {
+            nullable: true,
+            allOf: [{ $ref: '#/components/schemas/BoostLevel' }],
+            description: 'null en el nivel máximo; incluye missingBoosts',
+          },
+          levels: { type: 'array', items: { $ref: '#/components/schemas/BoostLevel' } },
+          myBoosts: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: ['id', 'pricePoints', 'boostedAt'],
+              properties: {
+                id: { type: 'string', format: 'uuid' },
+                pricePoints: { type: 'integer' },
+                boostedAt: { type: 'string', format: 'date-time' },
+              },
+            },
+          },
+        },
+      },
+      ServerBoostMutation: {
+        allOf: [
+          { $ref: '#/components/schemas/ServerBoosts' },
+          {
+            type: 'object',
+            required: ['boostId', 'levelChanged'],
+            properties: {
+              boostId: { type: 'string', format: 'uuid' },
+              levelChanged: { type: 'boolean' },
+            },
+          },
+        ],
+      },
       BatchChannelPermissionsInput: {
         type: 'object',
         additionalProperties: false,
@@ -4220,7 +4376,7 @@ export const openapi = {
             minLength: 1,
             nullable: true,
             description:
-              'URL pública del purpose server_banner de media (tiene que empezar con MEDIA_PUBLIC_BASE_URL); null quita el banner. La consigna lo asocia al nivel 2 de boost: hoy está habilitado para todo servidor (único punto de chequeo: canUseServerBanner).',
+              'URL pública del purpose server_banner de media (tiene que empezar con MEDIA_PUBLIC_BASE_URL); null quita el banner. Requiere el nivel 2 de boost (15 boosts activos); sin él, poner un banner nuevo responde 403 CUSTOM_BANNER_LOCKED (único punto de chequeo: canUseServerBanner). Quitarlo (null) siempre se permite.',
           },
         },
       },

@@ -48,6 +48,7 @@ test('server custom emojis HTTP contract', async (t) => {
   };
 
   let suspendedAt: Date | null = null;
+  let activeBoosts = 0;
   const rows: Row[] = [];
   const files = new Map<string, StoredMediaObject>();
   const deletedFiles: string[] = [];
@@ -138,6 +139,7 @@ test('server custom emojis HTTP contract', async (t) => {
       },
     },
     serverEmoji,
+    serverBoost: { count: async () => activeBoosts },
   };
   const db = {
     $transaction: async (
@@ -205,6 +207,16 @@ test('server custom emojis HTTP contract', async (t) => {
       ['party_blob', 'dance', 'wave'],
     );
     assert.equal(body.capacity, 50);
+    // Los niveles de boost amplían el cupo (5, 15 y 30 boosts).
+    for (const [boosts, capacity] of [
+      [5, 100],
+      [15, 150],
+      [30, 250],
+    ] as const) {
+      activeBoosts = boosts;
+      assert.equal((await (await request('GET', path, memberId)).json()).capacity, capacity);
+    }
+    activeBoosts = 0;
     assert.equal(body.canManage, false);
     assert.equal((await (await request('GET', path, emojiManagerId)).json()).canManage, true);
     assert.equal(deletedFiles.length, 0);

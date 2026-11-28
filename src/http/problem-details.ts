@@ -20,6 +20,7 @@ export const sendProblemDetails = (
 ): void => {
   for (const [name, value] of Object.entries(error.headers)) res.setHeader(name, value);
   const problem: ProblemDetails = {
+    ...error.extensions,
     type: 'about:blank',
     title: error.title,
     status: error.status,

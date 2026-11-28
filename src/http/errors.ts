@@ -1,6 +1,8 @@
 import { STATUS_CODES } from 'node:http';
 
 export type HttpErrorHeaders = Readonly<Record<string, string>>;
+/** Miembros extra del Problem Details (RFC 9457), p. ej. el saldo faltante de un boost. */
+export type HttpErrorExtensions = Readonly<Record<string, string | number | boolean | null>>;
 
 export class HttpError extends Error {
   public readonly title: string;
@@ -11,6 +13,7 @@ export class HttpError extends Error {
     title: string = STATUS_CODES[status] ?? 'Error',
     public readonly headers: HttpErrorHeaders = {},
     public readonly code?: string,
+    public readonly extensions: HttpErrorExtensions = {},
   ) {
     super(detail);
     this.name = 'HttpError';
@@ -33,8 +36,8 @@ export class UnauthorizedError extends HttpError {
 }
 
 export class ForbiddenError extends HttpError {
-  constructor(detail: string) {
-    super(403, detail);
+  constructor(detail: string, code?: string) {
+    super(403, detail, undefined, {}, code);
     this.name = 'ForbiddenError';
   }
 }

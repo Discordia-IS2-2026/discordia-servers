@@ -31,6 +31,7 @@ import { createRolesController } from './modules/roles/index.js';
 import { createWordFilterController } from './modules/word-filter/index.js';
 import { createEmojisController, type EmojisDependencies } from './modules/emojis/index.js';
 import { createMemberTimeoutsController } from './modules/timeouts/index.js';
+import { createBoostsController, type BoostsDependencies } from './modules/boosts/index.js';
 import { config } from './config/index.js';
 import { issueSubscription, type RevocationCheck } from './realtime/protocol.js';
 
@@ -44,6 +45,7 @@ export const createApp = (
   staffDependencies: { secret?: string; isSessionRevoked?: SessionRevocationCheck } = {},
   reportDependencies: ReportsDependencies = {},
   emojiDependencies: EmojisDependencies = {},
+  boostDependencies: BoostsDependencies = {},
 ): http.Server => {
   const channelsController = createChannelsController(db);
   const categoriesController = createCategoriesController(db);
@@ -71,6 +73,7 @@ export const createApp = (
   const reportsController = createReportsController(db, reportDependencies);
   const wordFilterController = createWordFilterController(db);
   const emojisController = createEmojisController(db, emojiDependencies);
+  const boostsController = createBoostsController(db, boostDependencies);
   const staffController = createStaffController(
     db,
     createStaffAuthenticator(
@@ -402,6 +405,18 @@ export const createApp = (
       const serverWordFilterRoute = /^\/servers\/([^/]+)\/word-filter\/?$/.exec(pathname);
       if (serverWordFilterRoute) {
         await wordFilterController.handle(req, res, serverWordFilterRoute[1]);
+        return;
+      }
+
+      const serverBoostRoute = /^\/servers\/([^/]+)\/boosts\/([^/]+)\/?$/.exec(pathname);
+      if (serverBoostRoute) {
+        await boostsController.item(req, res, serverBoostRoute[1], serverBoostRoute[2]);
+        return;
+      }
+
+      const serverBoostsRoute = /^\/servers\/([^/]+)\/boosts\/?$/.exec(pathname);
+      if (serverBoostsRoute) {
+        await boostsController.collection(req, res, serverBoostsRoute[1]);
         return;
       }
 

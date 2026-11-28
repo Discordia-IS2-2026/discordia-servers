@@ -58,6 +58,8 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/audit-log/participants',
     '/servers/{serverId}/bans',
     '/servers/{serverId}/bans/{userId}',
+    '/servers/{serverId}/boosts',
+    '/servers/{serverId}/boosts/{boostId}',
     '/servers/{serverId}/categories',
     '/servers/{serverId}/categories/{categoryId}',
     '/servers/{serverId}/channels',

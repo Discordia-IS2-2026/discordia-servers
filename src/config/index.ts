@@ -31,6 +31,8 @@ export interface AppConfig {
   };
   /** Base de discordia-messaging para leer un mensaje reportado (GET /internal/messages/:id). */
   messagingServiceUrl: string;
+  /** Boosts: cobra el precio en puntos (POST /internal/boosts/charges). */
+  billingServiceUrl: string;
 }
 
 const intFromEnv = (name: string, fallback: number): number => {
@@ -103,6 +105,10 @@ export const config: AppConfig = {
     serviceUrl: (process.env.MEDIA_SERVICE_URL ?? 'http://localhost:8001').replace(/\/+$/, ''),
   },
   messagingServiceUrl: (process.env.MESSAGING_SERVICE_URL ?? 'http://localhost:4030').replace(
+    /\/+$/,
+    '',
+  ),
+  billingServiceUrl: (process.env.BILLING_SERVICE_URL ?? 'http://localhost:4060').replace(
     /\/+$/,
     '',
   ),
