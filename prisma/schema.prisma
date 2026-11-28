@@ -47,6 +47,7 @@ model Server {
   reports            ServerReport[]
   memberTimeouts     MemberTimeout[]
   emojis             ServerEmoji[]
+  boosts             ServerBoost[]
 }
 
 // Aislamiento temporal ("timeout") de un usuario en un servidor: mientras
@@ -269,6 +270,35 @@ model ServerEmoji {
   server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
 
   @@index([serverId, createdAt, id])
+}
+
+enum ServerBoostStatus {
+  // Registrado, todavía sin confirmación del cobro en billing: no cuenta.
+  PENDING
+  ACTIVE
+  // Retirado por quien lo puso. No hay reembolso: los puntos ya se gastaron.
+  WITHDRAWN
+}
+
+// Boost de un miembro a un servidor. Cada fila es un boost (un miembro puede
+// poner varios). El contador del servidor son sus filas ACTIVE; el nivel sale de
+// ese contador (ver modules/boosts/boost-levels.ts). El id es el origen del
+// débito BOOST_PURCHASE en billing, así que reintentar el cobro no cobra dos veces.
+model ServerBoost {
+  id          String            @id @default(uuid())
+  serverId    String
+  userId      String
+  status      ServerBoostStatus @default(PENDING)
+  // Precio cobrado por billing; null mientras está PENDING.
+  pricePoints Int?
+  createdAt   DateTime          @default(now())
+  activatedAt DateTime?
+  withdrawnAt DateTime?
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@index([serverId, status])
+  @@index([userId, status])
 }
 
 model ServerBan {

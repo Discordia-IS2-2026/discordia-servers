@@ -13,7 +13,7 @@ import {
   type UpdatableServerField,
   type UpdateServerDto,
 } from './dtos/update-server.dto.js';
-import { canUseServerBanner } from './server-banner.js';
+import { canUseServerBanner, CUSTOM_BANNER_LOCKED } from './server-banner.js';
 import { assertServerNotSuspended, serverStatus } from './server-suspension.js';
 import type {
   DefaultChannelData,
@@ -71,7 +71,7 @@ const toServerResponse = (server: ServerRow): ServerResponseDto => ({
   updatedAt: server.updatedAt.toISOString(),
 });
 
-const serverUpdatedEvent = (
+export const serverUpdatedEvent = (
   server: ServerRow,
   changedFields: UpdatableServerField[],
   updatedBy: string,
@@ -114,8 +114,15 @@ export class ServersService {
           userId,
           'only the server owner or an administrator can edit the server',
         );
-        if (input.bannerUrl && !canUseServerBanner(current))
-          throw new ForbiddenError('custom banners are not available for this server');
+        if (
+          input.bannerUrl &&
+          input.bannerUrl !== current.bannerUrl &&
+          !canUseServerBanner(await repository.countActiveBoosts(serverId))
+        )
+          throw new ForbiddenError(
+            'custom banners need boost level 2 (15 boosts)',
+            CUSTOM_BANNER_LOCKED,
+          );
         const changed = UPDATABLE_SERVER_FIELDS.filter(
           (field) => input[field] !== undefined && input[field] !== current[field],
         );

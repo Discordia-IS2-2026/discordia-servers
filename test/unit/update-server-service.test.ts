@@ -17,7 +17,14 @@ const editedAt = new Date('2026-10-29T15:30:00.000Z');
 const icon = 'https://media.discordia.test/server_icon/old.png';
 const banner = 'https://media.discordia.test/server_banner/old.png';
 
-const fixture = (options: { exists?: boolean; suspended?: boolean; failOutbox?: boolean } = {}) => {
+const fixture = (
+  options: {
+    exists?: boolean;
+    suspended?: boolean;
+    failOutbox?: boolean;
+    activeBoosts?: number;
+  } = {},
+) => {
   const stored = {
     id: serverId,
     name: 'Study',
@@ -36,6 +43,7 @@ const fixture = (options: { exists?: boolean; suspended?: boolean; failOutbox?: 
   const events: DomainEvent[] = [];
   const logs: { fields: unknown; message: string }[] = [];
   const tx = {
+    countActiveBoosts: async () => options.activeBoosts ?? 15,
     findServer: async () => (options.exists === false ? null : { ...stored }),
     findMembershipWithRoles: async (_serverId: string, userId: string) =>
       roles[userId]

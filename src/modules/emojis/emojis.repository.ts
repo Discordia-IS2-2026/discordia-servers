@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
 import { serializableTransaction } from '../../infra/database/transaction.js';
 import type { EmojiMemberRoles } from './emoji-permission-checker.js';
+import { benefitsForBoosts, countActiveBoosts } from '../boosts/boost-levels.js';
 
 const EMOJI_SELECT = {
   id: true,
@@ -52,6 +53,11 @@ export class EmojisTransactionRepository {
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       select: EMOJI_SELECT,
     });
+  }
+
+  /** Cupo de emojis según el nivel de boost del servidor. */
+  async capacity(serverId: string): Promise<number> {
+    return benefitsForBoosts(await countActiveBoosts(this.tx, serverId)).emojiCapacity;
   }
 
   countActive(serverId: string): Promise<number> {
