@@ -298,6 +298,15 @@ test('built application serves critical flows through a real process and Postgre
   });
 
   // SCRUM-53: the owner edits the settings and the joined member sees them.
+  // The custom banner needs boost level 2 (15 active boosts); billing is not part of this run.
+  await prisma.serverBoost.createMany({
+    data: Array.from({ length: 15 }, () => ({
+      serverId: createdServer.id,
+      userId: randomUUID(),
+      status: 'ACTIVE' as const,
+      pricePoints: 100,
+    })),
+  });
   const bannerUrl = mediaUrl('server_banner/e2e.webp');
   const updateResponse = await request(`${baseUrl}/servers/${createdServer.id}`, {
     method: 'PATCH',

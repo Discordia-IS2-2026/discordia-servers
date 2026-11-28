@@ -31,6 +31,15 @@ test('server settings edit against PostgreSQL (SCRUM-53)', async (t) => {
     }
   });
   await prisma.server.create({ data: { id: serverId, name: 'Settings fixture', ownerId } });
+  // Nivel 2 de boost: habilita el banner personalizado.
+  await prisma.serverBoost.createMany({
+    data: Array.from({ length: 15 }, () => ({
+      serverId,
+      userId: randomUUID(),
+      status: 'ACTIVE' as const,
+      pricePoints: 100,
+    })),
+  });
   await prisma.membership.createMany({
     data: [ownerId, administratorId, memberId].map((userId) => ({ serverId, userId })),
   });

@@ -11,7 +11,6 @@ import {
   isAnimatedEmojiType,
   isValidEmojiName,
   MAX_EMOJI_BYTES,
-  MAX_EMOJIS_PER_SERVER,
 } from './custom-emojis.js';
 import type { CreateEmojiInput } from './dtos/create-emoji.dto.js';
 import type {
@@ -80,7 +79,7 @@ export class EmojisService {
       return {
         serverId,
         emojis: emojis.map(toDto),
-        capacity: MAX_EMOJIS_PER_SERVER,
+        capacity: await repository.capacity(serverId),
         canManage: this.permissionChecker.canManage(isOwner, roles),
       };
     });
@@ -120,9 +119,10 @@ export class EmojisService {
         // De nuevo adentro de la transacción Serializable: el permiso pudo cambiar
         // y dos cargas a la vez no pueden pasarse de la capacidad.
         await this.authorize(repository, serverId, userId);
-        if ((await repository.countActive(serverId)) >= MAX_EMOJIS_PER_SERVER) {
+        const capacity = await repository.capacity(serverId);
+        if ((await repository.countActive(serverId)) >= capacity) {
           throw unprocessable(
-            `the server already has the maximum of ${MAX_EMOJIS_PER_SERVER} emojis`,
+            `the server already has the maximum of ${capacity} emojis`,
             EMOJI_CAPACITY_REACHED,
           );
         }

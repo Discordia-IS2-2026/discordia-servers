@@ -210,10 +210,11 @@ un campo:
   tamaño de hasta 5 MB); este servicio solo persiste la URL.
 - Un campo ausente no se toca. Campos desconocidos o cuerpo vacío → **400**.
 - Si algún campo es inválido no se guarda nada.
-- El banner personalizado es, según la consigna, un beneficio del nivel 2 de
-  boost. Mientras no exista monetización está habilitado para todo servidor;
-  el único punto de chequeo es `canUseServerBanner` en
-  `src/modules/servers/server-banner.ts`.
+- El banner personalizado es un beneficio del nivel 2 de boost (15 boosts
+  activos, ver [Boosts](#boosts-de-un-servidor)). Sin ese nivel, poner un banner
+  nuevo responde **403** con `code: CUSTOM_BANNER_LOCKED`; quitarlo (`null`) o
+  repetir el actual se permite. El único punto de chequeo es `canUseServerBanner`
+  en `src/modules/servers/server-banner.ts`.
 
 Permiso: el owner o un miembro con un rol que tenga `ADMINISTRATOR` (la misma
 regla que la administración de canales, `requireServerAdministration`). Los
@@ -911,8 +912,8 @@ es un permiso de rol: como `ADMINISTRATOR` y `MANAGE_ROLES`, no se acepta en
 (`only the server owner or a member with MANAGE_EMOJIS or ADMINISTRATOR can manage emojis`).
 
 **Listar** (`GET`, cualquier miembro y el owner): `200 { serverId, emojis, capacity, canManage }`
-con los activos en orden de carga. `capacity` es `MAX_EMOJIS_PER_SERVER` (50,
-estáticos y animados juntos); `canManage` le dice a la UI si muestra la gestión.
+con los activos en orden de carga. `capacity` depende del nivel de boost (50, 100,
+150 o 250, estáticos y animados juntos; ver [Boosts](#boosts-de-un-servidor)); `canManage` le dice a la UI si muestra la gestión.
 Quien no es miembro recibe `403`.
 
 **Cargar** (`POST`) en dos pasos:
@@ -959,6 +960,42 @@ emoji estático y `<a:nombre:id>` para uno animado.
 
 No se publican eventos: los clientes vuelven a pedir la lista al abrir el
 selector o el panel.
+
+### Boosts de un servidor
+
+Un miembro gasta puntos de su saldo para boostear el servidor. Servers guarda los
+boosts (`ServerBoost`) y calcula el nivel; discordia-billing es dueño del saldo y
+descuenta el precio (`BOOST_PURCHASE`, origen `server.boost` / id del boost).
+
+| Nivel | Boosts activos | Cupo de emojis | Banner personalizado |
+| ----- | -------------- | -------------- | -------------------- |
+| 0     | 0 a 4          | 50             | no                   |
+| 1     | 5              | 100            | no                   |
+| 2     | 15             | 150            | sí                   |
+| 3     | 30             | 250            | sí                   |
+
+- `GET /servers/{serverId}/boosts`: cualquier miembro (y el owner). Devuelve
+  `boostCount`, `level`, `benefits`, `nextLevel` (con `missingBoosts`, `null` en el
+  nivel 3), `levels` y `myBoosts` (los boosts activos del actor).
+- `POST /servers/{serverId}/boosts` (sin body): **201** con el mismo resumen más
+  `boostId` y `levelChanged` (el boost alcanzó un umbral). Un miembro puede poner
+  varios boosts. El precio lo decide billing (`BOOST_PRICE_POINTS`, 100 por defecto);
+  el cliente lo consulta en `GET /billing/me/boost-quote`.
+  - Sin saldo suficiente: **402** `BOOST_INSUFFICIENT_POINTS`, con `pricePoints`,
+    `balance` y `missingPoints` en el Problem Details. No se registra nada.
+  - Billing no responde: **503** `BOOST_CHARGE_UNAVAILABLE`. El boost queda
+    `PENDING` (no cuenta) y el próximo `GET`/`POST` del mismo miembro repite el
+    cobro con el mismo id: billing no cobra dos veces.
+- `DELETE /servers/{serverId}/boosts/{boostId}`: retira un boost propio
+  (**403** si es de otro, **404** si no está activo). No hay reembolso. Si el
+  servidor cae por debajo de un umbral pierde el nivel; al perder el nivel 2 se
+  quita el banner y se publica `server.updated` con `changedFields: ["bannerUrl"]`.
+  Los emojis que ya superan el cupo nuevo se conservan, pero no se pueden cargar más.
+- Los boosts son permanentes: no vencen ni se pierden al salir del servidor.
+- Servidor suspendido: **403**, como el resto de las operaciones.
+
+Configuración: `BILLING_SERVICE_URL` (por defecto `http://localhost:4060`) y, si
+está definido, `INTERNAL_SERVICE_TOKEN` (se envía como `x-internal-token`).
 
 ### Listar servidores de la plataforma (staff)
 
