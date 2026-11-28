@@ -54,7 +54,14 @@ test('DELETE member: role moderation, identity, hierarchy and one revocation wit
     payload: { reason: string; membershipId: string; userId: string };
   }[] = [];
   let cancelledTransfers = 0;
+  const moderationActions: Record<string, unknown>[] = [];
   const tx = {
+    userModerationAction: {
+      create: async ({ data }: { data: Record<string, unknown> }) => {
+        moderationActions.push(data);
+        return data;
+      },
+    },
     server: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         where.id === serverId ? { id: serverId, ownerId: owner, suspendedAt: null } : null,
@@ -162,8 +169,12 @@ test('DELETE member: role moderation, identity, hierarchy and one revocation wit
       assert.deepEqual(events[0]?.payload.reason, 'KICKED');
       assert.equal(events[0]?.payload.membershipId, targetMembership.id);
       assert.equal(cancelledTransfers, 1);
+      assert.deepEqual(moderationActions, [
+        { serverId, userId: target, actorId: admin, action: 'SERVER_KICKED' },
+      ]);
       assert.equal((await request(owner)).status, 404);
       assert.equal(events.length, 1);
+      assert.equal(moderationActions.length, 1);
     },
   );
   await t.test(

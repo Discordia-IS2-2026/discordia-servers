@@ -38,11 +38,29 @@ export class BansTransactionRepository implements BanAuthorityReader {
       where: { serverId_userId: { serverId, userId: input.userId } },
     });
 
+    if (result.count === 1) {
+      await this.tx.userModerationAction.create({
+        data: {
+          userId: input.userId,
+          serverId,
+          action: 'SERVER_BANNED',
+          actorId: bannedBy,
+          reason: input.reason,
+          occurredAt: ban.createdAt,
+        },
+      });
+    }
     return { ban, created: result.count === 1 };
   }
 
-  deleteBan(serverId: string, userId: string) {
-    return this.tx.serverBan.deleteMany({ where: { serverId, userId } });
+  async deleteBan(serverId: string, userId: string, actorId: string) {
+    const result = await this.tx.serverBan.deleteMany({ where: { serverId, userId } });
+    if (result.count > 0) {
+      await this.tx.userModerationAction.create({
+        data: { userId, serverId, action: 'SERVER_UNBANNED', actorId },
+      });
+    }
+    return result;
   }
 
   findMembership(serverId: string, userId: string) {

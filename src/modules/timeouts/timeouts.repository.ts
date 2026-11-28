@@ -50,17 +50,27 @@ export class TimeoutsTransactionRepository implements BanAuthorityReader {
     });
   }
 
-  upsertTimeout({ serverId, userId, until, moderatorId, reason }: UpsertMemberTimeoutInput) {
-    return this.tx.memberTimeout.upsert({
+  async upsertTimeout({ serverId, userId, until, moderatorId, reason }: UpsertMemberTimeoutInput) {
+    const result = await this.tx.memberTimeout.upsert({
       where: { serverId_userId: { serverId, userId } },
       create: { serverId, userId, until, moderatorId, reason },
       update: { until, moderatorId, reason },
       select: { until: true },
     });
+    await this.tx.userModerationAction.create({
+      data: { serverId, userId, action: 'TIMEOUT_APPLIED', actorId: moderatorId, reason, until },
+    });
+    return result;
   }
 
-  deleteTimeout(serverId: string, userId: string) {
-    return this.tx.memberTimeout.deleteMany({ where: { serverId, userId } });
+  async deleteTimeout(serverId: string, userId: string, actorId: string | null) {
+    const result = await this.tx.memberTimeout.deleteMany({ where: { serverId, userId } });
+    if (result.count > 0 && actorId) {
+      await this.tx.userModerationAction.create({
+        data: { serverId, userId, action: 'TIMEOUT_REMOVED', actorId },
+      });
+    }
+    return result;
   }
 }
 

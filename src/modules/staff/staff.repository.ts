@@ -108,6 +108,113 @@ export class StaffTransactionRepository {
 export class StaffRepository {
   constructor(private readonly db: PrismaClient) {}
 
+  async serverDossier(serverId: string) {
+    const server = await this.db.server.findUnique({
+      where: { id: serverId },
+      select: STAFF_SERVER_SELECT,
+    });
+    if (!server) return null;
+    const [reports, suspensions, moderationActions] = await Promise.all([
+      this.db.serverReport.findMany({
+        where: { serverId },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: {
+          id: true,
+          targetType: true,
+          targetUserId: true,
+          reporterId: true,
+          messageId: true,
+          channelId: true,
+          messageContent: true,
+          reason: true,
+          status: true,
+          createdAt: true,
+          resolvedAt: true,
+          resolvedBy: true,
+        },
+      }),
+      this.listSuspensions(serverId),
+      this.db.userModerationAction.findMany({
+        where: { serverId },
+        orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
+        select: {
+          id: true,
+          userId: true,
+          action: true,
+          actorId: true,
+          reason: true,
+          occurredAt: true,
+          until: true,
+        },
+      }),
+    ]);
+    return { server, reports, suspensions, moderationActions };
+  }
+
+  async userDossier(userId: string) {
+    const server = { select: { id: true, name: true, ownerId: true, suspendedAt: true } } as const;
+    const [memberships, reports, recentJoins, moderationActions] = await Promise.all([
+      this.db.membership.findMany({
+        where: { userId },
+        orderBy: [{ joinedAt: 'desc' }, { id: 'desc' }],
+        select: { id: true, joinedAt: true, server },
+      }),
+      this.db.serverReport.findMany({
+        where: { targetUserId: userId },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: {
+          id: true,
+          targetType: true,
+          reporterId: true,
+          messageId: true,
+          channelId: true,
+          messageContent: true,
+          reason: true,
+          status: true,
+          createdAt: true,
+          resolvedAt: true,
+          resolvedBy: true,
+          server,
+        },
+      }),
+      this.db.membershipJoin.findMany({
+        where: { userId },
+        orderBy: [{ joinedAt: 'desc' }, { id: 'desc' }],
+        take: 20,
+        select: { id: true, joinedAt: true, leftAt: true, server },
+      }),
+      this.db.userModerationAction.findMany({
+        where: { userId },
+        orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
+        select: {
+          id: true,
+          serverId: true,
+          action: true,
+          actorId: true,
+          reason: true,
+          occurredAt: true,
+          until: true,
+        },
+      }),
+    ]);
+    const servers = moderationActions.length
+      ? await this.db.server.findMany({
+          where: { id: { in: [...new Set(moderationActions.map((action) => action.serverId))] } },
+          select: { id: true, name: true },
+        })
+      : [];
+    const names = new Map(servers.map((item) => [item.id, item.name]));
+    return {
+      memberships,
+      reports,
+      recentJoins,
+      moderationActions: moderationActions.map((action) => ({
+        ...action,
+        serverName: names.get(action.serverId) ?? null,
+      })),
+    };
+  }
+
   // _count y la suspensión abierta se resuelven en la misma consulta, sin una query por servidor.
   listServers(input: ListStaffServersInput) {
     return this.db.server.findMany({

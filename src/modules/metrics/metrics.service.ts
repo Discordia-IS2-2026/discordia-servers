@@ -1,5 +1,5 @@
 import type { PrismaClient } from '../../generated/prisma/client.js';
-import { HttpError } from '../../http/errors.js';
+import { HttpError, NotFoundError } from '../../http/errors.js';
 import { requireServerAdministration } from '../roles/server-administration.js';
 import { serverActivityWindow, type ServerActivityPeriod } from './period.js';
 
@@ -57,6 +57,26 @@ export class MetricsService {
       'only the server owner or an administrator can view activity metrics',
     );
 
+    return this.collect(serverId, period);
+  }
+
+  /** Solo lo invoca el controlador de staff después de verificar el JWT y su rol. */
+  async getForStaff(
+    serverId: string,
+    period: ServerActivityPeriod,
+  ): Promise<ServerActivityMetrics> {
+    const server = await this.db.server.findUnique({
+      where: { id: serverId },
+      select: { id: true },
+    });
+    if (!server) throw new NotFoundError('server not found');
+    return this.collect(serverId, period);
+  }
+
+  private async collect(
+    serverId: string,
+    period: ServerActivityPeriod,
+  ): Promise<ServerActivityMetrics> {
     if (!this.messagingUrl || !this.internalToken) {
       throw new HttpError(503, 'activity metrics are not configured');
     }
@@ -69,7 +89,7 @@ export class MetricsService {
         GROUP BY 1
       `,
       this.db.channel.findMany({
-        where: { serverId, type: 'TEXT' },
+        where: { serverId, type: { in: ['TEXT', 'THREAD'] } },
         select: { id: true },
       }),
     ]);
