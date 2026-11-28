@@ -374,6 +374,14 @@ export const createApp = (
         return;
       }
 
+      const auditParticipantsRoute = /^\/servers\/([^/]+)\/audit-log\/participants\/?$/.exec(
+        pathname,
+      );
+      if (auditParticipantsRoute) {
+        await auditLogController.participants(req, res, auditParticipantsRoute[1]);
+        return;
+      }
+
       const serverBanRoute = /^\/servers\/([^/]+)\/bans\/([^/]+)\/?$/.exec(pathname);
       if (serverBanRoute) {
         await bansController.revoke(req, res, serverBanRoute[1], serverBanRoute[2]);

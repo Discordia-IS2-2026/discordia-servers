@@ -9,6 +9,14 @@ levantamientos manuales, del más reciente al más antiguo. Conserva acciones so
 antiguos miembros y usa el historial de expedientes; no necesita otra migración.
 El cursor mantiene orden estable incluso cuando varias acciones comparten fecha.
 
+Admite filtros combinables `action`, `actorId` y `userId` (afectado), más `order=desc`
+(recientes, predeterminado) o `order=asc` (antiguos). `actorId=none` filtra los
+registros sin responsable. Todos los filtros se aplican antes de paginar; al
+cambiar filtros u orden, comenzar sin cursor. Valores desconocidos o duplicados
+responden 400.
+`GET /servers/:serverId/audit-log/participants` devuelve `{ actorIds, userIds }`
+únicos de todo el historial de ese servidor, con los mismos permisos del registro.
+
 La autorización se consulta en el servidor en cada petición: propietario o miembro
 con un rol `ADMINISTRATOR`. Un usuario común o ajeno recibe 403. Un servidor
 suspendido también rechaza esta consulta, como las otras funciones de moderación;

@@ -18,18 +18,25 @@ export class AuditLogRepository {
     });
   }
 
-  list(serverId: string, { limit, cursor }: ListAuditLogInput) {
+  list(
+    serverId: string,
+    { limit, cursor, action, actorId, userId, order = 'desc' }: ListAuditLogInput,
+  ) {
+    const comparison = order === 'asc' ? 'gt' : 'lt';
     return this.db.userModerationAction.findMany({
       where: {
         serverId,
+        ...(action !== undefined && { action }),
+        ...(actorId !== undefined && { actorId }),
+        ...(userId !== undefined && { userId }),
         ...(cursor && {
           OR: [
-            { occurredAt: { lt: cursor.timestamp } },
-            { occurredAt: cursor.timestamp, id: { lt: cursor.id } },
+            { occurredAt: { [comparison]: cursor.timestamp } },
+            { occurredAt: cursor.timestamp, id: { [comparison]: cursor.id } },
           ],
         }),
       },
-      orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
+      orderBy: [{ occurredAt: order }, { id: order }],
       take: limit + 1,
       select: {
         id: true,
@@ -41,5 +48,21 @@ export class AuditLogRepository {
         until: true,
       },
     });
+  }
+
+  async participants(serverId: string) {
+    const [actors, users] = await Promise.all([
+      this.db.userModerationAction.findMany({
+        where: { serverId },
+        distinct: ['actorId'],
+        select: { actorId: true },
+      }),
+      this.db.userModerationAction.findMany({
+        where: { serverId },
+        distinct: ['userId'],
+        select: { userId: true },
+      }),
+    ]);
+    return { actorIds: actors.map((row) => row.actorId), userIds: users.map((row) => row.userId) };
   }
 }

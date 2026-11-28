@@ -2321,7 +2321,7 @@ export const openapi = {
         operationId: 'listServerAuditLog',
         summary: 'Consultar el registro de auditoría de moderación del servidor',
         description:
-          'Requiere propietario o miembro con ADMINISTRATOR. Incluye baneos, expulsiones, aislamientos y sus levantamientos, también de antiguos miembros. Orden descendente por occurredAt e id. Reutiliza el historial de expedientes; no registra inicios de sesión ni reportes como sanciones.',
+          'Requiere propietario o miembro con ADMINISTRATOR. Incluye baneos, expulsiones, aislamientos y sus levantamientos, también de antiguos miembros. Filtra por action, actorId y userId. Orden estable por occurredAt e id, descendente por defecto o ascendente con order=asc. Reutiliza el historial de expedientes; no registra inicios de sesión ni reportes como sanciones.',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -2340,6 +2340,38 @@ export const openapi = {
             in: 'query',
             schema: { type: 'string', minLength: 1 },
             description: 'nextCursor de la página anterior.',
+          },
+          {
+            name: 'action',
+            in: 'query',
+            schema: {
+              type: 'string',
+              enum: [
+                'SERVER_BANNED',
+                'SERVER_UNBANNED',
+                'SERVER_KICKED',
+                'TIMEOUT_APPLIED',
+                'TIMEOUT_REMOVED',
+              ],
+            },
+          },
+          {
+            name: 'actorId',
+            in: 'query',
+            schema: { type: 'string' },
+            description:
+              'UUID del responsable; none selecciona acciones sin responsable registrado.',
+          },
+          {
+            name: 'userId',
+            in: 'query',
+            schema: { type: 'string', format: 'uuid' },
+            description: 'Usuario afectado.',
+          },
+          {
+            name: 'order',
+            in: 'query',
+            schema: { type: 'string', enum: ['asc', 'desc'], default: 'desc' },
           },
         ],
         responses: {
@@ -2398,6 +2430,57 @@ export const openapi = {
           '403': errorResponse('Sin permiso de moderación o servidor suspendido'),
           '404': errorResponse('Servidor inexistente'),
           '405': errorResponse('Método no permitido; solo GET'),
+        },
+      },
+    },
+    '/servers/{serverId}/audit-log/participants': {
+      get: {
+        tags: ['Auditoría'],
+        operationId: 'getAuditLogParticipants',
+        summary: 'Listar responsables y afectados de todo el historial',
+        description:
+          'Mismos permisos que el registro. Devuelve IDs únicos de todas las acciones del servidor, independientemente de la página y de los filtros. Incluye antiguos miembros y responsables no registrados (null).',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'IDs para los selectores de responsable y afectado.',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['actorIds', 'userIds'],
+                  properties: {
+                    actorIds: {
+                      type: 'array',
+                      uniqueItems: true,
+                      items: { type: 'string', format: 'uuid', nullable: true },
+                    },
+                    userIds: {
+                      type: 'array',
+                      uniqueItems: true,
+                      items: { type: 'string', format: 'uuid' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '400': errorResponse('UUID o query inválidos'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Sin permiso de moderación o servidor suspendido'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': errorResponse('Solo GET'),
         },
       },
     },

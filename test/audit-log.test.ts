@@ -12,13 +12,18 @@ import {
 } from '../src/modules/audit-log/dtos/list-audit-log.dto.js';
 
 test('audit log validates bounded pagination and opaque cursors', () => {
-  assert.deepEqual(parseListAuditLog(new URLSearchParams()), { limit: 50, cursor: null });
+  assert.deepEqual(parseListAuditLog(new URLSearchParams()), {
+    limit: 50,
+    cursor: null,
+    order: 'desc',
+  });
   const timestamp = new Date('2026-11-27T12:00:00.000Z');
   const id = randomUUID();
   const cursor = auditLogCursor.encode(timestamp, id);
   assert.deepEqual(parseListAuditLog(new URLSearchParams({ limit: '1', cursor })), {
     limit: 1,
     cursor: { timestamp, id },
+    order: 'desc',
   });
   for (const query of [
     'limit=0',
@@ -28,9 +33,32 @@ test('audit log validates bounded pagination and opaque cursors', () => {
     'cursor=nope',
     'other=1',
     `cursor=${cursor}&cursor=${cursor}`,
+    'action=UNKNOWN',
+    'action=',
+    'action=SERVER_BANNED&action=SERVER_KICKED',
+    'actorId=invalid',
+    'actorId=',
+    'actorId=none&actorId=none',
+    'userId=none',
+    'userId=',
+    'order=oldest',
+    'order=asc&order=desc',
   ]) {
     assert.throws(() => parseListAuditLog(new URLSearchParams(query)), BadRequestError);
   }
+  assert.deepEqual(
+    parseListAuditLog(
+      new URLSearchParams({ action: 'SERVER_BANNED', actorId: 'none', userId: id, order: 'asc' }),
+    ),
+    {
+      limit: 50,
+      cursor: null,
+      order: 'asc',
+      action: 'SERVER_BANNED',
+      actorId: null,
+      userId: id,
+    },
+  );
 });
 
 test('audit log HTTP: moderator access, chronological pages and no reads for denied members', async (t) => {
@@ -78,6 +106,10 @@ test('audit log HTTP: moderator access, chronological pages and no reads for den
     userModerationAction: {
       findMany: async (query: Record<string, unknown>) => {
         queries.push(query);
+        if (Array.isArray(query.distinct))
+          return query.distinct[0] === 'actorId'
+            ? [{ actorId: adminId }, { actorId: null }]
+            : [{ userId: targetId }];
         return rows;
       },
     },
@@ -93,6 +125,11 @@ test('audit log HTTP: moderator access, chronological pages and no reads for den
   assert.equal((await get()).status, 401);
   assert.equal((await get(memberId)).status, 403);
   assert.equal((await get(randomUUID())).status, 403);
+  assert.equal(queries.length, 0);
+  const participantRequest = (id?: string) =>
+    fetch(base + '/participants', { headers: id ? { 'x-user-id': id } : {} });
+  assert.equal((await participantRequest()).status, 401);
+  assert.equal((await participantRequest(memberId)).status, 403);
   assert.equal(queries.length, 0);
   const response = await get(ownerId, '?limit=1');
   assert.equal(response.status, 200);
@@ -113,6 +150,25 @@ test('audit log HTTP: moderator access, chronological pages and no reads for den
       { occurredAt: rows[0].occurredAt, id: { lt: rows[0].id } },
     ],
   });
+  const asc = await get(
+    ownerId,
+    `?limit=1&order=asc&action=SERVER_BANNED&actorId=${adminId}&userId=${targetId}&cursor=${first.nextCursor}`,
+  );
+  assert.equal(asc.status, 200);
+  assert.deepEqual(queries[2].orderBy, [{ occurredAt: 'asc' }, { id: 'asc' }]);
+  assert.deepEqual(queries[2].where, {
+    serverId,
+    action: 'SERVER_BANNED',
+    actorId: adminId,
+    userId: targetId,
+    OR: [
+      { occurredAt: { gt: rows[0].occurredAt } },
+      { occurredAt: rows[0].occurredAt, id: { gt: rows[0].id } },
+    ],
+  });
+  const participants = await participantRequest(ownerId);
+  assert.equal(participants.headers.get('cache-control'), 'private, no-store');
+  assert.deepEqual(await participants.json(), { actorIds: [adminId, null], userIds: [targetId] });
   rows.length = 0;
   assert.deepEqual(await (await get(ownerId)).json(), { data: [], nextCursor: null });
   const reads = queries.length;
