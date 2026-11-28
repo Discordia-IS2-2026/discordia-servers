@@ -1,31 +1,5 @@
 # discordia-servers
 
-## Registro de auditoría de moderación (CA1)
-
-`GET /servers/:serverId/audit-log?limit=50&cursor=...` devuelve `{ data, nextCursor }`.
-Cada acción incluye `id`, `action`, `actorId`, `userId`, `occurredAt`, `reason` y
-`until`. Lista baneos, levantamientos de baneo, expulsiones, aislamientos y
-levantamientos manuales, del más reciente al más antiguo. Conserva acciones sobre
-antiguos miembros y usa el historial de expedientes; no necesita otra migración.
-El cursor mantiene orden estable incluso cuando varias acciones comparten fecha.
-
-Admite filtros combinables `action`, `actorId` y `userId` (afectado), más `order=desc`
-(recientes, predeterminado) o `order=asc` (antiguos). `actorId=none` filtra los
-registros sin responsable. Todos los filtros se aplican antes de paginar; al
-cambiar filtros u orden, comenzar sin cursor. Valores desconocidos o duplicados
-responden 400.
-`GET /servers/:serverId/audit-log/participants` devuelve `{ actorIds, userIds }`
-únicos de todo el historial de ese servidor, con los mismos permisos del registro.
-
-La autorización se consulta en el servidor en cada petición: propietario o miembro
-con un rol `ADMINISTRATOR`. Un usuario común o ajeno recibe 403. Un servidor
-suspendido también rechaza esta consulta, como las otras funciones de moderación;
-el staff puede seguir investigándolo mediante su expediente. El gateway ya enruta
-`/servers` con JWT e identidad autenticada, sin nuevas rutas ni excepciones.
-
-Validación: `npm test`, `npm run typecheck`, `npm run build` y
-`npm run test:integration` (PostgreSQL local, esquemas aislados).
-
 ## Actualización de canales y categorías en tiempo real
 
 Servers publica `server.order.updated` mediante la outbox al guardar movimientos.
