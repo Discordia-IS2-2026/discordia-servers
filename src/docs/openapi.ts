@@ -88,6 +88,7 @@ export const openapi = {
     { name: 'Servidores' },
     { name: 'Membresías' },
     { name: 'Baneos' },
+    { name: 'Auditoría' },
     { name: 'Reportes' },
     { name: 'Palabras prohibidas' },
     { name: 'Emojis personalizados' },
@@ -2311,6 +2312,92 @@ export const openapi = {
             headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
           },
           '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/audit-log': {
+      get: {
+        tags: ['Auditoría'],
+        operationId: 'listServerAuditLog',
+        summary: 'Consultar el registro de auditoría de moderación del servidor',
+        description:
+          'Requiere propietario o miembro con ADMINISTRATOR. Incluye baneos, expulsiones, aislamientos y sus levantamientos, también de antiguos miembros. Orden descendente por occurredAt e id. Reutiliza el historial de expedientes; no registra inicios de sesión ni reportes como sanciones.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'limit',
+            in: 'query',
+            schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 },
+          },
+          {
+            name: 'cursor',
+            in: 'query',
+            schema: { type: 'string', minLength: 1 },
+            description: 'nextCursor de la página anterior.',
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Acciones de moderación con responsable, destinatario y fecha.',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['data', 'nextCursor'],
+                  properties: {
+                    nextCursor: { type: 'string', nullable: true },
+                    data: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        required: [
+                          'id',
+                          'action',
+                          'actorId',
+                          'userId',
+                          'occurredAt',
+                          'reason',
+                          'until',
+                        ],
+                        properties: {
+                          id: { type: 'string', format: 'uuid' },
+                          action: {
+                            type: 'string',
+                            enum: [
+                              'SERVER_BANNED',
+                              'SERVER_UNBANNED',
+                              'SERVER_KICKED',
+                              'TIMEOUT_APPLIED',
+                              'TIMEOUT_REMOVED',
+                            ],
+                          },
+                          actorId: { type: 'string', format: 'uuid', nullable: true },
+                          userId: { type: 'string', format: 'uuid' },
+                          occurredAt: { type: 'string', format: 'date-time' },
+                          reason: { type: 'string', nullable: true },
+                          until: { type: 'string', format: 'date-time', nullable: true },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '400': errorResponse('UUID, limit, cursor o query inválidos'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Sin permiso de moderación o servidor suspendido'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': errorResponse('Método no permitido; solo GET'),
         },
       },
     },

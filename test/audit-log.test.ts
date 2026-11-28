@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import test from 'node:test';
+import type { PrismaClient } from '../src/generated/prisma/client.js';
+import { createApp } from '../src/app.js';
+import { BadRequestError } from '../src/http/errors.js';
+import {
+  auditLogCursor,
+  parseListAuditLog,
+} from '../src/modules/audit-log/dtos/list-audit-log.dto.js';
+
+test('audit log validates bounded pagination and opaque cursors', () => {
+  assert.deepEqual(parseListAuditLog(new URLSearchParams()), { limit: 50, cursor: null });
+  const timestamp = new Date('2026-11-27T12:00:00.000Z');
+  const id = randomUUID();
+  const cursor = auditLogCursor.encode(timestamp, id);
+  assert.deepEqual(parseListAuditLog(new URLSearchParams({ limit: '1', cursor })), {
+    limit: 1,
+    cursor: { timestamp, id },
+  });
+  for (const query of [
+    'limit=0',
+    'limit=101',
+    'limit=1&limit=2',
+    'cursor=',
+    'cursor=nope',
+    'other=1',
+    `cursor=${cursor}&cursor=${cursor}`,
+  ]) {
+    assert.throws(() => parseListAuditLog(new URLSearchParams(query)), BadRequestError);
+  }
+});
+
+test('audit log HTTP: moderator access, chronological pages and no reads for denied members', async (t) => {
+  const serverId = randomUUID();
+  const ownerId = randomUUID();
+  const adminId = randomUUID();
+  const memberId = randomUUID();
+  const targetId = randomUUID();
+  let server: { id: string; ownerId: string; suspendedAt: Date | null } | null = {
+    id: serverId,
+    ownerId,
+    suspendedAt: null,
+  };
+  const queries: Record<string, unknown>[] = [];
+  const rows = ['SERVER_UNBANNED', 'SERVER_BANNED'].map((action) => ({
+    id: randomUUID(),
+    action,
+    actorId: adminId,
+    userId: targetId,
+    occurredAt: new Date('2026-11-27T12:00:00.000Z'),
+    reason: 'Convivencia',
+    until: null,
+  }));
+  const db = {
+    server: { findUnique: async () => server },
+    membership: {
+      findUnique: async ({
+        where,
+        include,
+      }: {
+        where: { serverId_userId: { userId: string } };
+        include: unknown;
+      }) => {
+        assert.deepEqual(include, {
+          roles: { where: { role: { serverId } }, include: { role: true } },
+        });
+        const id = where.serverId_userId.userId;
+        return id === adminId
+          ? { roles: [{ role: { permissions: ['ADMINISTRATOR'] } }] }
+          : id === memberId
+            ? { roles: [{ role: { permissions: ['MANAGE_ROLES', 'MANAGE_MESSAGES'] } }] }
+            : null;
+      },
+    },
+    userModerationAction: {
+      findMany: async (query: Record<string, unknown>) => {
+        queries.push(query);
+        return rows;
+      },
+    },
+  } as unknown as PrismaClient;
+  const app = createApp(db);
+  app.listen(0, '127.0.0.1');
+  await once(app, 'listening');
+  t.after(() => new Promise<void>((resolve) => app.close(() => resolve())));
+  const base = `http://127.0.0.1:${(app.address() as AddressInfo).port}/servers/${serverId}/audit-log`;
+  const get = (userId?: string, query = '', method = 'GET') =>
+    fetch(base + query, { method, headers: userId ? { 'x-user-id': userId } : {} });
+
+  assert.equal((await get()).status, 401);
+  assert.equal((await get(memberId)).status, 403);
+  assert.equal((await get(randomUUID())).status, 403);
+  assert.equal(queries.length, 0);
+  const response = await get(ownerId, '?limit=1');
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'private, no-store');
+  const first = await response.json();
+  assert.equal(first.data.length, 1);
+  assert.equal(first.data[0].actorId, adminId);
+  assert.equal(first.data[0].userId, targetId);
+  assert.equal(first.data[0].occurredAt, rows[0].occurredAt.toISOString());
+  assert.equal(auditLogCursor.decode(first.nextCursor).id, rows[0].id);
+  assert.equal(queries[0].take, 2);
+  assert.deepEqual(queries[0].orderBy, [{ occurredAt: 'desc' }, { id: 'desc' }]);
+  assert.equal((await get(adminId, `?cursor=${first.nextCursor}`)).status, 200);
+  assert.deepEqual(queries[1].where, {
+    serverId,
+    OR: [
+      { occurredAt: { lt: rows[0].occurredAt } },
+      { occurredAt: rows[0].occurredAt, id: { lt: rows[0].id } },
+    ],
+  });
+  rows.length = 0;
+  assert.deepEqual(await (await get(ownerId)).json(), { data: [], nextCursor: null });
+  const reads = queries.length;
+  assert.equal((await get(ownerId, '?limit=101')).status, 400);
+  assert.equal((await get(ownerId, '', 'POST')).status, 405);
+  server!.suspendedAt = new Date();
+  assert.equal((await get(ownerId)).status, 403);
+  server = null;
+  assert.equal((await get(ownerId)).status, 404);
+  assert.equal(queries.length, reads);
+});
