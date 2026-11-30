@@ -1727,6 +1727,12 @@ export const openapi = {
                       description:
                         'Nombre del canal (o del hilo). Solo si allowed (campo aditivo). Messaging lo guarda al reenviar un mensaje mostrando su origen.',
                     },
+                    parentChannelId: {
+                      type: 'string',
+                      format: 'uuid',
+                      description:
+                        'Solo en hilos (channelType THREAD): el canal del que salió (campo aditivo; ausente fuera de un hilo). Messaging lo reenvía en message.created para que Notifications le aplique al hilo las preferencias de notificación de ese canal.',
+                    },
                   },
                 },
                 examples: {

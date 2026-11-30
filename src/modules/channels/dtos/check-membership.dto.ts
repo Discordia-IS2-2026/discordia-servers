@@ -33,6 +33,12 @@ export interface CheckMembershipResponseDto {
    */
   serverName?: string;
   channelName?: string;
+  /**
+   * Solo en hilos (`channelType: 'THREAD'`): el canal del que salió. Messaging lo
+   * reenvía en `message.created` para que notifications aplique al hilo las
+   * preferencias de notificación de su canal. Campo aditivo: ausente fuera de un hilo.
+   */
+  parentChannelId?: string;
 }
 
 export const parseCheckMembership = (

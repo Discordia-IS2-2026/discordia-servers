@@ -236,4 +236,27 @@ test('check-membership reads current role permissions from PostgreSQL', async (t
       );
     },
   );
+  await t.test('a thread reports its parent channel; other channels do not', async () => {
+    const thread = await prisma.channel.create({
+      data: {
+        serverId,
+        name: 'hilo',
+        type: 'THREAD',
+        position: 0,
+        parentChannelId: text.id,
+        ownerId,
+      },
+    });
+    const body = async (channelId: string) =>
+      (await (await check(ownerId, channelId)).json()) as {
+        channelType: string;
+        parentChannelId?: string;
+      };
+    assert.deepEqual(
+      [(await body(thread.id)).channelType, (await body(thread.id)).parentChannelId],
+      ['THREAD', text.id],
+    );
+    for (const channel of [text, voice])
+      assert.equal('parentChannelId' in (await body(channel.id)), false);
+  });
 });

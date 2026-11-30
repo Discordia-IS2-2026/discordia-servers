@@ -477,6 +477,8 @@ export class ChannelsService {
         // Solo a quien ve el canal; messaging los usa al reenviar un mensaje.
         ...(allowed && server.name ? { serverName: server.name } : {}),
         ...(allowed && channel.name ? { channelName: channel.name } : {}),
+        // Solo en hilos: notifications le aplica las preferencias de su canal.
+        ...(channel.parentChannelId ? { parentChannelId: channel.parentChannelId } : {}),
       };
     });
   }
