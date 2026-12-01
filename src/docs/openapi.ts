@@ -1409,7 +1409,7 @@ export const openapi = {
             content: { 'application/json': { schema: { $ref: '#/components/schemas/Server' } } },
           },
           '400': errorResponse(
-            `UUID, JSON o campos inválidos: cuerpo vacío o con campos desconocidos, name fuera de 1 a ${SERVER_NAME_MAX_LENGTH} caracteres, o iconUrl/bannerUrl que no son null ni una URL bajo MEDIA_PUBLIC_BASE_URL`,
+            `UUID, JSON o campos inválidos: cuerpo vacío o con campos desconocidos, name fuera de 1 a ${SERVER_NAME_MAX_LENGTH} caracteres, o iconUrl/bannerUrl que no son null ni una imagen de media con su propio purpose (server_icon o server_banner)`,
           ),
           '401': errorResponse('Identidad ausente o inválida'),
           '403': errorResponse(
@@ -2106,7 +2106,7 @@ export const openapi = {
         tags: ['Servidores'],
         operationId: 'createServer',
         summary: 'Crear un servidor',
-        description: `Crea atómicamente el servidor, la membresía del owner y la estructura inicial de la plantilla elegida (template). Sin template (o custom) crea general (TEXT) y general-voice (VOICE) sin categoría; gaming, friends, study y school crean categorías con sus canales. El nombre se guarda sin espacios externos y admite hasta ${SERVER_NAME_MAX_LENGTH} caracteres por decisión del equipo. iconUrl es una referencia opcional ya obtenida desde el servicio de media: tiene que empezar con MEDIA_PUBLIC_BASE_URL (la base pública de discordia-media). El cuerpo admite hasta 16 KiB.`,
+        description: `Crea atómicamente el servidor, la membresía del owner y la estructura inicial de la plantilla elegida (template). Sin template (o custom) crea general (TEXT) y general-voice (VOICE) sin categoría; gaming, friends, study y school crean categorías con sus canales. El nombre se guarda sin espacios externos y admite hasta ${SERVER_NAME_MAX_LENGTH} caracteres por decisión del equipo. iconUrl es una referencia opcional ya obtenida desde el servicio de media con el purpose server_icon (MEDIA_PUBLIC_BASE_URL/server_icon/<uuid>.<jpeg|png|webp>, JPEG, PNG o WebP de hasta 5 MB); una URL de otro purpose da 400. El cuerpo admite hasta 16 KiB.`,
         security: [{ MockUserId: [] }],
         requestBody: {
           required: true,
@@ -2118,7 +2118,8 @@ export const openapi = {
                 withIcon: {
                   value: {
                     name: 'Mi servidor',
-                    iconUrl: 'http://localhost:9000/discordia-media/server-icon.png',
+                    iconUrl:
+                      'http://localhost:9000/discordia-media/server_icon/0f8fad5b-d9cb-469f-a165-70867728950e.png',
                   },
                 },
               },
@@ -2131,7 +2132,7 @@ export const openapi = {
             content: { 'application/json': { schema: { $ref: '#/components/schemas/Server' } } },
           },
           '400': errorResponse(
-            `JSON o campos inválidos; el nombre debe contener entre 1 y ${SERVER_NAME_MAX_LENGTH} caracteres e iconUrl debe ser null o una URL bajo MEDIA_PUBLIC_BASE_URL`,
+            `JSON o campos inválidos; el nombre debe contener entre 1 y ${SERVER_NAME_MAX_LENGTH} caracteres e iconUrl debe ser null o una imagen de media con el purpose server_icon`,
           ),
           '401': errorResponse('X-User-Id ausente o inválido'),
           '405': {
@@ -4213,7 +4214,7 @@ export const openapi = {
             minLength: 1,
             nullable: true,
             description:
-              'URL bajo MEDIA_PUBLIC_BASE_URL (almacenamiento de discordia-media) o null. Formato y tamaño los valida media en el presigned upload.',
+              'URL de una imagen subida a discordia-media con el purpose server_icon (MEDIA_PUBLIC_BASE_URL/server_icon/<uuid>.<jpeg|png|webp>) o null. Media solo firma ese purpose para JPEG, PNG o WebP de hasta 5 MB, así que la key garantiza el tipo y el tamaño; una URL de otro purpose (attachment, avatar, emoji, server_banner) da 400.',
           },
           template: {
             type: 'string',
@@ -4289,14 +4290,14 @@ export const openapi = {
             minLength: 1,
             nullable: true,
             description:
-              'URL pública del purpose server_icon de media (tiene que empezar con MEDIA_PUBLIC_BASE_URL); null quita el ícono.',
+              'URL de una imagen subida a discordia-media con el purpose server_icon (MEDIA_PUBLIC_BASE_URL/server_icon/<uuid>.<jpeg|png|webp>); null quita el ícono. Media solo firma ese purpose para JPEG, PNG o WebP de hasta 5 MB: una URL de otro purpose (attachment, avatar, emoji, server_banner) da 400 y no se guarda nada.',
           },
           bannerUrl: {
             type: 'string',
             minLength: 1,
             nullable: true,
             description:
-              'URL pública del purpose server_banner de media (tiene que empezar con MEDIA_PUBLIC_BASE_URL); null quita el banner. Requiere el nivel 2 de boost (15 boosts activos); sin él, poner un banner nuevo responde 403 CUSTOM_BANNER_LOCKED (único punto de chequeo: canUseServerBanner). Quitarlo (null) siempre se permite.',
+              'URL de una imagen subida a discordia-media con el purpose server_banner (MEDIA_PUBLIC_BASE_URL/server_banner/<uuid>.<jpeg|png|webp>); null quita el banner. Media solo firma ese purpose para JPEG, PNG o WebP de hasta 5 MB: una URL de otro purpose (attachment, avatar, emoji, server_icon) da 400 y no se guarda nada. Requiere el nivel 2 de boost (15 boosts activos); sin él, poner un banner nuevo responde 403 CUSTOM_BANNER_LOCKED (único punto de chequeo: canUseServerBanner). Quitarlo (null) siempre se permite.',
           },
         },
       },

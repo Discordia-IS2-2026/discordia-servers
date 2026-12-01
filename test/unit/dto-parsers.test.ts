@@ -47,8 +47,15 @@ test('parseCreateServer trims valid fields and enforces exact boundaries', () =>
     template: 'custom',
   });
   assert.deepEqual(
-    parseCreateServer({ name: ' Server ', iconUrl: ` ${media}/server_icon/a.png ` }),
-    { name: 'Server', iconUrl: `${media}/server_icon/a.png`, template: 'custom' },
+    parseCreateServer({
+      name: ' Server ',
+      iconUrl: ` ${media}/server_icon/87ccc7a1-eba2-4ec9-abb2-74881bec06c7.png `,
+    }),
+    {
+      name: 'Server',
+      iconUrl: `${media}/server_icon/87ccc7a1-eba2-4ec9-abb2-74881bec06c7.png`,
+      template: 'custom',
+    },
   );
   assert.deepEqual(parseCreateServer({ name: 'Server', iconUrl: null }), {
     name: 'Server',
@@ -71,6 +78,9 @@ test('parseCreateServer trims valid fields and enforces exact boundaries', () =>
     { name: 'Server', iconUrl: '   ' },
     { name: 'Server', iconUrl: 3 },
     { name: 'Server', iconUrl: 'https://evil.example/icon.png' },
+    // Crear también exige el purpose del ícono (CA3).
+    { name: 'Server', iconUrl: `${media}/attachment/87ccc7a1-eba2-4ec9-abb2-74881bec06c7.pdf` },
+    { name: 'Server', iconUrl: `${media}/server_banner/87ccc7a1-eba2-4ec9-abb2-74881bec06c7.png` },
     { name: 'Server', unknown: true },
     { name: 'Server', template: 'unknown' },
     { name: 'Server', template: 'GAMING' },

@@ -56,9 +56,14 @@ media: tiene que empezar con `MEDIA_PUBLIC_BASE_URL` seguido de `/` (la base de
 las URLs públicas de `discordia-media`, su `STORAGE_PUBLIC_BASE_URL`). La
 comparación se hace con la URL normalizada, así que `..`, otro host u otro
 puerto no la evaden. Cualquier otra URL → **400**
-`iconUrl must be a URL from the Discordia media service (<base>/...)`. Este
-servicio solo persiste la referencia; formato MIME y tamaño los valida
-`discordia-media` en el presigned upload.
+`iconUrl must be a URL from the Discordia media service (<base>/...)`.
+
+Además, la key tiene que ser del purpose del ícono, tal como la arma media:
+`<base>/server_icon/<uuid4>.<jpeg|png|webp>`. Media solo firma ese purpose para JPEG,
+PNG o WebP de hasta 5 MB, así que la key garantiza el tipo y el tamaño en el servidor,
+sin depender del cliente. Un archivo de otro purpose (`attachment`, `avatar`, `emoji`
+o `server_banner`) → **400**
+`iconUrl tiene que ser una imagen subida a media con el propósito "server_icon" (JPEG, PNG o WebP de hasta 5 MB): <base>/server_icon/<id>.<jpeg|png|webp>`.
 
 `template` es opcional y elige la estructura inicial de categorías y canales.
 Valores: `custom` (por defecto), `gaming`, `friends`, `study`, `school`.
@@ -204,10 +209,13 @@ un campo:
   quitar los espacios externos).
 - `iconUrl` / `bannerUrl`: misma validación que el `iconUrl` del crear (URL
   bajo `MEDIA_PUBLIC_BASE_URL`, se guarda sin espacios externos) o `null` para
-  quitar la imagen.
+  quitar la imagen. Cada una con su propio purpose: `iconUrl` →
+  `<base>/server_icon/<uuid4>.<jpeg|png|webp>`, `bannerUrl` →
+  `<base>/server_banner/<uuid4>.<jpeg|png|webp>`.
   Los clientes obtienen la URL en `discordia-media` (`POST /media/presign` con
   `purpose` `server_icon` o `server_banner`, que validan formato JPEG/PNG/WebP y
-  tamaño de hasta 5 MB); este servicio solo persiste la URL.
+  tamaño de hasta 5 MB). Servers exige ese purpose en la key, así que un PDF o un
+  MP4 subido como `attachment` (o el banner como ícono) da 400 y no se guarda.
 - Un campo ausente no se toca. Campos desconocidos o cuerpo vacío → **400**.
 - Si algún campo es inválido no se guarda nada.
 - El banner personalizado es un beneficio del nivel 2 de boost (15 boosts
@@ -241,22 +249,23 @@ iguales a los actuales responde **200** sin escribir, sin evento y sin cambiar
 
 Errores (Problem Details):
 
-| Status | Cuándo                                                 | `detail`                                                                                      |
-| ------ | ------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| 400    | `serverId` no es UUID                                  | `serverId must be a UUID`                                                                     |
-| 400    | JSON inválido                                          | `invalid JSON body`                                                                           |
-| 400    | cuerpo que no es objeto                                | `body must be a JSON object`                                                                  |
-| 400    | cuerpo vacío o campos desconocidos                     | `body must contain name, iconUrl or bannerUrl and no unknown fields`                          |
-| 400    | nombre vacío o de más de 100                           | `name must contain between 1 and 100 characters`                                              |
-| 400    | imagen inválida                                        | `iconUrl must be a non-empty string or null` / `bannerUrl must be a non-empty string or null` |
-| 400    | imagen fuera del almacenamiento de media               | `iconUrl must be a URL from the Discordia media service (<base>/...)` (ídem `bannerUrl`)      |
-| 401    | sin identidad                                          | —                                                                                             |
-| 403    | no es owner ni `ADMINISTRATOR`, incluido un no miembro | `only the server owner or an administrator can edit the server`                               |
-| 403    | servidor suspendido (después del chequeo de permiso)   | `server is suspended`                                                                         |
-| 404    | servidor inexistente                                   | `server not found`                                                                            |
-| 405    | otro método (`Allow: PATCH, DELETE`)                   | —                                                                                             |
-| 413    | cuerpo mayor a 16 KiB                                  | —                                                                                             |
-| 415    | `Content-Type` distinto de `application/json`          | —                                                                                             |
+| Status | Cuándo                                                 | `detail`                                                                                                                    |
+| ------ | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `serverId` no es UUID                                  | `serverId must be a UUID`                                                                                                   |
+| 400    | JSON inválido                                          | `invalid JSON body`                                                                                                         |
+| 400    | cuerpo que no es objeto                                | `body must be a JSON object`                                                                                                |
+| 400    | cuerpo vacío o campos desconocidos                     | `body must contain name, iconUrl or bannerUrl and no unknown fields`                                                        |
+| 400    | nombre vacío o de más de 100                           | `name must contain between 1 and 100 characters`                                                                            |
+| 400    | imagen inválida                                        | `iconUrl must be a non-empty string or null` / `bannerUrl must be a non-empty string or null`                               |
+| 400    | imagen fuera del almacenamiento de media               | `iconUrl must be a URL from the Discordia media service (<base>/...)` (ídem `bannerUrl`)                                    |
+| 400    | imagen de media de otro purpose                        | `iconUrl tiene que ser una imagen subida a media con el propósito "server_icon" (…)` (ídem `bannerUrl` con `server_banner`) |
+| 401    | sin identidad                                          | —                                                                                                                           |
+| 403    | no es owner ni `ADMINISTRATOR`, incluido un no miembro | `only the server owner or an administrator can edit the server`                                                             |
+| 403    | servidor suspendido (después del chequeo de permiso)   | `server is suspended`                                                                                                       |
+| 404    | servidor inexistente                                   | `server not found`                                                                                                          |
+| 405    | otro método (`Allow: PATCH, DELETE`)                   | —                                                                                                                           |
+| 413    | cuerpo mayor a 16 KiB                                  | —                                                                                                                           |
+| 415    | `Content-Type` distinto de `application/json`          | —                                                                                                                           |
 
 ## Modelo `Server`
 

@@ -16,8 +16,8 @@ const adminId = '33333333-3333-4333-8333-333333333333';
 const memberId = '44444444-4444-4444-8444-444444444444';
 const strangerId = '55555555-5555-4555-8555-555555555555';
 const createdAt = new Date('2026-09-15T12:00:00.000Z');
-const icon = mediaUrl('server_icon/new.png');
-const banner = mediaUrl('server_banner/new.webp');
+const icon = mediaUrl('server_icon/dc4b5647-6ff3-46fd-a143-8913c4c8abb3.png');
+const banner = mediaUrl('server_banner/d6714ade-61b0-4433-a056-4003cac85a7f.webp');
 
 test('PATCH /servers/{serverId} HTTP contract', async (t) => {
   let serverExists = true;
@@ -175,7 +175,9 @@ test('PATCH /servers/{serverId} HTTP contract', async (t) => {
     activeBoosts = 14;
     try {
       await unchanged(async () => {
-        const response = await request({ bannerUrl: mediaUrl('server_banner/locked.png') });
+        const response = await request({
+          bannerUrl: mediaUrl('server_banner/b3a93c26-963d-4dfd-a905-9a3e84e07031.png'),
+        });
         assert.equal(response.status, 403);
         assert.equal(((await response.json()) as { code: string }).code, 'CUSTOM_BANNER_LOCKED');
       });

@@ -307,7 +307,7 @@ test('built application serves critical flows through a real process and Postgre
       pricePoints: 100,
     })),
   });
-  const bannerUrl = mediaUrl('server_banner/e2e.webp');
+  const bannerUrl = mediaUrl('server_banner/4dfe70ed-1ea9-4537-a571-b3a100a2037f.webp');
   const updateResponse = await request(`${baseUrl}/servers/${createdServer.id}`, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json', 'x-user-id': ownerId },

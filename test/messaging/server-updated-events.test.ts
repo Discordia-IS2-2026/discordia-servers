@@ -36,7 +36,8 @@ test(
       })),
     });
     const service = new ServersService(new ServersRepository(prisma));
-    const banner = 'https://media.discordia.test/server_banner/b.png';
+    const banner =
+      'https://media.discordia.test/server_banner/ded7b316-261d-4549-ad41-953f977e5a03.png';
     const updated = await service.update(server.id, ownerId, {
       name: 'Renamed',
       bannerUrl: banner,

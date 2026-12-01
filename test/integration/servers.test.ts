@@ -116,7 +116,7 @@ test('server creation against PostgreSQL', async (t) => {
   assert.ok(serverCreated.createdAt instanceof Date);
   assert.ok(membershipAdded.createdAt instanceof Date);
 
-  const iconUrl = mediaUrl('server_icon/integration-icon.png');
+  const iconUrl = mediaUrl('server_icon/4636bbb8-904d-48cc-a0e8-2c9a1508d621.png');
   const iconResponse = await request({ name: 'Server with icon', iconUrl });
   const iconBody = await iconResponse.json();
   assert.equal(iconResponse.status, 201, JSON.stringify(iconBody));

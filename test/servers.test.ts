@@ -215,7 +215,7 @@ test('POST servers HTTP contract', async (t) => {
   });
 
   await t.test('persists, returns and emits an optional icon URL', async () => {
-    const iconUrl = mediaUrl('server_icon/server-icon.png');
+    const iconUrl = mediaUrl('server_icon/b8f6a7f5-0804-4826-a1f1-682133fc9526.png');
     const response = await request({ name: 'Icon server', iconUrl: ` ${iconUrl} ` });
     assert.equal(response.status, 201);
     assert.equal((await response.json()).iconUrl, iconUrl);
