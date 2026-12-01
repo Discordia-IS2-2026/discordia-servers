@@ -1970,6 +1970,43 @@ en `discordia-docs` con los consumidores.
 
 La llamada es síncrona porque se necesita una respuesta inmediata antes de habilitar la conexión realtime.
 
+## Endpoint interno de canales visibles de un usuario
+
+Para Notifications (H-06): los no leídos (`GET /read-states`) y el historial de
+menciones no tienen que incluir canales que el usuario no puede ver. Es el endpoint
+de visibilidad al revés: un usuario y muchos canales, en una sola llamada.
+
+```http
+POST /internal/users/{userId}/visible-channels
+Content-Type: application/json
+
+{ "channelIds": ["33333333-3333-4333-8333-333333333333", "66666666-6666-4666-8666-666666666666"] }
+```
+
+```json
+{
+  "userId": "44444444-4444-4444-8444-444444444444",
+  "visibleChannelIds": ["33333333-3333-4333-8333-333333333333"]
+}
+```
+
+Mismas reglas que `/internal/channels/{channelId}/visibility`, por canal: owner y
+ADMINISTRATOR ven todo, sin Membership no se ve, con el servidor suspendido no se ve,
+y **un hilo se ve si se ve su canal padre** (hereda sus overrides). Los canales pueden
+ser de varios servidores. `visibleChannelIds` es el subconjunto de los pedidos con
+VIEW_CHANNEL, deduplicado, en minúscula y en el orden pedido; un canal que no existe
+no aparece (no es un error). Lee los canales (y los padres de los hilos) en bloque y,
+por servidor, la membership con sus roles y los overrides de esos canales.
+
+`channelIds` admite hasta 400 UUID; el caller parte en lotes. Como el resto de
+`/internal/*`, exige `x-internal-token` si `INTERNAL_SERVICE_TOKEN` está definido, y
+no se expone en el Gateway.
+
+- `400`: `userId` o body inválidos (campos desconocidos, ids no UUID, más de 400).
+- `401`: `x-internal-token` ausente o inválido.
+- `405`: método distinto de POST, con `Allow: POST`.
+- `413` / `415`: body mayor a 16 KiB o sin `application/json`.
+
 ## Channel permissions por rol
 
 ```http

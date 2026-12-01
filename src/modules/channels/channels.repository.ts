@@ -32,6 +32,11 @@ export class ChannelsTransactionRepository {
     return this.tx.channel.findUnique({ where: { id: channelId } });
   }
 
+  /** Varios canales de una vez (los que no existen no vuelven). */
+  findChannels(channelIds: readonly string[]) {
+    return this.tx.channel.findMany({ where: { id: { in: [...channelIds] } } });
+  }
+
   findRole(roleId: string) {
     return this.tx.role.findUnique({ where: { id: roleId } });
   }
@@ -71,6 +76,25 @@ export class ChannelsTransactionRepository {
     const overrides = await this.tx.channelRolePermission.findMany({
       where: { channelId, serverId, roleId: { in: [...roleIds] } },
       select: { roleId: true, allow: true, deny: true, role: { select: { position: true } } },
+    });
+    return overrides.map(({ role, ...override }) => ({ ...override, position: role.position }));
+  }
+
+  /** Como findChannelRolePermissions, para varios canales del mismo servidor a la vez. */
+  async findChannelsRolePermissions(
+    channelIds: readonly string[],
+    serverId: string,
+    roleIds: readonly string[],
+  ) {
+    const overrides = await this.tx.channelRolePermission.findMany({
+      where: { channelId: { in: [...channelIds] }, serverId, roleId: { in: [...roleIds] } },
+      select: {
+        channelId: true,
+        roleId: true,
+        allow: true,
+        deny: true,
+        role: { select: { position: true } },
+      },
     });
     return overrides.map(({ role, ...override }) => ({ ...override, position: role.position }));
   }

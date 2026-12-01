@@ -30,6 +30,7 @@ import {
 } from '../modules/memberships/dtos/list-members.dto.js';
 import { MAX_MENTION_IDS } from '../modules/memberships/dtos/resolve-mentions.dto.js';
 import { MAX_VISIBILITY_USER_IDS } from '../modules/channels/dtos/channel-visibility.dto.js';
+import { MAX_VISIBLE_CHANNEL_IDS } from '../modules/channels/dtos/user-visible-channels.dto.js';
 import {
   DEFAULT_STAFF_SERVERS_LIMIT,
   MAX_STAFF_SERVERS_LIMIT,
@@ -1775,6 +1776,96 @@ export const openapi = {
             ...errorResponse('Método no permitido'),
             headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
           },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/internal/users/{userId}/visible-channels': {
+      post: {
+        tags: ['Canales'],
+        operationId: 'listUserVisibleChannels',
+        summary: 'Comprobar qué canales de una lista puede ver un usuario',
+        description:
+          'Consulta interna en lote para Notifications (no leídos e historial sin canales privados): devuelve los `channelIds` pedidos en los que el usuario tiene VIEW_CHANNEL, con las mismas reglas que /internal/channels/{channelId}/visibility (owner y ADMINISTRATOR por rol ven todo; sin Membership no se ve; con el servidor suspendido no se ve; un hilo se ve si se ve su canal padre). Los canales pueden ser de varios servidores. Los ids se deduplican y se devuelven en minúscula, en el orden pedido; los que no existen no aparecen. Si INTERNAL_SERVICE_TOKEN está configurado exige x-internal-token, como el resto de /internal/*.',
+        security: [],
+        parameters: [
+          {
+            name: 'userId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['channelIds'],
+                properties: {
+                  channelIds: {
+                    type: 'array',
+                    maxItems: MAX_VISIBLE_CHANNEL_IDS,
+                    items: { type: 'string', format: 'uuid' },
+                    description: `Hasta ${MAX_VISIBLE_CHANNEL_IDS} ids distintos por request (cabe en el límite de 16 KiB del body).`,
+                  },
+                },
+              },
+              examples: {
+                batch: {
+                  value: {
+                    channelIds: [
+                      '33333333-3333-4333-8333-333333333333',
+                      '66666666-6666-4666-8666-666666666666',
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Los canales pedidos que el usuario puede ver.',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['userId', 'visibleChannelIds'],
+                  properties: {
+                    userId: { type: 'string', format: 'uuid' },
+                    visibleChannelIds: {
+                      type: 'array',
+                      items: { type: 'string', format: 'uuid' },
+                      description: 'Subconjunto de channelIds con VIEW_CHANNEL.',
+                    },
+                  },
+                },
+                examples: {
+                  batch: {
+                    value: {
+                      userId: '44444444-4444-4444-8444-444444444444',
+                      visibleChannelIds: ['33333333-3333-4333-8333-333333333333'],
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '400': errorResponse('UUID o body inválidos'),
+          '401': errorResponse('x-internal-token ausente o inválido'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Se requiere application/json'),
           '500': errorResponse('Error interno'),
         },
       },
