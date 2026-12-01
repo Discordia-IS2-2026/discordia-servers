@@ -246,6 +246,15 @@ export const createApp = (
         return;
       }
 
+      // Qué canales de una lista ve un usuario (notifications: no leídos sin canales privados).
+      const userVisibleChannelsRoute = /^\/internal\/users\/([^/]+)\/visible-channels\/?$/.exec(
+        pathname,
+      );
+      if (userVisibleChannelsRoute) {
+        await channelsController.userVisibleChannels(req, res, userVisibleChannelsRoute[1]);
+        return;
+      }
+
       const membershipRoute = /^\/internal\/channels\/([^/]+)\/membership\/?$/.exec(pathname);
       if (membershipRoute) {
         await channelsController.checkMembership(req, res, membershipRoute[1]);

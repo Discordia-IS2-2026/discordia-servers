@@ -43,6 +43,7 @@ test('Swagger documentation is available without database access', async (t) => 
     '/internal/channels/{channelId}/visibility',
     '/internal/emojis',
     '/internal/servers/{serverId}/mentions',
+    '/internal/users/{userId}/visible-channels',
     '/invites/{code}',
     '/invites/{code}/join',
     '/livez',

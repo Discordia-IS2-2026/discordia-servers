@@ -5,6 +5,7 @@ import { readJson, sendJson } from '../../http/json.js';
 import type { ChannelsService } from './channels.service.js';
 import { parseCheckMembership } from './dtos/check-membership.dto.js';
 import { parseChannelVisibility } from './dtos/channel-visibility.dto.js';
+import { parseUserVisibleChannels } from './dtos/user-visible-channels.dto.js';
 import { parseChannelRolePermissions } from './dtos/channel-role-permissions.dto.js';
 import { parseCreateChannel } from './dtos/create-channel.dto.js';
 import { parseUpdateChannel } from './dtos/update-channel.dto.js';
@@ -101,6 +102,18 @@ export class ChannelsController {
     if (req.method !== 'POST') throw new MethodNotAllowedError(['POST']);
     const input = parseChannelVisibility(channelId, await readJson(req));
     const result = await this.service.channelVisibility(input);
+    res.setHeader('Cache-Control', 'private, no-store');
+    sendJson(res, 200, result);
+  }
+
+  async userVisibleChannels(
+    req: IncomingMessage,
+    res: ServerResponse,
+    userId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'POST') throw new MethodNotAllowedError(['POST']);
+    const input = parseUserVisibleChannels(userId, await readJson(req));
+    const result = await this.service.userVisibleChannels(input);
     res.setHeader('Cache-Control', 'private, no-store');
     sendJson(res, 200, result);
   }

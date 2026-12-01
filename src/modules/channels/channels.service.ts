@@ -34,6 +34,10 @@ import type {
   ChannelVisibilityInput,
   ChannelVisibilityResponseDto,
 } from './dtos/channel-visibility.dto.js';
+import type {
+  UserVisibleChannelsInput,
+  UserVisibleChannelsResponseDto,
+} from './dtos/user-visible-channels.dto.js';
 import {
   toChannelResponse,
   type ChannelResponseDto,
@@ -542,6 +546,88 @@ export class ChannelsService {
         }).includes(PERMISSION_VIEW_CHANNEL);
       });
       return { ...result, visibleUserIds };
+    });
+  }
+
+  // channelVisibility al revés: un usuario y muchos canales (lo usa notifications para
+  // no contar como sin leer lo que no ve). Mismas reglas: sin membership o con el
+  // servidor suspendido no se ve; owner y ADMINISTRATOR ven todo; un hilo hereda los
+  // overrides de su canal padre. Los canales pueden ser de varios servidores.
+  userVisibleChannels(input: UserVisibleChannelsInput): Promise<UserVisibleChannelsResponseDto> {
+    return this.repository.transaction(async (repository) => {
+      const result = { userId: input.userId };
+      if (input.channelIds.length === 0) return { ...result, visibleChannelIds: [] };
+
+      const channels = await repository.findChannels(input.channelIds);
+      // Los hilos se resuelven con el canal padre: los que no vinieron, en una lectura.
+      const loaded = new Map(channels.map((channel) => [channel.id, channel]));
+      const missingParents = [
+        ...new Set(
+          channels
+            .map((channel) => channel.parentChannelId)
+            .filter((id): id is string => id !== null && !loaded.has(id)),
+        ),
+      ];
+      for (const parent of missingParents.length > 0
+        ? await repository.findChannels(missingParents)
+        : [])
+        loaded.set(parent.id, parent);
+      const permissionChannelOf = (channel: Channel): Channel | undefined =>
+        channel.parentChannelId ? loaded.get(channel.parentChannelId) : channel;
+
+      const visible = new Set<string>();
+      const byServer = new Map<string, Channel[]>();
+      for (const channel of channels) {
+        byServer.set(channel.serverId, [...(byServer.get(channel.serverId) ?? []), channel]);
+      }
+      for (const [serverId, serverChannels] of byServer) {
+        const server = await repository.findServer(serverId);
+        if (!server || isServerSuspended(server)) continue;
+        if (server.ownerId === input.userId) {
+          serverChannels.forEach((channel) => visible.add(channel.id));
+          continue;
+        }
+        const membership = await repository.findMembershipWithRoles(serverId, input.userId);
+        if (!membership) continue;
+        const roles = membership.roles.map(({ role }) => role);
+        const basePermissions = effectivePermissions({
+          isOwner: false,
+          roles,
+          serverDefaults: server.defaultPermissions,
+        });
+        if (basePermissions.includes(PERMISSION_ADMINISTRATOR)) {
+          serverChannels.forEach((channel) => visible.add(channel.id));
+          continue;
+        }
+        const permissionChannelIds = [
+          ...new Set(
+            serverChannels
+              .map((channel) => permissionChannelOf(channel)?.id)
+              .filter((id): id is string => id !== undefined),
+          ),
+        ];
+        const roleIds = roles.map((role) => role.id);
+        const overrides =
+          roleIds.length > 0 && permissionChannelIds.length > 0
+            ? await repository.findChannelsRolePermissions(permissionChannelIds, serverId, roleIds)
+            : [];
+        for (const channel of serverChannels) {
+          const permissionChannel = permissionChannelOf(channel);
+          if (!permissionChannel) continue;
+          const canView = effectiveChannelPermissions({
+            isOwner: false,
+            basePermissions,
+            channelRolePermissions: overrides.filter(
+              (override) => override.channelId === permissionChannel.id,
+            ),
+          }).includes(PERMISSION_VIEW_CHANNEL);
+          if (canView) visible.add(channel.id);
+        }
+      }
+      return {
+        ...result,
+        visibleChannelIds: input.channelIds.filter((channelId) => visible.has(channelId)),
+      };
     });
   }
 
