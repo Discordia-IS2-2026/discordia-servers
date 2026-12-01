@@ -209,7 +209,9 @@ test('CA3: the boost that reaches 5, 15 or 30 raises the level and its benefits'
 });
 
 test('CA4: withdrawing an own boost lowers the counter, refunds nothing and can drop the level', async () => {
-  const f = fixture({ bannerUrl: 'http://media/server_banner/x.png' });
+  const f = fixture({
+    bannerUrl: 'http://media/server_banner/d4e9be9a-7725-4af2-a11e-412d84d8f9a6.png',
+  });
   f.seed(14);
   const { boostId } = await f.service.boost(serverId, memberId);
   assert.equal(f.balances.get(memberId), 9_900);

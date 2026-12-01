@@ -52,7 +52,7 @@ test('server boosts against PostgreSQL (CA1-CA4)', async (t) => {
       id: serverId,
       name: 'Boost fixture',
       ownerId,
-      bannerUrl: mediaUrl('server_banner/boost.webp'),
+      bannerUrl: mediaUrl('server_banner/38512070-2403-4fd5-accd-a429739b141d.webp'),
     },
   });
   await prisma.membership.createMany({
@@ -102,7 +102,9 @@ test('server boosts against PostgreSQL (CA1-CA4)', async (t) => {
       {
         method: 'PATCH',
         headers: { 'content-type': 'application/json', 'x-user-id': ownerId },
-        body: JSON.stringify({ bannerUrl: mediaUrl('server_banner/level2.webp') }),
+        body: JSON.stringify({
+          bannerUrl: mediaUrl('server_banner/da8eec0c-9adf-4ab2-aef8-c5791060c469.webp'),
+        }),
       },
     );
     assert.equal(banner.status, 200);

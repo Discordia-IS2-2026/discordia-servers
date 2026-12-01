@@ -7,8 +7,8 @@ import { SERVER_NAME_MAX_LENGTH } from '../../src/modules/servers/servers.consta
 
 const media = 'http://localhost:9000/discordia-media';
 const parseUpdateServer = (body: unknown) => parseUpdate(body, media);
-const icon = `${media}/server_icon/a.png`;
-const banner = `${media}/server_banner/b.webp`;
+const icon = `${media}/server_icon/87ccc7a1-eba2-4ec9-abb2-74881bec06c7.png`;
+const banner = `${media}/server_banner/ded7b316-261d-4549-ad41-953f977e5a03.webp`;
 
 test('parseUpdateServer accepts any non-empty subset and keeps absent fields absent', () => {
   assert.deepEqual(parseUpdateServer({ name: ' Renamed ' }), { name: 'Renamed' });
@@ -101,5 +101,72 @@ test('an external URL invalidates the whole edit (CA3)', () => {
     () =>
       parseUpdateServer({ name: 'Valid', iconUrl: icon, bannerUrl: 'https://evil.example/b.png' }),
     /bannerUrl must be a URL from the Discordia media service \(http:\/\/localhost:9000\/discordia-media\/\.\.\.\)/,
+  );
+});
+
+// CA3 + RNF de media: el ícono y el banner tienen que ser keys de su propio purpose,
+// que media solo firma para JPEG, PNG o WebP de hasta 5 MB.
+const id = '87ccc7a1-eba2-4ec9-abb2-74881bec06c7';
+const rejectsPurpose = (body: unknown, field: 'iconUrl' | 'bannerUrl', purpose: string) =>
+  assert.throws(
+    () => parseUpdateServer(body),
+    (error: unknown) => {
+      assert.ok(error instanceof BadRequestError);
+      assert.equal(
+        error.message,
+        `${field} tiene que ser una imagen subida a media con el propósito "${purpose}" ` +
+          `(JPEG, PNG o WebP de hasta 5 MB): ${media}/${purpose}/<id>.<jpeg|png|webp>`,
+      );
+      return true;
+    },
+    JSON.stringify(body),
+  );
+
+test('a valid icon and banner keep their own purpose, in any of the three formats', () => {
+  for (const extension of ['jpeg', 'png', 'webp']) {
+    const iconUrl = `${media}/server_icon/${id}.${extension}`;
+    const bannerUrl = `${media}/server_banner/${id}.${extension}`;
+    assert.deepEqual(parseUpdateServer({ iconUrl, bannerUrl }), { iconUrl, bannerUrl });
+  }
+});
+
+test('an attachment (PDF, MP4 or even an image) is not an icon nor a banner', () => {
+  for (const key of [`attachment/${id}.pdf`, `attachment/${id}.mp4`, `attachment/${id}.png`]) {
+    rejectsPurpose({ iconUrl: `${media}/${key}` }, 'iconUrl', 'server_icon');
+    rejectsPurpose({ bannerUrl: `${media}/${key}` }, 'bannerUrl', 'server_banner');
+  }
+  rejectsPurpose({ iconUrl: `${media}/avatar/${id}.png` }, 'iconUrl', 'server_icon');
+  rejectsPurpose({ iconUrl: `${media}/emoji/${id}.gif` }, 'iconUrl', 'server_icon');
+});
+
+test('the banner is not an icon, and the icon is not a banner', () => {
+  rejectsPurpose({ iconUrl: banner }, 'iconUrl', 'server_icon');
+  rejectsPurpose({ bannerUrl: icon }, 'bannerUrl', 'server_banner');
+});
+
+test('a key that media would never produce is rejected', () => {
+  for (const key of [
+    'server_icon/a.png',
+    `server_icon/${id}.gif`,
+    `server_icon/${id}.pdf`,
+    `server_icon/${id}.PNG`,
+    `server_icon/${id}`,
+    `server_icon/${id}.png/extra`,
+    `server_icon/${id}.png?x=1`,
+    `server_icon/sub/${id}.png`,
+    `x/server_icon/${id}.png`,
+  ])
+    rejectsPurpose({ iconUrl: `${media}/${key}` }, 'iconUrl', 'server_icon');
+});
+
+test('external URLs are still rejected first; null still removes; empty is still invalid', () => {
+  assert.throws(
+    () => parseUpdateServer({ iconUrl: `https://evil.example/server_icon/${id}.png` }),
+    /iconUrl must be a URL from the Discordia media service/,
+  );
+  assert.deepEqual(parseUpdateServer({ iconUrl: null }), { iconUrl: null });
+  assert.throws(
+    () => parseUpdateServer({ bannerUrl: '' }),
+    /bannerUrl must be a non-empty string or null/,
   );
 });
