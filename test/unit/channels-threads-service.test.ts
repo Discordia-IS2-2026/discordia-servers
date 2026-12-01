@@ -472,3 +472,18 @@ test('getThread returns the resolution history in order', async () => {
     },
   ]);
 });
+
+test('check-membership of a thread reports its parent channel; a normal channel does not', async () => {
+  const service = new ChannelsService(repositoryFor());
+  const inThread = await service.checkMembership({ channelId: 'thread', userId: 'owner' });
+  assert.equal(inThread.channelType, 'THREAD');
+  assert.equal(inThread.parentChannelId, 'parent');
+
+  const inParent = await service.checkMembership({ channelId: 'parent', userId: 'owner' });
+  assert.equal(inParent.channelType, 'TEXT');
+  assert.equal('parentChannelId' in inParent, false);
+
+  // Sin acceso también lo trae: es una consulta interna y no revela el contenido.
+  const outsider = await service.checkMembership({ channelId: 'thread', userId: 'outsider' });
+  assert.equal(outsider.allowed, false);
+});

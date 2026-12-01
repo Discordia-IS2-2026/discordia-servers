@@ -1852,6 +1852,11 @@ que un cambio de la lista aplique al siguiente mensaje. Es `[]` cuando `allowed`
 es `false` (no miembro, sin `VIEW_CHANNEL` o servidor suspendido) y cuando el
 servidor no tiene palabras cargadas. Es un campo aditivo: Voice lo ignora.
 
+En un hilo (`channelType: "THREAD"`) la respuesta suma `parentChannelId`, el canal
+del que salió (también aditivo: no aparece fuera de un hilo). Messaging lo reenvía en
+`message.created` para que Notifications le aplique al hilo las preferencias de
+notificación de su canal.
+
 Devuelve permisos efectivos reales leyendo ownership, Membership, MembershipRole
 y Role.permissions, más ChannelRolePermission de los roles asignados para el
 canal concreto, dentro de la misma transacción serializable. Incluye siempre
