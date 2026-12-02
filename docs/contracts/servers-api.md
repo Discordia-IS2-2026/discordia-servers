@@ -755,12 +755,12 @@ El historial devuelve `{ data, nextCursor }`. Cada acción contiene `id`, `actio
 `actorId`, `userId`, `occurredAt`, `reason` y `until`. `actorId` puede ser `null`
 cuando no se conserva el responsable. Incluye estas medidas:
 
-| `action` | Medida registrada |
-| --- | --- |
-| `SERVER_BANNED` | Baneo |
-| `SERVER_UNBANNED` | Levantamiento de baneo |
-| `SERVER_KICKED` | Expulsión |
-| `TIMEOUT_APPLIED` | Aislamiento temporal |
+| `action`          | Medida registrada                   |
+| ----------------- | ----------------------------------- |
+| `SERVER_BANNED`   | Baneo                               |
+| `SERVER_UNBANNED` | Levantamiento de baneo              |
+| `SERVER_KICKED`   | Expulsión                           |
+| `TIMEOUT_APPLIED` | Aislamiento temporal                |
 | `TIMEOUT_REMOVED` | Levantamiento manual de aislamiento |
 
 Reutiliza el historial de medidas de los expedientes y conserva acciones sobre
@@ -769,14 +769,14 @@ parte de este registro. No requiere otra migración.
 
 Los filtros son combinables y se aplican antes de paginar:
 
-| Parámetro | Valores |
-| --- | --- |
-| `action` | Una de las acciones de la tabla anterior |
-| `actorId` | UUID del responsable, o `none` para acciones sin responsable |
-| `userId` | UUID del usuario afectado |
-| `order` | `desc` (recientes primero, predeterminado) o `asc` (antiguos primero) |
-| `limit` | De 1 a 100; predeterminado 50 |
-| `cursor` | Cursor opaco devuelto en `nextCursor` |
+| Parámetro | Valores                                                               |
+| --------- | --------------------------------------------------------------------- |
+| `action`  | Una de las acciones de la tabla anterior                              |
+| `actorId` | UUID del responsable, o `none` para acciones sin responsable          |
+| `userId`  | UUID del usuario afectado                                             |
+| `order`   | `desc` (recientes primero, predeterminado) o `asc` (antiguos primero) |
+| `limit`   | De 1 a 100; predeterminado 50                                         |
+| `cursor`  | Cursor opaco devuelto en `nextCursor`                                 |
 
 El orden se mantiene estable por fecha e ID. Al cambiar filtros u orden se inicia
 la consulta sin cursor. `nextCursor: null` indica que no quedan más acciones.
