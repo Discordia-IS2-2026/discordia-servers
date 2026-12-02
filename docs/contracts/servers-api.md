@@ -744,6 +744,62 @@ UUID inválidos usan **400**, identidad ausente **401** y otros métodos **405**
 
 ---
 
+### Registro de auditoría de moderación
+
+```http
+GET /servers/{serverId}/audit-log?limit=50&cursor=<opaque>
+GET /servers/{serverId}/audit-log/participants
+Authorization: Bearer <access-token>
+```
+
+Ambas consultas verifican el access JWT y su revocación en Servers, incluso al
+acceder directamente al servicio. `X-User-Id` y `X-User-Role` no autorizan estas
+rutas. El propietario o un miembro con un rol `ADMINISTRATOR` del mismo servidor
+puede consultar el registro. Ser staff de plataforma o administrador de otro
+servidor no concede acceso. Los permisos se comprueban en cada petición, incluida
+la paginación y la consulta de participantes. Un servidor suspendido rechaza estas
+consultas; el staff puede investigarlo mediante su expediente.
+
+El historial devuelve `{ data, nextCursor }`. Cada acción contiene `id`, `action`,
+`actorId`, `userId`, `occurredAt`, `reason` y `until`. `actorId` puede ser `null`
+cuando no se conserva el responsable. Incluye estas medidas:
+
+| `action`          | Medida registrada                   |
+| ----------------- | ----------------------------------- |
+| `SERVER_BANNED`   | Baneo                               |
+| `SERVER_UNBANNED` | Levantamiento de baneo              |
+| `SERVER_KICKED`   | Expulsión                           |
+| `TIMEOUT_APPLIED` | Aislamiento temporal                |
+| `TIMEOUT_REMOVED` | Levantamiento manual de aislamiento |
+
+Reutiliza el historial de medidas de los expedientes y conserva acciones sobre
+antiguos miembros. Las renovaciones de sesión y salidas voluntarias no forman
+parte de este registro. No requiere otra migración.
+
+Los filtros son combinables y se aplican antes de paginar:
+
+| Parámetro | Valores                                                               |
+| --------- | --------------------------------------------------------------------- |
+| `action`  | Una de las acciones de la tabla anterior                              |
+| `actorId` | UUID del responsable, o `none` para acciones sin responsable          |
+| `userId`  | UUID del usuario afectado                                             |
+| `order`   | `desc` (recientes primero, predeterminado) o `asc` (antiguos primero) |
+| `limit`   | De 1 a 100; predeterminado 50                                         |
+| `cursor`  | Cursor opaco devuelto en `nextCursor`                                 |
+
+El orden se mantiene estable por fecha e ID. Al cambiar filtros u orden se inicia
+la consulta sin cursor. `nextCursor: null` indica que no quedan más acciones.
+
+`/participants` devuelve `{ actorIds, userIds }`, con los IDs únicos de todo el
+historial del servidor, incluidos antiguos miembros y responsables no registrados
+(`null`). No acepta parámetros de consulta. Ambos endpoints responden con
+`Cache-Control: private, no-store`.
+
+Errores: **400** para UUID, filtros o cursores inválidos, campos desconocidos o
+parámetros duplicados; **401** para token ausente, inválido, vencido o revocado;
+**403** para falta de permisos o servidor suspendido; **404** para servidor
+inexistente; **405** para métodos distintos de GET.
+
 ### Reportes de un servidor
 
 ```http

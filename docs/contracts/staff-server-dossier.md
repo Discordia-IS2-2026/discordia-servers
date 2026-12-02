@@ -1,4 +1,4 @@
-# Expediente de servidor (CA2)
+# Expediente de servidor
 
 `GET /staff/servers/{serverId}/dossier` devuelve `server` (el contrato del listado,
 incluidos creación, miembros actuales y estado), `reports`, `suspensions` y
@@ -13,7 +13,7 @@ ya guardada al reportarlo. `suspensions` conserva suspensiones y reactivaciones
 de plataforma. `moderationActions` conserva medidas aplicadas sobre miembros
 (baneos, levantamientos, expulsiones y aislamientos), incluso si ya no pertenecen
 al servidor. El backoffice distingue el destinatario de cada medida y resuelve
-los nombres mediante el endpoint de users incorporado en CA1.
+los nombres mediante `GET /admin/users/names` de users.
 
 `GET /staff/servers/{serverId}/activity-metrics?period=7d` exige los mismos permisos.
 También admite `30d` y `90d`; el expediente muestra los últimos 7 días. Reutiliza
@@ -29,4 +29,5 @@ expedientes devuelven 404, igual que el listado de servidores vivos.
 
 Aplicar `npm run prisma:deploy` antes de desplegar para crear el índice de medidas
 por servidor (`20261128000000_server_dossier_index`). No incorpora datos ni tablas
-nuevas. El historial previo conserva los límites de recuperación documentados en CA1.
+nuevas. El historial previo conserva los límites de recuperación documentados en
+[el contexto de usuario para staff](./staff-user-dossier.md).

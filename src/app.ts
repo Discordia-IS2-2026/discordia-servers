@@ -9,6 +9,7 @@ import { withHttpHandling } from './http/request-handler.js';
 import { prisma } from './infra/database/prisma.js';
 import { loggerFor } from './logging/logger.js';
 import { createBansController, type BansDependencies } from './modules/bans/index.js';
+import { createAuditLogController } from './modules/audit-log/index.js';
 import { createChannelsController } from './modules/channels/index.js';
 import { createCategoriesController } from './modules/categories/index.js';
 import {
@@ -64,6 +65,11 @@ export const createApp = (
   );
   const rolesController = createRolesController(db);
   const bansController = createBansController(db, banDependencies);
+  const auditLogController = createAuditLogController(
+    db,
+    staffDependencies.secret ?? config.jwtSecret,
+    staffDependencies.isSessionRevoked ?? (async () => false),
+  );
   const reportsController = createReportsController(db, reportDependencies);
   const wordFilterController = createWordFilterController(db);
   const emojisController = createEmojisController(db, emojiDependencies);
@@ -375,6 +381,20 @@ export const createApp = (
       }
       if (serverMembersRoute) {
         await membershipsController.list(req, res, serverMembersRoute[1]);
+        return;
+      }
+
+      const auditLogRoute = /^\/servers\/([^/]+)\/audit-log\/?$/.exec(pathname);
+      if (auditLogRoute) {
+        await auditLogController.list(req, res, auditLogRoute[1]);
+        return;
+      }
+
+      const auditParticipantsRoute = /^\/servers\/([^/]+)\/audit-log\/participants\/?$/.exec(
+        pathname,
+      );
+      if (auditParticipantsRoute) {
+        await auditLogController.participants(req, res, auditParticipantsRoute[1]);
         return;
       }
 

@@ -55,6 +55,8 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/me',
     '/servers/templates',
     '/servers/{serverId}',
+    '/servers/{serverId}/audit-log',
+    '/servers/{serverId}/audit-log/participants',
     '/servers/{serverId}/bans',
     '/servers/{serverId}/bans/{userId}',
     '/servers/{serverId}/boosts',
@@ -104,6 +106,12 @@ test('Swagger documentation is available without database access', async (t) => 
     '/staff/users/{userId}/dossier',
   ]);
   assert.deepEqual(spec.paths['/staff/users/{userId}/dossier'].get.security, [{ StaffBearer: [] }]);
+  assert.deepEqual(spec.paths['/servers/{serverId}/audit-log'].get.security, [
+    { AccessBearer: [] },
+  ]);
+  assert.deepEqual(spec.paths['/servers/{serverId}/audit-log/participants'].get.security, [
+    { AccessBearer: [] },
+  ]);
   assert.deepEqual(spec.paths['/staff/servers/{serverId}/dossier'].get.security, [
     { StaffBearer: [] },
   ]);
