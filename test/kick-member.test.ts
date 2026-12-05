@@ -54,6 +54,8 @@ test('DELETE member: role moderation, identity, hierarchy and one revocation wit
     payload: { reason: string; membershipId: string; userId: string };
   }[] = [];
   let cancelledTransfers = 0;
+  const pendingTransferId = randomUUID();
+  const requestedAt = new Date('2026-12-01T00:00:00.000Z');
   const moderationActions: Record<string, unknown>[] = [];
   const tx = {
     userModerationAction: {
@@ -83,9 +85,26 @@ test('DELETE member: role moderation, identity, hierarchy and one revocation wit
       },
     },
     ownershipTransfer: {
-      updateMany: async () => {
+      // El target tiene una transferencia pendiente hacia él; el resto, ninguna.
+      updateManyAndReturn: async ({
+        where,
+        data,
+      }: {
+        where: { serverId: string; toUserId: string };
+        data: { resolvedAt: Date };
+      }) => {
         cancelledTransfers++;
-        return { count: 0 };
+        if (where.toUserId !== target) return [];
+        return [
+          {
+            id: pendingTransferId,
+            serverId: where.serverId,
+            fromOwnerId: owner,
+            toUserId: target,
+            createdAt: requestedAt,
+            resolvedAt: data.resolvedAt,
+          },
+        ];
       },
     },
     outboxEvent: {
@@ -164,16 +183,26 @@ test('DELETE member: role moderation, identity, hierarchy and one revocation wit
       assert.equal(response.status, 204);
       assert.equal(await response.text(), '');
       assert.equal(members.has(target), false);
-      assert.equal(events.length, 1);
+      assert.equal(events.length, 2);
       assert.equal(events[0]?.type, 'membership.revoked');
       assert.deepEqual(events[0]?.payload.reason, 'KICKED');
       assert.equal(events[0]?.payload.membershipId, targetMembership.id);
       assert.equal(cancelledTransfers, 1);
+      assert.equal(events[1]?.type, 'ownership.transfer.cancelled');
+      assert.deepEqual(events[1]?.payload, {
+        transferId: pendingTransferId,
+        serverId,
+        fromOwnerId: owner,
+        toUserId: target,
+        requestedAt: requestedAt.toISOString(),
+        resolvedAt: (events[0]?.payload as unknown as { revokedAt: string }).revokedAt,
+        reason: 'RECIPIENT_KICKED',
+      });
       assert.deepEqual(moderationActions, [
         { serverId, userId: target, actorId: admin, action: 'SERVER_KICKED' },
       ]);
       assert.equal((await request(owner)).status, 404);
-      assert.equal(events.length, 1);
+      assert.equal(events.length, 2);
       assert.equal(moderationActions.length, 1);
     },
   );

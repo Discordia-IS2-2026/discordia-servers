@@ -98,6 +98,23 @@ test('server bans against PostgreSQL', async (t) => {
         reason: 'BANNED',
       });
 
+      const [cancelledEvent, ...extra] = await prisma.outboxEvent.findMany({
+        where: {
+          type: 'ownership.transfer.cancelled',
+          payload: { path: ['transferId'], equals: transfer.id },
+        },
+      });
+      assert.equal(extra.length, 0);
+      assert.deepEqual(cancelledEvent?.payload, {
+        transferId: transfer.id,
+        serverId: server.id,
+        fromOwnerId: ownerId,
+        toUserId: memberId,
+        requestedAt: transfer.createdAt.toISOString(),
+        resolvedAt: cancelledEvent?.occurredAt.toISOString(),
+        reason: 'RECIPIENT_BANNED',
+      });
+
       for (const invitation of [await createInvitation(), await createInvitation(3)]) {
         await assertProblemDetails(await join(invitation.code, memberId), {
           status: 403,

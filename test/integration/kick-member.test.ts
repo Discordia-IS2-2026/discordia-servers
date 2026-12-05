@@ -96,6 +96,23 @@ test('Kick is atomic, serializable, repeat-safe and does not prevent invitation 
           },
         });
         assert.equal((event.payload as { reason: string }).reason, 'KICKED');
+
+        const [cancelledEvent, ...extra] = await db.outboxEvent.findMany({
+          where: {
+            type: 'ownership.transfer.cancelled',
+            payload: { path: ['transferId'], equals: transfer.id },
+          },
+        });
+        assert.equal(extra.length, 0);
+        assert.deepEqual(cancelledEvent?.payload, {
+          transferId: transfer.id,
+          serverId: f.server.id,
+          fromOwnerId: f.owner,
+          toUserId: f.user,
+          requestedAt: transfer.createdAt.toISOString(),
+          resolvedAt: cancelledEvent?.occurredAt.toISOString(),
+          reason: 'RECIPIENT_KICKED',
+        });
         assert.equal((await kick()).status, 404);
         const code = randomBytes(24).toString('base64url');
         await db.invitation.create({ data: { serverId: f.server.id, createdBy: f.owner, code } });

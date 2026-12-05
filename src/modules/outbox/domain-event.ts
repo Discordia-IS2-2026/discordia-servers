@@ -99,10 +99,51 @@ export type OwnershipTransferredPayload = {
   previousOwnerId: string;
   newOwnerId: string;
   transferredAt: string;
+  /** Cuándo se pidió la transferencia (para el aviso en notifications). */
+  requestedAt: string;
 };
 
 export type OwnershipTransferredEvent = DomainEvent<OwnershipTransferredPayload> & {
   type: 'ownership.transferred';
+};
+
+/**
+ * Transferencia de propiedad completa en cada evento: notifications tolera que
+ * lleguen fuera de orden (una resolución antes que su requested).
+ */
+export type OwnershipTransferRequestedPayload = {
+  transferId: string;
+  serverId: string;
+  fromOwnerId: string;
+  toUserId: string;
+  requestedAt: string;
+};
+
+export type OwnershipTransferRequestedEvent = DomainEvent<OwnershipTransferRequestedPayload> & {
+  type: 'ownership.transfer.requested';
+};
+
+export type OwnershipTransferRejectedPayload = OwnershipTransferRequestedPayload & {
+  resolvedAt: string;
+};
+
+export type OwnershipTransferRejectedEvent = DomainEvent<OwnershipTransferRejectedPayload> & {
+  type: 'ownership.transfer.rejected';
+};
+
+/**
+ * OWNER: la canceló el dueño. RECIPIENT_*: el destinatario dejó de ser miembro
+ * (se fue, lo expulsaron o lo vetaron).
+ */
+export type OwnershipTransferCancelReason =
+  'OWNER' | 'RECIPIENT_LEFT' | 'RECIPIENT_KICKED' | 'RECIPIENT_BANNED';
+
+export type OwnershipTransferCancelledPayload = OwnershipTransferRejectedPayload & {
+  reason: OwnershipTransferCancelReason;
+};
+
+export type OwnershipTransferCancelledEvent = DomainEvent<OwnershipTransferCancelledPayload> & {
+  type: 'ownership.transfer.cancelled';
 };
 
 export type ServerSuspendedPayload = {

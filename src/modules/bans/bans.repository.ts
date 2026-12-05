@@ -74,10 +74,22 @@ export class BansTransactionRepository implements BanAuthorityReader {
     return this.tx.membership.deleteMany({ where: { id: membershipId } });
   }
 
+  /**
+   * Cancela la transferencia pendiente hacia userId (si hay) y devuelve las filas
+   * canceladas, en la misma transacción, para publicar un evento por cada una.
+   */
   cancelPendingRecipientTransfer(serverId: string, userId: string, resolvedAt: Date) {
-    return this.tx.ownershipTransfer.updateMany({
+    return this.tx.ownershipTransfer.updateManyAndReturn({
       where: { serverId, toUserId: userId, status: 'PENDING' },
       data: { status: 'CANCELLED', resolvedAt },
+      select: {
+        id: true,
+        serverId: true,
+        fromOwnerId: true,
+        toUserId: true,
+        createdAt: true,
+        resolvedAt: true,
+      },
     });
   }
 }
