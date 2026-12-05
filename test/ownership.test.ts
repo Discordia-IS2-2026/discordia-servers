@@ -166,6 +166,16 @@ test('POST /servers/{serverId}/ownership-transfers HTTP contract & business rule
       assert.equal(body.status, 'PENDING');
       assert.equal(body.resolvedAt, null);
       assert.equal(transfers.length, 1);
+      // Solo al crearla de verdad: ownership.transfer.requested con la transferencia completa.
+      assert.equal(outboxEvents.length, 1);
+      assert.equal(outboxEvents[0]!.type, 'ownership.transfer.requested');
+      assert.deepEqual(outboxEvents[0]!.payload, {
+        transferId: body.id,
+        serverId,
+        fromOwnerId: ownerId,
+        toUserId: memberId,
+        requestedAt: '2026-09-25T00:00:00.000Z',
+      });
     },
   );
 
@@ -192,6 +202,7 @@ test('POST /servers/{serverId}/ownership-transfers HTTP contract & business rule
       assert.equal(body.id, transfers[0]!.id);
       assert.equal(body.toUserId, memberId);
       assert.equal(transfers.length, 1);
+      assert.equal(outboxEvents.length, 1, 'the idempotent 200 does not emit again');
     },
   );
 
@@ -275,11 +286,12 @@ test('POST /servers/{serverId}/ownership-transfers HTTP contract & business rule
       // Server owner updated
       assert.equal(currentServerOwnerId, memberId);
 
-      // Outbox event appended
-      assert.equal(outboxEvents.length, 1);
-      assert.equal(outboxEvents[0]!.type, 'ownership.transferred');
-      assert.equal(outboxEvents[0]!.payload.previousOwnerId, ownerId);
-      assert.equal(outboxEvents[0]!.payload.newOwnerId, memberId);
+      // Outbox event appended (after the requested one)
+      assert.equal(outboxEvents.length, 2);
+      assert.equal(outboxEvents[1]!.type, 'ownership.transferred');
+      assert.equal(outboxEvents[1]!.payload.previousOwnerId, ownerId);
+      assert.equal(outboxEvents[1]!.payload.newOwnerId, memberId);
+      assert.equal(outboxEvents[1]!.payload.requestedAt, '2026-09-25T00:00:00.000Z');
     },
   );
 
@@ -291,7 +303,7 @@ test('POST /servers/{serverId}/ownership-transfers HTTP contract & business rule
 
       const res = await request('POST', undefined, memberId, acceptTarget);
       assert.equal(res.status, 200);
-      assert.equal(outboxEvents.length, 1);
+      assert.equal(outboxEvents.length, 2);
     },
   );
 
@@ -340,9 +352,22 @@ test('POST /servers/{serverId}/ownership-transfers HTTP contract & business rule
         `${path}/${newTransferId}/reject`,
       );
       assert.equal(resReject.status, 200);
-      assert.equal((await resReject.json()).status, 'REJECTED');
+      const rejectedBody = await resReject.json();
+      assert.equal(rejectedBody.status, 'REJECTED');
       assert.equal(currentServerOwnerId, ownerId); // owner unchanged
-      assert.equal(outboxEvents.length, 0); // no outbox event
+      // requested + rejected, sin ownership.transferred
+      assert.deepEqual(
+        outboxEvents.map((event) => event.type),
+        ['ownership.transfer.requested', 'ownership.transfer.rejected'],
+      );
+      assert.deepEqual(outboxEvents[1]!.payload, {
+        transferId: newTransferId,
+        serverId,
+        fromOwnerId: ownerId,
+        toUserId: memberId,
+        requestedAt: '2026-09-25T00:00:00.000Z',
+        resolvedAt: rejectedBody.resolvedAt,
+      });
 
       // Repeating reject -> 200
       const resRejectRepeat = await request(
@@ -352,6 +377,7 @@ test('POST /servers/{serverId}/ownership-transfers HTTP contract & business rule
         `${path}/${newTransferId}/reject`,
       );
       assert.equal(resRejectRepeat.status, 200);
+      assert.equal(outboxEvents.length, 2, 'repeating the rejection does not emit again');
 
       // Owner attempting to cancel a REJECTED transfer returns 409 Conflict
       const resCancelRejected = await request(
@@ -375,8 +401,20 @@ test('POST /servers/{serverId}/ownership-transfers HTTP contract & business rule
         `${path}/${cancelTransferId}/cancel`,
       );
       assert.equal(resCancel.status, 200);
-      assert.equal((await resCancel.json()).status, 'CANCELLED');
+      const cancelledBody = await resCancel.json();
+      assert.equal(cancelledBody.status, 'CANCELLED');
       assert.equal(currentServerOwnerId, ownerId);
+      assert.equal(outboxEvents.length, 4);
+      assert.equal(outboxEvents[3]!.type, 'ownership.transfer.cancelled');
+      assert.deepEqual(outboxEvents[3]!.payload, {
+        transferId: cancelTransferId,
+        serverId,
+        fromOwnerId: ownerId,
+        toUserId: anotherMemberId,
+        requestedAt: '2026-09-25T00:00:00.000Z',
+        resolvedAt: cancelledBody.resolvedAt,
+        reason: 'OWNER',
+      });
 
       // Repeating cancel -> 200 for authorized initiator and current owner
       const resCancelRepeat = await request(
@@ -386,6 +424,7 @@ test('POST /servers/{serverId}/ownership-transfers HTTP contract & business rule
         `${path}/${cancelTransferId}/cancel`,
       );
       assert.equal(resCancelRepeat.status, 200);
+      assert.equal(outboxEvents.length, 4, 'repeating the cancellation does not emit again');
 
       // Subsequent user attempting to cancel a CANCELLED transfer returns 403
       const resCancelUnauthorized = await request(
@@ -423,7 +462,11 @@ test('POST /servers/{serverId}/ownership-transfers HTTP contract & business rule
       });
 
       assert.equal(currentServerOwnerId, ownerId);
-      assert.equal(outboxEvents.length, 0);
+      // requested + cancelled; la aceptación fallida no agrega ownership.transferred
+      assert.deepEqual(
+        outboxEvents.map((event) => event.type),
+        ['ownership.transfer.requested', 'ownership.transfer.cancelled'],
+      );
       assert.equal(transfers[0]!.status, 'CANCELLED');
     },
   );

@@ -3505,7 +3505,7 @@ export const openapi = {
         operationId: 'createOwnershipTransfer',
         summary: 'Solicitar la transferencia de propiedad del servidor',
         description:
-          'Solo el propietario actual puede iniciar una transferencia hacia un miembro del servidor. La solicitud se crea con estado PENDING y no modifica el ownership ni las membresías. El destinatario debe aceptar expresamente para convertirse en el nuevo propietario. Solo puede existir una transferencia pendiente por servidor y no existe expiración automática. Repetir la solicitud al mismo destinatario devuelve 200 con la solicitud existente. Iniciar una solicitud hacia otro destinatario mientras existe una pendiente devuelve 409 Conflict. La creación de la solicitud no genera el evento ownership.transferred.',
+          'Solo el propietario actual puede iniciar una transferencia hacia un miembro del servidor. La solicitud se crea con estado PENDING y no modifica el ownership ni las membresías. El destinatario debe aceptar expresamente para convertirse en el nuevo propietario. Solo puede existir una transferencia pendiente por servidor y no existe expiración automática. Repetir la solicitud al mismo destinatario devuelve 200 con la solicitud existente. Iniciar una solicitud hacia otro destinatario mientras existe una pendiente devuelve 409 Conflict. La creación de la solicitud no genera el evento ownership.transferred: registra ownership.transfer.requested en la outbox, solo cuando la crea (201); el 200 idempotente no lo repite.',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -3605,7 +3605,7 @@ export const openapi = {
         operationId: 'rejectOwnershipTransfer',
         summary: 'Rechazar una transferencia de propiedad',
         description:
-          'Solo el destinatario de la transferencia puede rechazarla. Marca la transferencia como REJECTED sin modificar el ownerId del servidor ni emitir eventos. Es idempotente ante reintentos.',
+          'Solo el destinatario de la transferencia puede rechazarla. Marca la transferencia como REJECTED sin modificar el ownerId del servidor y registra ownership.transfer.rejected en la outbox en la misma transacción. Es idempotente ante reintentos (un reintento no genera otro evento).',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -3647,7 +3647,7 @@ export const openapi = {
         operationId: 'cancelOwnershipTransfer',
         summary: 'Cancelar una transferencia de propiedad',
         description:
-          'Solo el owner actual que inició la transferencia puede cancelarla. Marca la transferencia como CANCELLED, liberando el slot de transferencia pendiente del servidor para poder iniciar otra. Es idempotente ante reintentos autorizados.',
+          'Solo el owner actual que inició la transferencia puede cancelarla. Marca la transferencia como CANCELLED, liberando el slot de transferencia pendiente del servidor para poder iniciar otra, y registra ownership.transfer.cancelled (reason OWNER) en la outbox en la misma transacción. Es idempotente ante reintentos autorizados (un reintento no genera otro evento).',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -5500,6 +5500,110 @@ export const openapi = {
           previousOwnerId: { type: 'string', format: 'uuid' },
           newOwnerId: { type: 'string', format: 'uuid' },
           transferredAt: { type: 'string', format: 'date-time' },
+          requestedAt: {
+            type: 'string',
+            format: 'date-time',
+            description:
+              'Cuándo se pidió la transferencia. Siempre presente desde este cambio; los eventos anteriores que sigan en la outbox no lo traen.',
+          },
+        },
+      },
+      OwnershipTransferRequestedEvent: {
+        type: 'object',
+        additionalProperties: false,
+        description:
+          'Exchange discordia.servers, routing key ownership.transfer.requested. Solo cuando la solicitud se crea de verdad. occurredAt = requestedAt.',
+        required: ['eventId', 'type', 'occurredAt', 'payload'],
+        properties: {
+          eventId: { type: 'string', format: 'uuid' },
+          type: { type: 'string', enum: ['ownership.transfer.requested'] },
+          occurredAt: { type: 'string', format: 'date-time' },
+          payload: { $ref: '#/components/schemas/OwnershipTransferRequestedPayload' },
+        },
+      },
+      OwnershipTransferRequestedPayload: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['transferId', 'serverId', 'fromOwnerId', 'toUserId', 'requestedAt'],
+        properties: {
+          transferId: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          fromOwnerId: { type: 'string', format: 'uuid' },
+          toUserId: { type: 'string', format: 'uuid' },
+          requestedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      OwnershipTransferRejectedEvent: {
+        type: 'object',
+        additionalProperties: false,
+        description:
+          'Exchange discordia.servers, routing key ownership.transfer.rejected. occurredAt = resolvedAt.',
+        required: ['eventId', 'type', 'occurredAt', 'payload'],
+        properties: {
+          eventId: { type: 'string', format: 'uuid' },
+          type: { type: 'string', enum: ['ownership.transfer.rejected'] },
+          occurredAt: { type: 'string', format: 'date-time' },
+          payload: { $ref: '#/components/schemas/OwnershipTransferRejectedPayload' },
+        },
+      },
+      OwnershipTransferRejectedPayload: {
+        type: 'object',
+        additionalProperties: false,
+        required: [
+          'transferId',
+          'serverId',
+          'fromOwnerId',
+          'toUserId',
+          'requestedAt',
+          'resolvedAt',
+        ],
+        properties: {
+          transferId: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          fromOwnerId: { type: 'string', format: 'uuid' },
+          toUserId: { type: 'string', format: 'uuid' },
+          requestedAt: { type: 'string', format: 'date-time' },
+          resolvedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      OwnershipTransferCancelledEvent: {
+        type: 'object',
+        additionalProperties: false,
+        description:
+          'Exchange discordia.servers, routing key ownership.transfer.cancelled. Uno por transferencia cancelada: por el owner o porque el destinatario dejó de ser miembro. occurredAt = resolvedAt.',
+        required: ['eventId', 'type', 'occurredAt', 'payload'],
+        properties: {
+          eventId: { type: 'string', format: 'uuid' },
+          type: { type: 'string', enum: ['ownership.transfer.cancelled'] },
+          occurredAt: { type: 'string', format: 'date-time' },
+          payload: { $ref: '#/components/schemas/OwnershipTransferCancelledPayload' },
+        },
+      },
+      OwnershipTransferCancelledPayload: {
+        type: 'object',
+        additionalProperties: false,
+        required: [
+          'transferId',
+          'serverId',
+          'fromOwnerId',
+          'toUserId',
+          'requestedAt',
+          'resolvedAt',
+          'reason',
+        ],
+        properties: {
+          transferId: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          fromOwnerId: { type: 'string', format: 'uuid' },
+          toUserId: { type: 'string', format: 'uuid' },
+          requestedAt: { type: 'string', format: 'date-time' },
+          resolvedAt: { type: 'string', format: 'date-time' },
+          reason: {
+            type: 'string',
+            enum: ['OWNER', 'RECIPIENT_LEFT', 'RECIPIENT_KICKED', 'RECIPIENT_BANNED'],
+            description:
+              'OWNER: la canceló el owner. RECIPIENT_LEFT / RECIPIENT_KICKED / RECIPIENT_BANNED: el destinatario abandonó, fue expulsado o vetado. Los consumidores deben tolerar valores nuevos.',
+          },
         },
       },
       CreateOwnershipTransfer: {

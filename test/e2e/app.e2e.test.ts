@@ -406,13 +406,23 @@ test('built application serves critical flows through a real process and Postgre
         },
       });
       assert.equal(transferredEvents.length, 1);
+      // requestedAt: cuándo se pidió la transferencia (lo usa notifications para el aviso).
+      const storedTransfer = await prisma.ownershipTransfer.findUniqueOrThrow({
+        where: { id: transfer.id },
+      });
+      const transferredAt = transferredEvents[0]?.occurredAt.toISOString();
       assert.deepEqual(transferredEvents[0]?.payload, {
         transferId: transfer.id,
         serverId: createdServer.id,
         previousOwnerId: ownerId,
         newOwnerId: joiningUserId,
-        transferredAt: transferredEvents[0]?.occurredAt.toISOString(),
+        transferredAt,
+        requestedAt: storedTransfer.createdAt.toISOString(),
       });
+      const { requestedAt } = transferredEvents[0]?.payload as { requestedAt: string };
+      assert.equal(requestedAt, new Date(requestedAt).toISOString(), 'requestedAt is ISO 8601');
+      assert.equal(requestedAt, transfer.createdAt);
+      assert.ok(Date.parse(requestedAt) <= Date.parse(transferredAt!));
 
       const previousOwnerBeforeLeave = await request(`${baseUrl}/servers/me`, {
         headers: { 'x-user-id': ownerId },

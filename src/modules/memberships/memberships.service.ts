@@ -9,6 +9,7 @@ import type { BanPermissionChecker } from '../bans/ban-permission-checker.js';
 import { RoleBanPermissionChecker } from '../bans/role-ban-permission-checker.js';
 import { BAN_TARGET_ROLE_TOO_HIGH_DETAIL } from '../bans/bans.service.js';
 import type { MembershipRevokedEvent } from '../outbox/domain-event.js';
+import { ownershipTransferCancelledEvents } from '../ownership/ownership-events.js';
 import { effectivePermissions } from '../roles/effective-permissions.js';
 import { PERMISSION_MENTION_EVERYONE, PERMISSION_MENTION_ROLES } from '../roles/permissions.js';
 import type { LeaveServerResponseDto } from './dtos/leave-server-response.dto.js';
@@ -60,7 +61,11 @@ export class MembershipsService {
       )
         throw new NotFoundError('membership not found');
       const revokedAt = new Date();
-      await repository.cancelPendingRecipientTransfer(serverId, target.userId, revokedAt);
+      const cancelled = await repository.cancelPendingRecipientTransfer(
+        serverId,
+        target.userId,
+        revokedAt,
+      );
       const event: MembershipRevokedEvent = {
         eventId: randomUUID(),
         type: 'membership.revoked',
@@ -73,7 +78,10 @@ export class MembershipsService {
           reason: 'KICKED',
         },
       };
-      await outbox.append([event]);
+      await outbox.append([
+        event,
+        ...ownershipTransferCancelledEvents(cancelled, 'RECIPIENT_KICKED'),
+      ]);
     });
   }
 
@@ -241,7 +249,11 @@ export class MembershipsService {
       const revokedAt = new Date();
       const deletion = await repository.deleteMembership(membership.id);
       if (deletion.count === 0) return { serverId, leftNow: false };
-      await repository.cancelPendingRecipientTransfer(serverId, userId, revokedAt);
+      const cancelled = await repository.cancelPendingRecipientTransfer(
+        serverId,
+        userId,
+        revokedAt,
+      );
 
       const event: MembershipRevokedEvent = {
         eventId: randomUUID(),
@@ -255,7 +267,10 @@ export class MembershipsService {
           reason: 'LEFT',
         },
       };
-      await outbox.append([event]);
+      await outbox.append([
+        event,
+        ...ownershipTransferCancelledEvents(cancelled, 'RECIPIENT_LEFT'),
+      ]);
 
       return { serverId, leftNow: true };
     });

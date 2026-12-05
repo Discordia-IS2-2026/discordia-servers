@@ -5,7 +5,8 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../../http/errors.js';
-import type { MembershipRevokedEvent } from '../outbox/domain-event.js';
+import type { DomainEvent, MembershipRevokedEvent } from '../outbox/domain-event.js';
+import { ownershipTransferCancelledEvents } from '../ownership/ownership-events.js';
 import { assertServerNotSuspended } from '../servers/server-suspension.js';
 import type { BanPermissionChecker } from './ban-permission-checker.js';
 import type { BansRepository } from './bans.repository.js';
@@ -58,7 +59,12 @@ export class BansService {
       const { ban, created } = await repository.createBanIfAbsent(serverId, actorId, input);
       if (!created) return { ban: toBanResponse(ban), created: false };
 
-      await repository.cancelPendingRecipientTransfer(serverId, input.userId, ban.createdAt);
+      const cancelled = await repository.cancelPendingRecipientTransfer(
+        serverId,
+        input.userId,
+        ban.createdAt,
+      );
+      const events: DomainEvent[] = [];
       const membership = await repository.findMembership(serverId, input.userId);
       if (membership && (await repository.deleteMembership(membership.id)).count === 1) {
         const event: MembershipRevokedEvent = {
@@ -73,8 +79,11 @@ export class BansService {
             reason: 'BANNED',
           },
         };
-        await outbox.append([event]);
+        events.push(event);
       }
+      // Aunque ya no fuera miembro: la transferencia hacia él igual se cancela.
+      events.push(...ownershipTransferCancelledEvents(cancelled, 'RECIPIENT_BANNED'));
+      if (events.length > 0) await outbox.append(events);
 
       return { ban: toBanResponse(ban), created: true };
     });

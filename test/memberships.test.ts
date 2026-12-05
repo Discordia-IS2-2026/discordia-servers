@@ -52,7 +52,7 @@ test('DELETE /servers/{serverId}/members/me contract and business rules', async 
       },
     },
     ownershipTransfer: {
-      updateMany: async ({
+      updateManyAndReturn: async ({
         where,
         data,
       }: {
@@ -64,11 +64,11 @@ test('DELETE /servers/{serverId}/members/me contract and business rules', async 
           transfer.toUserId !== where.toUserId ||
           transfer.status !== where.status
         ) {
-          return { count: 0 };
+          return [];
         }
         transfer.status = data.status;
         transfer.resolvedAt = data.resolvedAt;
-        return { count: 1 };
+        return [{ ...transfer }];
       },
     },
     outboxEvent: {
@@ -108,7 +108,7 @@ test('DELETE /servers/{serverId}/members/me contract and business rules', async 
       assert.equal(memberships.has(memberId), false);
       assert.equal(transfer.status, 'CANCELLED');
       assert.ok(transfer.resolvedAt);
-      assert.equal(outboxEvents.length, 1);
+      assert.equal(outboxEvents.length, 2);
       assert.equal(outboxEvents[0]?.type, 'membership.revoked');
       assert.deepEqual(outboxEvents[0]?.payload, {
         membershipId,
@@ -117,11 +117,22 @@ test('DELETE /servers/{serverId}/members/me contract and business rules', async 
         revokedAt: outboxEvents[0]?.occurredAt.toISOString(),
         reason: 'LEFT',
       });
+      // La transferencia cancelada, en la misma transacción.
+      assert.equal(outboxEvents[1]?.type, 'ownership.transfer.cancelled');
+      assert.deepEqual(outboxEvents[1]?.payload, {
+        transferId: transfer.id,
+        serverId,
+        fromOwnerId: ownerId,
+        toUserId: memberId,
+        requestedAt: transfer.createdAt.toISOString(),
+        resolvedAt: transfer.resolvedAt?.toISOString(),
+        reason: 'RECIPIENT_LEFT',
+      });
 
       const repeated = await request('DELETE');
       assert.equal(repeated.status, 200);
       assert.deepEqual(await repeated.json(), { serverId, leftNow: false });
-      assert.equal(outboxEvents.length, 1);
+      assert.equal(outboxEvents.length, 2);
     },
   );
 

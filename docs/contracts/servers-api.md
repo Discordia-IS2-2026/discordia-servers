@@ -519,7 +519,8 @@ El abandono efectivo se ejecuta en una transacción PostgreSQL `Serializable`
 con retries. La misma transacción elimina exclusivamente la Membership actual,
 cancela con `resolvedAt` cualquier transferencia `PENDING` de ese usuario
 como destinatario en ese servidor y agrega un único `membership.revoked` a
-la outbox. No cambia `Server.ownerId`, el servidor, sus canales ni otras
+la outbox, más un `ownership.transfer.cancelled` (`reason: "RECIPIENT_LEFT"`)
+por cada transferencia cancelada. No cambia `Server.ownerId`, el servidor, sus canales ni otras
 membresías. Un fallo de outbox revierte todos esos cambios.
 
 Después del commit, los endpoints de canales y el check interno consultan la
@@ -557,7 +558,8 @@ En una única transacción Serializable se revalidan autoridad, jerarquía y
 ownership vigentes, se elimina la Membership (las asignaciones MembershipRole
 se eliminan por FK cascade), se cancelan las transferencias PENDING cuyo
 destinatario era ese miembro y se inserta un `membership.revoked`,
-`reason: "KICKED"`, en la outbox. Si algo falla no se confirma ningún cambio.
+`reason: "KICKED"`, en la outbox, más un `ownership.transfer.cancelled`
+(`reason: "RECIPIENT_KICKED"`) por cada transferencia cancelada. Si algo falla no se confirma ningún cambio.
 Los retries del helper no duplican eventos. La carrera con abandono o con
 otro Kick produce una sola remoción; repetir sobre una membresía ausente
 responde `404` sin efectos adicionales.
@@ -705,7 +707,8 @@ En una única transacción `Serializable` con retries:
 
 - crea el `ServerBan` (`@@unique([serverId, userId])`);
 - cancela con `resolvedAt` la transferencia de ownership `PENDING` hacia el
-  usuario, si existe;
+  usuario, si existe, y persiste un `ownership.transfer.cancelled`
+  (`reason: "RECIPIENT_BANNED"`) por cada una, aunque no fuera miembro;
 - elimina su Membership, si existe;
 - persiste `membership.revoked` con `reason: "BANNED"` solo si se eliminó una
   Membership. Banear a un no miembro impide que se una, sin generar eventos.
@@ -1143,7 +1146,19 @@ rechazar; el owner que la inició puede cancelarla mientras siga siendo el
 owner actual. Aceptar cambia `Server.ownerId`, marca la transferencia como
 `ACCEPTED` y persiste `ownership.transferred` en una sola transacción
 `Serializable`. El owner anterior conserva su Membership. Rechazar o cancelar
-solo resuelve la transferencia y no cambia el ownership ni genera ese evento.
+solo resuelve la transferencia y no cambia el ownership.
+
+Eventos de outbox (para los avisos de notifications), en la misma transacción:
+
+- crear: `ownership.transfer.requested`, solo cuando se crea de verdad (`201`);
+  el `200` idempotente no lo repite;
+- aceptar: `ownership.transferred` (ahora también con `requestedAt`);
+- rechazar: `ownership.transfer.rejected`;
+- cancelar (el owner): `ownership.transfer.cancelled` con `reason: "OWNER"`. Las
+  cancelaciones porque el destinatario se fue, fue expulsado o vetado publican
+  el mismo evento con `RECIPIENT_LEFT`, `RECIPIENT_KICKED` o `RECIPIENT_BANNED`.
+
+Repetir una resolución ya aplicada no genera otro evento.
 
 Aceptar, rechazar y cancelar son idempotentes al repetir la misma resolución
 autorizada. Intentar resolver una transferencia ya resuelta con un resultado
@@ -2411,10 +2426,51 @@ retry sobre una transferencia ya `ACCEPTED` no genera otro evento.
     "serverId": "uuid",
     "previousOwnerId": "uuid",
     "newOwnerId": "uuid",
-    "transferredAt": "2026-09-25T00:00:00.000Z"
+    "transferredAt": "2026-09-25T00:00:00.000Z",
+    "requestedAt": "2026-09-24T00:00:00.000Z"
   }
 }
 ```
+
+`requestedAt` (cuándo se pidió) es nuevo: los eventos anteriores no lo traen.
+
+### `ownership.transfer.requested`, `.rejected` y `.cancelled`
+
+Todos llevan la transferencia completa (`transferId`, `serverId`,
+`fromOwnerId`, `toUserId`, `requestedAt`), así un consumidor puede aplicarlos
+fuera de orden. `occurredAt` es `requestedAt` en `requested` y `resolvedAt` en
+los otros dos.
+
+- `ownership.transfer.requested`: solo cuando la solicitud se crea de verdad.
+- `ownership.transfer.rejected`: el destinatario la rechazó. Agrega `resolvedAt`.
+- `ownership.transfer.cancelled`: agrega `resolvedAt` y `reason`: `OWNER` (la
+  canceló el owner), `RECIPIENT_LEFT` (el destinatario abandonó el servidor),
+  `RECIPIENT_KICKED` (fue expulsado) o `RECIPIENT_BANNED` (fue vetado). Uno por
+  transferencia cancelada. Los consumidores deben tolerar valores nuevos de
+  `reason`.
+
+Borrar el servidor no publica `cancelled`: las transferencias se borran en
+cascada y `server.deleted` alcanza para resolverlas.
+
+```json
+{
+  "eventId": "uuid",
+  "type": "ownership.transfer.cancelled",
+  "occurredAt": "2026-09-25T00:05:00.000Z",
+  "payload": {
+    "transferId": "uuid",
+    "serverId": "uuid",
+    "fromOwnerId": "uuid",
+    "toUserId": "uuid",
+    "requestedAt": "2026-09-25T00:00:00.000Z",
+    "resolvedAt": "2026-09-25T00:05:00.000Z",
+    "reason": "OWNER | RECIPIENT_LEFT | RECIPIENT_KICKED | RECIPIENT_BANNED"
+  }
+}
+```
+
+Los consume discordia-notifications (cola `discordia-notifications.servers`), que
+también bindea `ownership.transferred`.
 
 ### `invitation.created`
 

@@ -88,14 +88,14 @@ const createFakeDb = (serverId: string, ownerId: string) => {
       },
     },
     ownershipTransfer: {
-      updateMany: async ({
+      updateManyAndReturn: async ({
         where,
         data,
       }: {
         where: { serverId: string; toUserId: string; status: 'PENDING' };
         data: { status: 'CANCELLED'; resolvedAt: Date };
       }) => {
-        let count = 0;
+        const cancelled = [];
         for (const transfer of state.transfers) {
           if (
             transfer.serverId === where.serverId &&
@@ -103,10 +103,10 @@ const createFakeDb = (serverId: string, ownerId: string) => {
             transfer.status === where.status
           ) {
             Object.assign(transfer, data);
-            count++;
+            cancelled.push({ ...transfer });
           }
         }
-        return { count };
+        return cancelled;
       },
     },
     outboxEvent: {
@@ -191,7 +191,7 @@ test('POST /servers/{serverId}/bans bans a member atomically and idempotently', 
     assert.equal(state.memberships.has(memberId), false);
     assert.equal(state.transfers[0]?.status, 'CANCELLED');
     assert.ok(state.transfers[0]?.resolvedAt);
-    assert.equal(state.outbox.length, 1);
+    assert.equal(state.outbox.length, 2);
     assert.equal(state.outbox[0]?.type, 'membership.revoked');
     assert.deepEqual(state.outbox[0]?.payload, {
       membershipId,
@@ -199,6 +199,18 @@ test('POST /servers/{serverId}/bans bans a member atomically and idempotently', 
       userId: memberId,
       revokedAt: body.createdAt,
       reason: 'BANNED',
+    });
+    // Un evento por transferencia cancelada, con la transferencia completa.
+    const transfer = state.transfers[0]!;
+    assert.equal(state.outbox[1]?.type, 'ownership.transfer.cancelled');
+    assert.deepEqual(state.outbox[1]?.payload, {
+      transferId: transfer.id,
+      serverId,
+      fromOwnerId: ownerId,
+      toUserId: memberId,
+      requestedAt: transfer.createdAt.toISOString(),
+      resolvedAt: body.createdAt,
+      reason: 'RECIPIENT_BANNED',
     });
   });
 
@@ -209,7 +221,7 @@ test('POST /servers/{serverId}/bans bans a member atomically and idempotently', 
     assert.equal(body.id, state.bans[0]?.id);
     assert.equal(body.reason, 'spam');
     assert.equal(state.bans.length, 1);
-    assert.equal(state.outbox.length, 1);
+    assert.equal(state.outbox.length, 2);
     assert.equal(state.moderationActions.length, 1);
   });
 
@@ -218,8 +230,31 @@ test('POST /servers/{serverId}/bans bans a member atomically and idempotently', 
     const response = await ban({ userId: outsiderId });
     assert.equal(response.status, 201);
     assert.equal((await response.json()).reason, null);
-    assert.equal(state.outbox.length, 1);
+    assert.equal(state.outbox.length, 2);
   });
+
+  await t.test(
+    'banning a non-member with a pending transfer only emits its cancellation',
+    async () => {
+      const formerId = randomUUID();
+      const transferId = randomUUID();
+      state.transfers.push({
+        id: transferId,
+        serverId,
+        fromOwnerId: ownerId,
+        toUserId: formerId,
+        status: 'PENDING',
+        createdAt: new Date(),
+        resolvedAt: null,
+      });
+      const response = await ban({ userId: formerId });
+      assert.equal(response.status, 201);
+      assert.equal(state.outbox.length, 3);
+      assert.equal(state.outbox[2]?.type, 'ownership.transfer.cancelled');
+      assert.equal(state.outbox[2]?.payload.transferId, transferId);
+      assert.equal(state.outbox[2]?.payload.reason, 'RECIPIENT_BANNED');
+    },
+  );
 
   await t.test('empty reason is stored as null', async () => {
     const response = await ban({ userId: randomUUID(), reason: '   ' });
