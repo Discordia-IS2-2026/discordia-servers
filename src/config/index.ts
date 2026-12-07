@@ -23,9 +23,16 @@ export interface AppConfig {
   media: {
     /** Base of media's public URLs (its STORAGE_PUBLIC_BASE_URL), without a trailing slash. */
     publicBaseUrl: string;
+    /**
+     * Base interna de discordia-media. Los emojis personalizados se validan contra
+     * el archivo real (GET /media/objects/{key}) y se borran si la carga se rechaza.
+     */
+    serviceUrl: string;
   };
   /** Base de discordia-messaging para leer un mensaje reportado (GET /internal/messages/:id). */
   messagingServiceUrl: string;
+  /** Boosts: cobra el precio en puntos (POST /internal/boosts/charges). */
+  billingServiceUrl: string;
 }
 
 const intFromEnv = (name: string, fallback: number): number => {
@@ -95,8 +102,13 @@ export const config: AppConfig = {
   },
   media: {
     publicBaseUrl: parseMediaPublicBaseUrl(requiredEnv('MEDIA_PUBLIC_BASE_URL')),
+    serviceUrl: (process.env.MEDIA_SERVICE_URL ?? 'http://localhost:8001').replace(/\/+$/, ''),
   },
   messagingServiceUrl: (process.env.MESSAGING_SERVICE_URL ?? 'http://localhost:4030').replace(
+    /\/+$/,
+    '',
+  ),
+  billingServiceUrl: (process.env.BILLING_SERVICE_URL ?? 'http://localhost:4060').replace(
     /\/+$/,
     '',
   ),

@@ -101,6 +101,11 @@ test('check-membership reads current role permissions from PostgreSQL', async (t
       channelType: channel.type,
       permissions,
       allowed: permissions.includes('VIEW_CHANNEL'),
+      // El fixture no carga palabras prohibidas (ver word-filter.test.ts).
+      blockedWords: [],
+      ...(permissions.includes('VIEW_CHANNEL')
+        ? { serverName: 'Permission check fixture', channelName: channel.name }
+        : {}),
     });
   };
   const assignments = () =>
@@ -158,6 +163,44 @@ test('check-membership reads current role permissions from PostgreSQL', async (t
     },
   );
   await t.test(
+    'MANAGE_MESSAGES: granted by role, denied by a TEXT override and not overridable in VOICE',
+    async () => {
+      assert.equal(
+        (await putPermissions(roleA.id, ['VIEW_CHANNEL', 'MANAGE_MESSAGES'])).status,
+        200,
+      );
+      const granted = ['CONNECT_VOICE', 'MANAGE_MESSAGES', 'SEND_MESSAGES', 'VIEW_CHANNEL'];
+      await expect(userId, granted);
+      const override = (channelId: string, deny: string[]) =>
+        fetch(`${base}/servers/${serverId}/channels/${channelId}/permissions/roles/${roleA.id}`, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json', 'x-user-id': ownerId },
+          body: JSON.stringify({ allow: [], deny }),
+        });
+      assert.equal((await override(text.id, ['MANAGE_MESSAGES'])).status, 200);
+      await expect(userId, ['CONNECT_VOICE', 'SEND_MESSAGES', 'VIEW_CHANNEL']);
+      await expect(adminId, ALL_PERMISSIONS);
+      await expect(userId, granted, voice);
+      await assertProblemDetails(await override(voice.id, ['MANAGE_MESSAGES']), { status: 400 });
+      // Los CHECK de PostgreSQL dicen lo mismo, por si alguien escribe por fuera de la API.
+      await assert.rejects(
+        prisma.channelRolePermission.create({
+          data: {
+            channelId: voice.id,
+            roleId: roleA.id,
+            serverId,
+            channelType: 'VOICE',
+            allow: ['MANAGE_MESSAGES'],
+            deny: [],
+          },
+        }),
+      );
+      assert.equal((await override(text.id, [])).status, 200);
+      assert.equal((await putPermissions(roleA.id, ['VIEW_CHANNEL'])).status, 200);
+      await expect(userId, ['CONNECT_VOICE', 'SEND_MESSAGES', 'VIEW_CHANNEL']);
+    },
+  );
+  await t.test(
     'removing roles updates access and preserves shared permissions from remaining roles',
     async () => {
       assert.equal((await putPermissions(roleA.id, ['VIEW_CHANNEL', 'SEND_MESSAGES'])).status, 200);
@@ -193,4 +236,27 @@ test('check-membership reads current role permissions from PostgreSQL', async (t
       );
     },
   );
+  await t.test('a thread reports its parent channel; other channels do not', async () => {
+    const thread = await prisma.channel.create({
+      data: {
+        serverId,
+        name: 'hilo',
+        type: 'THREAD',
+        position: 0,
+        parentChannelId: text.id,
+        ownerId,
+      },
+    });
+    const body = async (channelId: string) =>
+      (await (await check(ownerId, channelId)).json()) as {
+        channelType: string;
+        parentChannelId?: string;
+      };
+    assert.deepEqual(
+      [(await body(thread.id)).channelType, (await body(thread.id)).parentChannelId],
+      ['THREAD', text.id],
+    );
+    for (const channel of [text, voice])
+      assert.equal('parentChannelId' in (await body(channel.id)), false);
+  });
 });

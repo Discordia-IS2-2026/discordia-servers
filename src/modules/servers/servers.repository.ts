@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
+import { countActiveBoosts } from '../boosts/boost-levels.js';
 import { serializableTransaction } from '../../infra/database/transaction.js';
 import type { OutboxEventRepository } from '../outbox/outbox-event.repository.js';
 import { PrismaOutboxEventRepository } from '../outbox/prisma-outbox-event.repository.js';
@@ -9,11 +10,15 @@ export interface DefaultChannelData {
   name: string;
   type: 'TEXT' | 'VOICE';
   position: number;
-  categoryId: null;
+  categoryId: string | null;
 }
 
 export class ServersTransactionRepository {
   constructor(private readonly tx: Prisma.TransactionClient) {}
+
+  countActiveBoosts(serverId: string): Promise<number> {
+    return countActiveBoosts(this.tx, serverId);
+  }
 
   findServer(serverId: string) {
     return this.tx.server.findUnique({ where: { id: serverId } });
@@ -59,6 +64,15 @@ export class ServersTransactionRepository {
 
   createMembership(serverId: string, userId: string) {
     return this.tx.membership.create({ data: { serverId, userId } });
+  }
+
+  /** Crea una categoría y devuelve su id (los canales de la plantilla lo necesitan). */
+  async createCategory(serverId: string, name: string, position: number) {
+    const category = await this.tx.category.create({
+      data: { serverId, name, position },
+      select: { id: true },
+    });
+    return category.id;
   }
 
   createChannels(serverId: string, channels: readonly DefaultChannelData[]) {

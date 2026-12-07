@@ -13,14 +13,43 @@ import {
   type UpdatableServerField,
   type UpdateServerDto,
 } from './dtos/update-server.dto.js';
-import { canUseServerBanner } from './server-banner.js';
+import { canUseServerBanner, CUSTOM_BANNER_LOCKED } from './server-banner.js';
 import { assertServerNotSuspended, serverStatus } from './server-suspension.js';
-import type { DefaultChannelData, ServersRepository } from './servers.repository.js';
+import type {
+  DefaultChannelData,
+  ServersRepository,
+  ServersTransactionRepository,
+} from './servers.repository.js';
+import {
+  DEFAULT_SERVER_TEMPLATE,
+  SERVER_TEMPLATES,
+  type ServerTemplateId,
+} from './servers.templates.js';
 
-const DEFAULT_CHANNELS: readonly DefaultChannelData[] = [
-  { name: 'general', type: 'TEXT', position: 0, categoryId: null },
-  { name: 'general-voice', type: 'VOICE', position: 1, categoryId: null },
-];
+/**
+ * Crea las categorías y canales de la plantilla. Las posiciones siguen la misma
+ * regla que la creación manual: las categorías se numeran 0..n en el servidor y
+ * los canales 0..n dentro de su grupo (servidor + categoría, o sin categoría).
+ */
+const createTemplateStructure = async (
+  repository: ServersTransactionRepository,
+  serverId: string,
+  templateId: ServerTemplateId,
+) => {
+  const template = SERVER_TEMPLATES[templateId];
+  const channels: DefaultChannelData[] = template.uncategorized.map((channel, position) => ({
+    ...channel,
+    position,
+    categoryId: null,
+  }));
+  for (const [categoryPosition, category] of template.categories.entries()) {
+    const categoryId = await repository.createCategory(serverId, category.name, categoryPosition);
+    channels.push(
+      ...category.channels.map((channel, position) => ({ ...channel, position, categoryId })),
+    );
+  }
+  await repository.createChannels(serverId, channels);
+};
 
 type ServerRow = {
   id: string;
@@ -42,7 +71,7 @@ const toServerResponse = (server: ServerRow): ServerResponseDto => ({
   updatedAt: server.updatedAt.toISOString(),
 });
 
-const serverUpdatedEvent = (
+export const serverUpdatedEvent = (
   server: ServerRow,
   changedFields: UpdatableServerField[],
   updatedBy: string,
@@ -85,8 +114,15 @@ export class ServersService {
           userId,
           'only the server owner or an administrator can edit the server',
         );
-        if (input.bannerUrl && !canUseServerBanner(current))
-          throw new ForbiddenError('custom banners are not available for this server');
+        if (
+          input.bannerUrl &&
+          input.bannerUrl !== current.bannerUrl &&
+          !canUseServerBanner(await repository.countActiveBoosts(serverId))
+        )
+          throw new ForbiddenError(
+            'custom banners need boost level 2 (15 boosts)',
+            CUSTOM_BANNER_LOCKED,
+          );
         const changed = UPDATABLE_SERVER_FIELDS.filter(
           (field) => input[field] !== undefined && input[field] !== current[field],
         );
@@ -143,7 +179,11 @@ export class ServersService {
     return this.repository.transaction(async (repository, outbox) => {
       const server = await repository.createServer(input.name, userId, input.iconUrl ?? null);
       const membership = await repository.createMembership(server.id, userId);
-      await repository.createChannels(server.id, DEFAULT_CHANNELS);
+      await createTemplateStructure(
+        repository,
+        server.id,
+        input.template ?? DEFAULT_SERVER_TEMPLATE,
+      );
 
       const events: InitialServerDomainEvent[] = [
         {

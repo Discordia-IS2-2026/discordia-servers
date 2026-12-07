@@ -89,8 +89,9 @@ GET/PUT/DELETE `/servers/{serverId}/channels/{channelId}/permissions/roles/{role
 permiten consultar, reemplazar y resetear esos overrides con autoridad owner o
 ADMINISTRATOR base. El PUT recibe `{ allow: [...], deny: [...] }`, con arrays
 del catálogo, sin intersección y duplicados normalizados. Ausencia es INHERIT;
-TEXT admite VIEW_CHANNEL/SEND_MESSAGES/MENTION_ROLES/MENTION_EVERYONE; VOICE
-admite VIEW_CHANNEL/CONNECT_VOICE. ADMINISTRATOR se rechaza en todos los
+TEXT admite VIEW_CHANNEL/SEND_MESSAGES/MENTION_ROLES/MENTION_EVERYONE/PIN_MESSAGES/MANAGE_MESSAGES; VOICE
+admite VIEW_CHANNEL/CONNECT_VOICE/SEND_MESSAGES/MENTION_ROLES/MENTION_EVERYONE (el chat
+de texto del canal de voz, como en Discord; fijar y gestionar mensajes son solo de TEXT). ADMINISTRATOR se rechaza en todos los
 overrides y en Server.defaultPermissions. Incompatibles nuevos: 400 Problem
 Details, sin conversión. Role.permissions conserva todo el catálogo.
 no se crean filas al crear canales. Ver [servers-api.md](servers-api.md#channel-permissions-por-rol).
@@ -111,6 +112,55 @@ y `500` para error interno.
 
 La consulta puede utilizarse desde Swagger (`/docs`). El CA 1 queda cubierto
 en la API; el repositorio web aún no tiene una interfaz implementada.
+
+### Hilos
+
+Los hilos son canales con `type: "THREAD"`. No aparecen en
+`GET /servers/{serverId}/channels`; se consultan desde su canal padre y
+reutilizan los mensajes de Messaging con el UUID del hilo como `channelId`.
+Cada hilo guarda `parentChannelId`, `ownerId`, `archived`, `archivedAt`, el
+`sourceMessageId` opcional del mensaje que lo originó y su estado de resuelto
+(`resolved`, `resolvedAt`, `acceptedMessageId`).
+
+- `GET /servers/{serverId}/channels/{channelId}/threads?includeArchived=true|false`
+  devuelve `200` con los hilos del canal padre, ordenados por creación
+  descendente. Requiere VIEW_CHANNEL efectivo sobre el padre. `includeArchived`
+  es `false` por defecto; el canal padre debe ser `TEXT`.
+- `POST /servers/{serverId}/channels/{channelId}/threads` recibe
+  `{ "name": "...", "sourceMessageId": "uuid opcional" }` y devuelve `201` con
+  el hilo. Requiere VIEW_CHANNEL y SEND_MESSAGES sobre el padre; el creador
+  queda como `ownerId`.
+- `GET /servers/{serverId}/threads/{threadId}` devuelve el hilo con
+  `effectivePermissions`.
+- `PATCH /servers/{serverId}/threads/{threadId}` permite `{ "name" }` y
+  `{ "archived": true|false }`. Solo el owner del hilo (quien lo inició, desde
+  cualquier mensaje del canal); ni el owner del servidor ni un ADMINISTRATOR
+  pueden renombrarlo o archivarlo por él (`403`). Archivar registra `archivedAt`; desarchivar
+  lo limpia. Cambiar el nombre agrega una entrada a `renames`
+  (`{ id, actorId, name, createdAt }`), que los clientes muestran como aviso del
+  sistema dentro del hilo.
+- El mismo `PATCH` marca el hilo como resuelto, como en Stack Overflow (también
+  solo su owner): `{ "resolved": true }` lo resuelve sin destacar respuesta,
+  `{ "acceptedMessageId": "uuid" }` destaca el mensaje que lo resolvió y lo deja
+  resuelto, `{ "acceptedMessageId": null }` quita el destacado y
+  `{ "resolved": false }` lo reabre y quita la respuesta. El hilo expone
+  `resolved`, `resolvedAt` y `acceptedMessageId`; Messaging no se consulta, así
+  que los clientes resaltan el mensaje si lo encuentran en el hilo.
+  Resolver, destacar una respuesta nueva y reabrir agregan una entrada a
+  `resolutionEvents` (`{ id, actorId, kind, messageId, createdAt }`, con `kind`
+  `RESOLVED`, `ANSWER_ACCEPTED` o `REOPENED`), que los clientes muestran como
+  aviso del sistema dentro del hilo; quitar el destacado no deja aviso.
+- `DELETE /servers/{serverId}/threads/{threadId}` devuelve `204`, emite
+  `channel.deleted` para el hilo y elimina el registro en cascada.
+
+Crear, editar y eliminar un hilo publica `server.order.updated` a los clientes
+del servidor: recargan los hilos del canal y muestran el aviso "X inició un
+hilo" en el canal padre.
+
+Los permisos se heredan del canal padre (defaults, roles y overrides). En un
+hilo archivado `SEND_MESSAGES` solo se concede al owner del hilo o a un
+administrador; el resto queda en solo lectura. Los errores siguen Problem
+Details: `400`, `401`, `403`, `404`, `405`, `413`, `415` y `500` según el caso.
 
 ### Eliminar canal
 

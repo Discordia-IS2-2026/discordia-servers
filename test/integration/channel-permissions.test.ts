@@ -108,6 +108,10 @@ test('channel role permissions against PostgreSQL', async (t) => {
       channelType: channel.type,
       permissions,
       allowed: permissions.includes('VIEW_CHANNEL'),
+      blockedWords: [],
+      ...(permissions.includes('VIEW_CHANNEL')
+        ? { serverName: 'Channel overrides', channelName: channel.name }
+        : {}),
     });
   };
   const reset = async () => {
@@ -162,12 +166,19 @@ test('channel role permissions against PostgreSQL', async (t) => {
       await expect(ALL_PERMISSIONS, ownerId);
       await expect(ALL_PERMISSIONS, adminId);
       await put(roleA.id, [], ['SEND_MESSAGES', 'MENTION_ROLES']);
-      await expect(['CONNECT_VOICE', 'CREATE_INVITES', 'MENTION_EVERYONE', 'VIEW_CHANNEL']);
+      await expect([
+        'CONNECT_VOICE',
+        'CREATE_INVITES',
+        'MENTION_EVERYONE',
+        'PIN_MESSAGES',
+        'VIEW_CHANNEL',
+      ]);
       await put(roleB.id, ['SEND_MESSAGES'], []);
       await expect([
         'CONNECT_VOICE',
         'CREATE_INVITES',
         'MENTION_EVERYONE',
+        'PIN_MESSAGES',
         'SEND_MESSAGES',
         'VIEW_CHANNEL',
       ]);
@@ -179,6 +190,7 @@ test('channel role permissions against PostgreSQL', async (t) => {
         });
       }
       await assertProblemDetails(await writeDefaults(['ADMINISTRATOR']), { status: 400 });
+      await assertProblemDetails(await writeDefaults(['MANAGE_MESSAGES']), { status: 400 });
       assert.deepEqual(
         (await prisma.server.findUniqueOrThrow({ where: { id: serverId } })).defaultPermissions,
         defaults,
@@ -187,6 +199,12 @@ test('channel role permissions against PostgreSQL', async (t) => {
         prisma.server.update({
           where: { id: serverId },
           data: { defaultPermissions: ['VIEW_CHANNEL', 'ADMINISTRATOR'] },
+        }),
+      );
+      await assert.rejects(
+        prisma.server.update({
+          where: { id: serverId },
+          data: { defaultPermissions: ['VIEW_CHANNEL', 'MANAGE_MESSAGES'] },
         }),
       );
       assert.equal((await writeDefaults([], adminId)).status, 200);
@@ -278,7 +296,13 @@ test('channel role permissions against PostgreSQL', async (t) => {
       );
       const voiceBody = await voiceList.json();
       assert.equal(voiceBody.channelType, 'VOICE');
-      assert.deepEqual(voiceBody.availablePermissions, ['VIEW_CHANNEL', 'CONNECT_VOICE']);
+      assert.deepEqual(voiceBody.availablePermissions, [
+        'VIEW_CHANNEL',
+        'CONNECT_VOICE',
+        'SEND_MESSAGES',
+        'MENTION_ROLES',
+        'MENTION_EVERYONE',
+      ]);
       assert.ok(voiceBody.data.every((row: { configured: boolean }) => !row.configured));
       await assertProblemDetails(await list(userId), { status: 403 });
       await assertProblemDetails(

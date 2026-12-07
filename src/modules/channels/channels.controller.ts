@@ -5,9 +5,12 @@ import { readJson, sendJson } from '../../http/json.js';
 import type { ChannelsService } from './channels.service.js';
 import { parseCheckMembership } from './dtos/check-membership.dto.js';
 import { parseChannelVisibility } from './dtos/channel-visibility.dto.js';
+import { parseUserVisibleChannels } from './dtos/user-visible-channels.dto.js';
 import { parseChannelRolePermissions } from './dtos/channel-role-permissions.dto.js';
 import { parseCreateChannel } from './dtos/create-channel.dto.js';
 import { parseUpdateChannel } from './dtos/update-channel.dto.js';
+import { parseCreateThread } from './dtos/thread.dto.js';
+import { parseUpdateThread } from './dtos/update-thread.dto.js';
 import { parseBatchChannelPermissions } from './dtos/batch-channel-permissions.dto.js';
 
 export class ChannelsController {
@@ -103,6 +106,18 @@ export class ChannelsController {
     sendJson(res, 200, result);
   }
 
+  async userVisibleChannels(
+    req: IncomingMessage,
+    res: ServerResponse,
+    userId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'POST') throw new MethodNotAllowedError(['POST']);
+    const input = parseUserVisibleChannels(userId, await readJson(req));
+    const result = await this.service.userVisibleChannels(input);
+    res.setHeader('Cache-Control', 'private, no-store');
+    sendJson(res, 200, result);
+  }
+
   async list(
     req: IncomingMessage,
     res: ServerResponse,
@@ -177,5 +192,96 @@ export class ChannelsController {
     const input = parseCreateChannel(await readJson(req));
     const channel = await this.service.create(serverId, userId, input);
     sendJson(res, 201, channel);
+  }
+
+  async listThreads(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+    parentChannelId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'GET') throw new MethodNotAllowedError(['GET', 'POST']);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    if (!isUuid(parentChannelId)) throw new BadRequestError('channelId must be a UUID');
+    const query = new URL(req.url ?? '/', 'http://localhost').searchParams;
+    if ([...query.keys()].some((key) => key !== 'includeArchived'))
+      throw new BadRequestError('query contains unknown fields');
+    const includeArchived = query.get('includeArchived');
+    if (includeArchived !== null && includeArchived !== 'true' && includeArchived !== 'false')
+      throw new BadRequestError('includeArchived must be true or false');
+    res.setHeader('Cache-Control', 'private, no-store');
+    sendJson(
+      res,
+      200,
+      await this.service.listThreads(
+        serverId,
+        parentChannelId,
+        getUserId(req.headers),
+        includeArchived === 'true',
+      ),
+    );
+  }
+
+  async createThread(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+    parentChannelId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'POST') throw new MethodNotAllowedError(['GET', 'POST']);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    if (!isUuid(parentChannelId)) throw new BadRequestError('channelId must be a UUID');
+    const input = parseCreateThread(await readJson(req));
+    const thread = await this.service.createThread(
+      serverId,
+      parentChannelId,
+      getUserId(req.headers),
+      input,
+    );
+    sendJson(res, 201, thread);
+  }
+
+  async getThread(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+    threadId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'GET') throw new MethodNotAllowedError(['GET', 'PATCH', 'DELETE']);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    if (!isUuid(threadId)) throw new BadRequestError('threadId must be a UUID');
+    res.setHeader('Cache-Control', 'private, no-store');
+    sendJson(res, 200, await this.service.getThread(serverId, threadId, getUserId(req.headers)));
+  }
+
+  async updateThread(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+    threadId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'PATCH') throw new MethodNotAllowedError(['GET', 'PATCH', 'DELETE']);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    if (!isUuid(threadId)) throw new BadRequestError('threadId must be a UUID');
+    const input = parseUpdateThread(await readJson(req));
+    sendJson(
+      res,
+      200,
+      await this.service.updateThread(serverId, threadId, getUserId(req.headers), input),
+    );
+  }
+
+  async deleteThread(
+    req: IncomingMessage,
+    res: ServerResponse,
+    serverId: string | undefined,
+    threadId: string | undefined,
+  ): Promise<void> {
+    if (req.method !== 'DELETE') throw new MethodNotAllowedError(['GET', 'PATCH', 'DELETE']);
+    if (!isUuid(serverId)) throw new BadRequestError('serverId must be a UUID');
+    if (!isUuid(threadId)) throw new BadRequestError('threadId must be a UUID');
+    await this.service.deleteThread(serverId, threadId, getUserId(req.headers));
+    res.writeHead(204);
+    res.end();
   }
 }

@@ -9,6 +9,7 @@ import { withHttpHandling } from './http/request-handler.js';
 import { prisma } from './infra/database/prisma.js';
 import { loggerFor } from './logging/logger.js';
 import { createBansController, type BansDependencies } from './modules/bans/index.js';
+import { createAuditLogController } from './modules/audit-log/index.js';
 import { createChannelsController } from './modules/channels/index.js';
 import { createCategoriesController } from './modules/categories/index.js';
 import {
@@ -27,6 +28,10 @@ import { PlatformMetricsController } from './modules/metrics/platform-metrics.co
 import { PlatformMetricsService } from './modules/metrics/platform-metrics.service.js';
 import { createReportsController, type ReportsDependencies } from './modules/reports/index.js';
 import { createRolesController } from './modules/roles/index.js';
+import { createWordFilterController } from './modules/word-filter/index.js';
+import { createEmojisController, type EmojisDependencies } from './modules/emojis/index.js';
+import { createMemberTimeoutsController } from './modules/timeouts/index.js';
+import { createBoostsController, type BoostsDependencies } from './modules/boosts/index.js';
 import { config } from './config/index.js';
 import { issueSubscription, type RevocationCheck } from './realtime/protocol.js';
 
@@ -39,6 +44,8 @@ export const createApp = (
   realtimeDependencies: { secret?: string; isRevoked?: RevocationCheck } = {},
   staffDependencies: { secret?: string; isSessionRevoked?: SessionRevocationCheck } = {},
   reportDependencies: ReportsDependencies = {},
+  emojiDependencies: EmojisDependencies = {},
+  boostDependencies: BoostsDependencies = {},
 ): http.Server => {
   const channelsController = createChannelsController(db);
   const categoriesController = createCategoriesController(db);
@@ -46,6 +53,7 @@ export const createApp = (
   const serversController = createServersController(db);
   const ownershipController = createOwnershipController(db);
   const membershipsController = createMembershipsController(db);
+  const memberTimeoutsController = createMemberTimeoutsController(db);
   const metricsController = new MetricsController(new MetricsService(db));
   const memberGrowthController = new MemberGrowthController(new MemberGrowthService(db));
   const platformMetricsController = new PlatformMetricsController(
@@ -57,7 +65,15 @@ export const createApp = (
   );
   const rolesController = createRolesController(db);
   const bansController = createBansController(db, banDependencies);
+  const auditLogController = createAuditLogController(
+    db,
+    staffDependencies.secret ?? config.jwtSecret,
+    staffDependencies.isSessionRevoked ?? (async () => false),
+  );
   const reportsController = createReportsController(db, reportDependencies);
+  const wordFilterController = createWordFilterController(db);
+  const emojisController = createEmojisController(db, emojiDependencies);
+  const boostsController = createBoostsController(db, boostDependencies);
   const staffController = createStaffController(
     db,
     createStaffAuthenticator(
@@ -236,9 +252,23 @@ export const createApp = (
         return;
       }
 
+      // Qué canales de una lista ve un usuario (notifications: no leídos sin canales privados).
+      const userVisibleChannelsRoute = /^\/internal\/users\/([^/]+)\/visible-channels\/?$/.exec(
+        pathname,
+      );
+      if (userVisibleChannelsRoute) {
+        await channelsController.userVisibleChannels(req, res, userVisibleChannelsRoute[1]);
+        return;
+      }
+
       const membershipRoute = /^\/internal\/channels\/([^/]+)\/membership\/?$/.exec(pathname);
       if (membershipRoute) {
         await channelsController.checkMembership(req, res, membershipRoute[1]);
+        return;
+      }
+
+      if (/^\/internal\/emojis\/?$/.test(pathname)) {
+        await emojisController.usable(req, res);
         return;
       }
 
@@ -250,6 +280,21 @@ export const createApp = (
 
       if (/^\/staff\/metrics\/?$/.test(pathname)) {
         await platformMetricsController.get(req, res);
+        return;
+      }
+
+      const staffUserDossierRoute = /^\/staff\/users\/([^/]+)\/dossier\/?$/.exec(pathname);
+      if (staffUserDossierRoute) {
+        await staffController.userDossier(req, res, staffUserDossierRoute[1]);
+        return;
+      }
+
+      const staffServerDossierRoute =
+        /^\/staff\/servers\/([^/]+)\/(dossier|activity-metrics)\/?$/.exec(pathname);
+      if (staffServerDossierRoute) {
+        const [, serverId, action] = staffServerDossierRoute;
+        if (action === 'dossier') await staffController.serverDossier(req, res, serverId);
+        else await staffController.serverActivity(req, res, serverId);
         return;
       }
 
@@ -279,6 +324,18 @@ export const createApp = (
         return;
       }
 
+      // Antes que serverDetailRoute: "emojis" no es un serverId.
+      if (/^\/servers\/emojis\/?$/.test(pathname)) {
+        await emojisController.resolve(req, res);
+        return;
+      }
+
+      // Antes que serverDetailRoute: "templates" no es un serverId.
+      if (/^\/servers\/templates\/?$/.test(pathname)) {
+        serversController.listTemplates(req, res);
+        return;
+      }
+
       if (/^\/servers\/me\/?$/.test(pathname)) {
         await serversController.listCurrentUser(req, res);
         return;
@@ -296,6 +353,26 @@ export const createApp = (
         return;
       }
 
+      // Antes que memberTimeoutRoute: "me" no es un membershipId.
+      const myTimeoutRoute = /^\/servers\/([^/]+)\/members\/me\/timeout\/?$/.exec(pathname);
+      if (myTimeoutRoute) {
+        await memberTimeoutsController.mine(req, res, myTimeoutRoute[1]);
+        return;
+      }
+
+      const memberTimeoutRoute = /^\/servers\/([^/]+)\/members\/([^/]+)\/timeout\/?$/.exec(
+        pathname,
+      );
+      if (memberTimeoutRoute) {
+        await memberTimeoutsController.handle(
+          req,
+          res,
+          memberTimeoutRoute[1],
+          memberTimeoutRoute[2],
+        );
+        return;
+      }
+
       const serverMembersRoute = /^\/servers\/([^/]+)\/members\/?$/.exec(pathname);
       const kickMemberRoute = /^\/servers\/([^/]+)\/members\/([^/]+)\/?$/.exec(pathname);
       if (kickMemberRoute) {
@@ -304,6 +381,20 @@ export const createApp = (
       }
       if (serverMembersRoute) {
         await membershipsController.list(req, res, serverMembersRoute[1]);
+        return;
+      }
+
+      const auditLogRoute = /^\/servers\/([^/]+)\/audit-log\/?$/.exec(pathname);
+      if (auditLogRoute) {
+        await auditLogController.list(req, res, auditLogRoute[1]);
+        return;
+      }
+
+      const auditParticipantsRoute = /^\/servers\/([^/]+)\/audit-log\/participants\/?$/.exec(
+        pathname,
+      );
+      if (auditParticipantsRoute) {
+        await auditLogController.participants(req, res, auditParticipantsRoute[1]);
         return;
       }
 
@@ -317,6 +408,36 @@ export const createApp = (
       if (serverBansRoute) {
         if (req.method === 'GET') await bansController.list(req, res, serverBansRoute[1]);
         else await bansController.create(req, res, serverBansRoute[1]);
+        return;
+      }
+
+      const serverWordFilterRoute = /^\/servers\/([^/]+)\/word-filter\/?$/.exec(pathname);
+      if (serverWordFilterRoute) {
+        await wordFilterController.handle(req, res, serverWordFilterRoute[1]);
+        return;
+      }
+
+      const serverBoostRoute = /^\/servers\/([^/]+)\/boosts\/([^/]+)\/?$/.exec(pathname);
+      if (serverBoostRoute) {
+        await boostsController.item(req, res, serverBoostRoute[1], serverBoostRoute[2]);
+        return;
+      }
+
+      const serverBoostsRoute = /^\/servers\/([^/]+)\/boosts\/?$/.exec(pathname);
+      if (serverBoostsRoute) {
+        await boostsController.collection(req, res, serverBoostsRoute[1]);
+        return;
+      }
+
+      const serverEmojiRoute = /^\/servers\/([^/]+)\/emojis\/([^/]+)\/?$/.exec(pathname);
+      if (serverEmojiRoute) {
+        await emojisController.item(req, res, serverEmojiRoute[1], serverEmojiRoute[2]);
+        return;
+      }
+
+      const serverEmojisRoute = /^\/servers\/([^/]+)\/emojis\/?$/.exec(pathname);
+      if (serverEmojisRoute) {
+        await emojisController.collection(req, res, serverEmojisRoute[1]);
         return;
       }
 
@@ -389,6 +510,24 @@ export const createApp = (
         else await categoriesController.create(req, res, categoryRoute[1]);
         return;
       }
+      const threadsRoute = /^\/servers\/([^/]+)\/channels\/([^/]+)\/threads\/?$/.exec(pathname);
+      if (threadsRoute) {
+        if (req.method === 'GET')
+          await channelsController.listThreads(req, res, threadsRoute[1], threadsRoute[2]);
+        else await channelsController.createThread(req, res, threadsRoute[1], threadsRoute[2]);
+        return;
+      }
+
+      const threadRoute = /^\/servers\/([^/]+)\/threads\/([^/]+)\/?$/.exec(pathname);
+      if (threadRoute) {
+        if (req.method === 'GET')
+          await channelsController.getThread(req, res, threadRoute[1], threadRoute[2]);
+        else if (req.method === 'PATCH')
+          await channelsController.updateThread(req, res, threadRoute[1], threadRoute[2]);
+        else await channelsController.deleteThread(req, res, threadRoute[1], threadRoute[2]);
+        return;
+      }
+
       const channelDetailRoute = /^\/servers\/([^/]+)\/channels\/([^/]+)\/?$/.exec(pathname);
       if (channelDetailRoute) {
         if (req.method === 'DELETE') {

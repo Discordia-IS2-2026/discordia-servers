@@ -165,12 +165,14 @@ test('server suspension blocks every member operation and reactivation restores 
         serverId: serverA.id,
         channelType: 'TEXT',
         permissions: [],
+        blockedWords: [],
       });
       assert.deepEqual(await ok(await membershipCheck(channelA.id, ownerId)), {
         allowed: false,
         serverId: serverA.id,
         channelType: 'TEXT',
         permissions: [],
+        blockedWords: [],
       });
       await assertProblemDetails(await realtime(serverA.id), {
         status: 403,
@@ -201,6 +203,9 @@ test('server suspension blocks every member operation and reactivation restores 
       serverId: serverB.id,
       channelType: 'TEXT',
       permissions: [...ALL_PERMISSIONS],
+      blockedWords: [],
+      serverName: 'Ajeno',
+      channelName: channelB.name,
     });
     assert.equal((await realtime(serverB.id)).status, 200);
   });
@@ -231,6 +236,9 @@ test('server suspension blocks every member operation and reactivation restores 
       serverId: serverA.id,
       channelType: 'TEXT',
       permissions: ['CONNECT_VOICE', 'MENTION_ROLES', 'SEND_MESSAGES', 'VIEW_CHANNEL'],
+      blockedWords: [],
+      serverName: 'Investigado',
+      channelName: channelA.name,
     });
     assert.equal((await realtime(serverA.id)).status, 200);
     const { data } = await ok(await call('GET', '/servers/me', memberId));

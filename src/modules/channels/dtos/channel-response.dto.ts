@@ -4,7 +4,7 @@ export interface ChannelResponseDto {
   id: string;
   serverId: string;
   name: string;
-  type: 'TEXT' | 'VOICE';
+  type: 'TEXT' | 'VOICE' | 'THREAD';
   topic: string | null;
   categoryId: string | null;
   position: number;

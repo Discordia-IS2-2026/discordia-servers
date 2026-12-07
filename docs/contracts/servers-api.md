@@ -56,24 +56,82 @@ media: tiene que empezar con `MEDIA_PUBLIC_BASE_URL` seguido de `/` (la base de
 las URLs públicas de `discordia-media`, su `STORAGE_PUBLIC_BASE_URL`). La
 comparación se hace con la URL normalizada, así que `..`, otro host u otro
 puerto no la evaden. Cualquier otra URL → **400**
-`iconUrl must be a URL from the Discordia media service (<base>/...)`. Este
-servicio solo persiste la referencia; formato MIME y tamaño los valida
-`discordia-media` en el presigned upload.
+`iconUrl must be a URL from the Discordia media service (<base>/...)`.
+
+Además, la key tiene que ser del purpose del ícono, tal como la arma media:
+`<base>/server_icon/<uuid4>.<jpeg|png|webp>`. Media solo firma ese purpose para JPEG,
+PNG o WebP de hasta 5 MB, así que la key garantiza el tipo y el tamaño en el servidor,
+sin depender del cliente. Un archivo de otro purpose (`attachment`, `avatar`, `emoji`
+o `server_banner`) → **400**
+`iconUrl tiene que ser una imagen subida a media con el propósito "server_icon" (JPEG, PNG o WebP de hasta 5 MB): <base>/server_icon/<id>.<jpeg|png|webp>`.
+
+`template` es opcional y elige la estructura inicial de categorías y canales.
+Valores: `custom` (por defecto), `gaming`, `friends`, `study`, `school`.
+Cualquier otro valor (incluido `null`) → **400**
+`template must be one of: custom, gaming, friends, study, school`.
 
 Comportamiento:
 
 - crea el servidor;
 - agrega al creador como miembro;
 - lo asigna como owner;
-- crea los canales por defecto acordados con el responsable de canales.
+- crea las categorías y canales de la plantilla elegida;
 - persiste `server.created` y `membership.added` en la outbox.
 
 La operación completa, incluida la outbox, es atómica.
 
-Los canales iniciales, ambos sin categoría, son:
+Con `custom` (o sin `template`) los canales iniciales, ambos sin categoría, son:
 
 - `general`, de tipo `TEXT`, en la posición 0;
 - `general-voice`, de tipo `VOICE`, en la posición 1.
+
+Las demás plantillas no crean canales sueltos: crean categorías (posiciones
+0..n en el servidor) y dentro de cada una sus canales (posiciones 0..n dentro de
+la categoría), igual que la creación manual. El catálogo está en
+`src/modules/servers/servers.templates.ts`:
+
+| `template` | Categoría → canales                                                                                                                                                                   |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gaming`   | Información → `bienvenida-y-reglas`, `anuncios` · Canales de texto → `general`, `clips-y-destacados` · Canales de voz → Sala de espera, Partida                                       |
+| `friends`  | Canales de texto → `general`, `juegos`, `música` · Canales de voz → Sala de estar, Streaming                                                                                          |
+| `study`    | Información → `bienvenida-y-reglas`, `notas-y-recursos` · Canales de texto → `general`, `ayuda-con-tareas`, `lluvia-de-ideas` · Canales de voz → Sala de estudio 1, Sala de estudio 2 |
+| `school`   | Información → `bienvenida-y-reglas`, `anuncios`, `recursos` · Canales de texto → `general`, `eventos`, `fuera-de-tema` · Canales de voz → Salón, Sala de reuniones                    |
+
+Las categorías y canales de la plantilla no generan eventos propios (como los
+dos canales por defecto de siempre): la outbox recibe solo `server.created` y
+`membership.added`.
+
+### `GET /servers/templates`
+
+Devuelve el catálogo de plantillas, en el orden en que se muestran (`custom`
+primero). Es fijo: no lee la base ni depende del usuario, pero exige identidad
+como el resto de `/servers` (sin `X-User-Id` → **401**; otro método → **405**).
+
+```json
+{
+  "data": [
+    {
+      "id": "study",
+      "title": "Grupo de estudio",
+      "emoji": "🍎",
+      "description": "Reglas y recursos, canales para tareas e ideas y dos salas de estudio.",
+      "uncategorized": [],
+      "categories": [
+        {
+          "name": "Información",
+          "channels": [
+            { "name": "bienvenida-y-reglas", "type": "TEXT" },
+            { "name": "notas-y-recursos", "type": "TEXT" }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+Es la misma fuente que usa `POST /servers`: lo que devuelve este endpoint es
+exactamente lo que se crea.
 
 Responde **201** con un DTO independiente de Prisma:
 
@@ -151,16 +209,20 @@ un campo:
   quitar los espacios externos).
 - `iconUrl` / `bannerUrl`: misma validación que el `iconUrl` del crear (URL
   bajo `MEDIA_PUBLIC_BASE_URL`, se guarda sin espacios externos) o `null` para
-  quitar la imagen.
+  quitar la imagen. Cada una con su propio purpose: `iconUrl` →
+  `<base>/server_icon/<uuid4>.<jpeg|png|webp>`, `bannerUrl` →
+  `<base>/server_banner/<uuid4>.<jpeg|png|webp>`.
   Los clientes obtienen la URL en `discordia-media` (`POST /media/presign` con
   `purpose` `server_icon` o `server_banner`, que validan formato JPEG/PNG/WebP y
-  tamaño de hasta 5 MB); este servicio solo persiste la URL.
+  tamaño de hasta 5 MB). Servers exige ese purpose en la key, así que un PDF o un
+  MP4 subido como `attachment` (o el banner como ícono) da 400 y no se guarda.
 - Un campo ausente no se toca. Campos desconocidos o cuerpo vacío → **400**.
 - Si algún campo es inválido no se guarda nada.
-- El banner personalizado es, según la consigna, un beneficio del nivel 2 de
-  boost. Mientras no exista monetización está habilitado para todo servidor;
-  el único punto de chequeo es `canUseServerBanner` en
-  `src/modules/servers/server-banner.ts`.
+- El banner personalizado es un beneficio del nivel 2 de boost (15 boosts
+  activos, ver [Boosts](#boosts-de-un-servidor)). Sin ese nivel, poner un banner
+  nuevo responde **403** con `code: CUSTOM_BANNER_LOCKED`; quitarlo (`null`) o
+  repetir el actual se permite. El único punto de chequeo es `canUseServerBanner`
+  en `src/modules/servers/server-banner.ts`.
 
 Permiso: el owner o un miembro con un rol que tenga `ADMINISTRATOR` (la misma
 regla que la administración de canales, `requireServerAdministration`). Los
@@ -187,22 +249,23 @@ iguales a los actuales responde **200** sin escribir, sin evento y sin cambiar
 
 Errores (Problem Details):
 
-| Status | Cuándo                                                 | `detail`                                                                                      |
-| ------ | ------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| 400    | `serverId` no es UUID                                  | `serverId must be a UUID`                                                                     |
-| 400    | JSON inválido                                          | `invalid JSON body`                                                                           |
-| 400    | cuerpo que no es objeto                                | `body must be a JSON object`                                                                  |
-| 400    | cuerpo vacío o campos desconocidos                     | `body must contain name, iconUrl or bannerUrl and no unknown fields`                          |
-| 400    | nombre vacío o de más de 100                           | `name must contain between 1 and 100 characters`                                              |
-| 400    | imagen inválida                                        | `iconUrl must be a non-empty string or null` / `bannerUrl must be a non-empty string or null` |
-| 400    | imagen fuera del almacenamiento de media               | `iconUrl must be a URL from the Discordia media service (<base>/...)` (ídem `bannerUrl`)      |
-| 401    | sin identidad                                          | —                                                                                             |
-| 403    | no es owner ni `ADMINISTRATOR`, incluido un no miembro | `only the server owner or an administrator can edit the server`                               |
-| 403    | servidor suspendido (después del chequeo de permiso)   | `server is suspended`                                                                         |
-| 404    | servidor inexistente                                   | `server not found`                                                                            |
-| 405    | otro método (`Allow: PATCH, DELETE`)                   | —                                                                                             |
-| 413    | cuerpo mayor a 16 KiB                                  | —                                                                                             |
-| 415    | `Content-Type` distinto de `application/json`          | —                                                                                             |
+| Status | Cuándo                                                 | `detail`                                                                                                                    |
+| ------ | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `serverId` no es UUID                                  | `serverId must be a UUID`                                                                                                   |
+| 400    | JSON inválido                                          | `invalid JSON body`                                                                                                         |
+| 400    | cuerpo que no es objeto                                | `body must be a JSON object`                                                                                                |
+| 400    | cuerpo vacío o campos desconocidos                     | `body must contain name, iconUrl or bannerUrl and no unknown fields`                                                        |
+| 400    | nombre vacío o de más de 100                           | `name must contain between 1 and 100 characters`                                                                            |
+| 400    | imagen inválida                                        | `iconUrl must be a non-empty string or null` / `bannerUrl must be a non-empty string or null`                               |
+| 400    | imagen fuera del almacenamiento de media               | `iconUrl must be a URL from the Discordia media service (<base>/...)` (ídem `bannerUrl`)                                    |
+| 400    | imagen de media de otro purpose                        | `iconUrl tiene que ser una imagen subida a media con el propósito "server_icon" (…)` (ídem `bannerUrl` con `server_banner`) |
+| 401    | sin identidad                                          | —                                                                                                                           |
+| 403    | no es owner ni `ADMINISTRATOR`, incluido un no miembro | `only the server owner or an administrator can edit the server`                                                             |
+| 403    | servidor suspendido (después del chequeo de permiso)   | `server is suspended`                                                                                                       |
+| 404    | servidor inexistente                                   | `server not found`                                                                                                          |
+| 405    | otro método (`Allow: PATCH, DELETE`)                   | —                                                                                                                           |
+| 413    | cuerpo mayor a 16 KiB                                  | —                                                                                                                           |
+| 415    | `Content-Type` distinto de `application/json`          | —                                                                                                                           |
 
 ## Modelo `Server`
 
@@ -456,7 +519,8 @@ El abandono efectivo se ejecuta en una transacción PostgreSQL `Serializable`
 con retries. La misma transacción elimina exclusivamente la Membership actual,
 cancela con `resolvedAt` cualquier transferencia `PENDING` de ese usuario
 como destinatario en ese servidor y agrega un único `membership.revoked` a
-la outbox. No cambia `Server.ownerId`, el servidor, sus canales ni otras
+la outbox, más un `ownership.transfer.cancelled` (`reason: "RECIPIENT_LEFT"`)
+por cada transferencia cancelada. No cambia `Server.ownerId`, el servidor, sus canales ni otras
 membresías. Un fallo de outbox revierte todos esos cambios.
 
 Después del commit, los endpoints de canales y el check interno consultan la
@@ -494,7 +558,8 @@ En una única transacción Serializable se revalidan autoridad, jerarquía y
 ownership vigentes, se elimina la Membership (las asignaciones MembershipRole
 se eliminan por FK cascade), se cancelan las transferencias PENDING cuyo
 destinatario era ese miembro y se inserta un `membership.revoked`,
-`reason: "KICKED"`, en la outbox. Si algo falla no se confirma ningún cambio.
+`reason: "KICKED"`, en la outbox, más un `ownership.transfer.cancelled`
+(`reason: "RECIPIENT_KICKED"`) por cada transferencia cancelada. Si algo falla no se confirma ningún cambio.
 Los retries del helper no duplican eventos. La carrera con abandono o con
 otro Kick produce una sola remoción; repetir sobre una membresía ausente
 responde `404` sin efectos adicionales.
@@ -514,6 +579,98 @@ instancias. Es eventual: una interrupción del broker demora ese cierre.
 El consumidor actual desconecta todas las sesiones de canales del usuario,
 no solamente las del servidor afectado; Kick no cambia esa limitación ni
 introduce infraestructura nueva. Los clientes revalidan al recuperar foco.
+
+---
+
+### Aislar temporalmente a un miembro (timeout)
+
+```http
+PUT    /servers/{serverId}/members/{membershipId}/timeout
+DELETE /servers/{serverId}/members/{membershipId}/timeout
+```
+
+En la interfaz se llama "Aislar temporalmente". Mientras dura, el miembro no
+puede enviar mensajes ni hablar por voz, pero sigue en el servidor: ve los
+canales y puede entrar a voz como oyente.
+
+**Autoridad.** Es la misma que kick: owner o miembro con un rol `ADMINISTRATOR`
+(se reutiliza `RoleBanPermissionChecker`), y solo sobre alguien cuyo rol más
+alto sea estrictamente inferior. Nadie puede aislarse a sí mismo (`400`), aislar
+al owner (`409 OWNER_CANNOT_BE_TIMED_OUT`) ni aislar a un miembro con
+`ADMINISTRATOR` (`409 ADMINISTRATOR_CANNOT_BE_TIMED_OUT`). Un servidor
+suspendido responde `403` con `detail: "server is suspended"` (como el resto del módulo).
+
+**Aislar.** Body:
+
+```json
+{ "durationSeconds": 600, "reason": "flood" }
+```
+
+- `durationSeconds` tiene que ser uno de `60, 300, 600, 3600, 86400, 604800`;
+  cualquier otro valor devuelve `400`.
+- `reason` es opcional, se recorta y admite hasta 512 caracteres.
+
+Respuesta `200`:
+
+```json
+{ "userId": "uuid", "until": "2026-11-14T12:10:00.000Z" }
+```
+
+- `until = ahora + durationSeconds`, calculado con el reloj de Servers.
+- Volver a aislar reemplaza `until` (upsert): hay una sola fila por
+  (servidor, usuario) en `MemberTimeout`.
+- El aislamiento va por `userId` y no se borra con la Membership: irse y volver
+  por invitación no lo levanta.
+
+**Levantar.** Sin body. Responde `204` aunque el miembro no estuviera aislado o
+el aislamiento ya hubiera vencido. Es idempotente porque lo que se pide es un
+estado final, y un `404` sería un falso error si vence justo mientras el
+moderador confirma. Una Membership inexistente sí da `404`, igual que en kick.
+
+**Consultar el propio aislamiento.**
+
+```http
+GET /servers/{serverId}/members/me/timeout
+```
+
+Responde `200 { "timedOutUntil": "2026-11-14T12:10:00.000Z" | null }` con
+`Cache-Control: private, no-store`. Es para que el aislado muestre "Aislado hasta …"
+sin paginar la lista de miembros ni deducirlo de la falta de `SEND_MESSAGES`, que
+también ocurre en canales de solo lectura.
+
+- La regla de acceso es la misma que la de la lista de miembros: solo miembros
+  (`403` si no), `404` si el servidor no existe y `403` con
+  `detail: "server is suspended"` si está suspendido.
+- El owner siempre recibe `null`.
+
+**Errores.** Usan Problem Details: `400`, `403`, `404`, `409`, `405` (con
+`Allow: PUT, DELETE`) y `415`. El único `401` posible es el compartido por falta
+de `X-User-Id`, que el Gateway siempre inyecta.
+
+**Efecto.** Un aislamiento está vigente mientras `ahora < until`; una fila
+vencida equivale a "no aislado" y no hace falta ningún job (CA2). Mientras está
+vigente:
+
+- el endpoint interno de membresía y `GET /servers/{serverId}/channels` quitan
+  `SEND_MESSAGES`, `MENTION_ROLES`, `MENTION_EVERYONE` y `PIN_MESSAGES`;
+- `VIEW_CHANNEL` y `CONNECT_VOICE` se conservan;
+- `MANAGE_MESSAGES` también: el aislamiento limita escribir y hablar, no moderar.
+  Un moderador aislado puede seguir eliminando mensajes;
+- el endpoint interno agrega `timedOutUntil`;
+- `GET /servers/{serverId}/members` informa `timedOutUntil` (o `null`) en cada
+  miembro.
+
+El owner nunca figura aislado. Si alguien recibe `ADMINISTRATOR` después de que
+lo aislaran, el aislamiento sigue aplicando y se le puede levantar.
+
+**Eventos.** Se escriben en la misma transacción Serializable que el cambio:
+
+- `member.timeout.updated` sale inmediato al aislar o reemplazar, y al levantar
+  uno vigente con `until: null`.
+- `member.timeout.expired` es diferido: se escribe en la outbox con
+  `nextRetryAt = until` y el relay lo publica cuando vence.
+
+Ambos son solo avisos: los consumidores vuelven a consultar los permisos.
 
 ---
 
@@ -550,7 +707,8 @@ En una única transacción `Serializable` con retries:
 
 - crea el `ServerBan` (`@@unique([serverId, userId])`);
 - cancela con `resolvedAt` la transferencia de ownership `PENDING` hacia el
-  usuario, si existe;
+  usuario, si existe, y persiste un `ownership.transfer.cancelled`
+  (`reason: "RECIPIENT_BANNED"`) por cada una, aunque no fuera miembro;
 - elimina su Membership, si existe;
 - persiste `membership.revoked` con `reason: "BANNED"` solo si se eliminó una
   Membership. Banear a un no miembro impide que se una, sin generar eventos.
@@ -589,6 +747,62 @@ UUID inválidos usan **400**, identidad ausente **401** y otros métodos **405**
 
 ---
 
+### Registro de auditoría de moderación
+
+```http
+GET /servers/{serverId}/audit-log?limit=50&cursor=<opaque>
+GET /servers/{serverId}/audit-log/participants
+Authorization: Bearer <access-token>
+```
+
+Ambas consultas verifican el access JWT y su revocación en Servers, incluso al
+acceder directamente al servicio. `X-User-Id` y `X-User-Role` no autorizan estas
+rutas. El propietario o un miembro con un rol `ADMINISTRATOR` del mismo servidor
+puede consultar el registro. Ser staff de plataforma o administrador de otro
+servidor no concede acceso. Los permisos se comprueban en cada petición, incluida
+la paginación y la consulta de participantes. Un servidor suspendido rechaza estas
+consultas; el staff puede investigarlo mediante su expediente.
+
+El historial devuelve `{ data, nextCursor }`. Cada acción contiene `id`, `action`,
+`actorId`, `userId`, `occurredAt`, `reason` y `until`. `actorId` puede ser `null`
+cuando no se conserva el responsable. Incluye estas medidas:
+
+| `action`          | Medida registrada                   |
+| ----------------- | ----------------------------------- |
+| `SERVER_BANNED`   | Baneo                               |
+| `SERVER_UNBANNED` | Levantamiento de baneo              |
+| `SERVER_KICKED`   | Expulsión                           |
+| `TIMEOUT_APPLIED` | Aislamiento temporal                |
+| `TIMEOUT_REMOVED` | Levantamiento manual de aislamiento |
+
+Reutiliza el historial de medidas de los expedientes y conserva acciones sobre
+antiguos miembros. Las renovaciones de sesión y salidas voluntarias no forman
+parte de este registro. No requiere otra migración.
+
+Los filtros son combinables y se aplican antes de paginar:
+
+| Parámetro | Valores                                                               |
+| --------- | --------------------------------------------------------------------- |
+| `action`  | Una de las acciones de la tabla anterior                              |
+| `actorId` | UUID del responsable, o `none` para acciones sin responsable          |
+| `userId`  | UUID del usuario afectado                                             |
+| `order`   | `desc` (recientes primero, predeterminado) o `asc` (antiguos primero) |
+| `limit`   | De 1 a 100; predeterminado 50                                         |
+| `cursor`  | Cursor opaco devuelto en `nextCursor`                                 |
+
+El orden se mantiene estable por fecha e ID. Al cambiar filtros u orden se inicia
+la consulta sin cursor. `nextCursor: null` indica que no quedan más acciones.
+
+`/participants` devuelve `{ actorIds, userIds }`, con los IDs únicos de todo el
+historial del servidor, incluidos antiguos miembros y responsables no registrados
+(`null`). No acepta parámetros de consulta. Ambos endpoints responden con
+`Cache-Control: private, no-store`.
+
+Errores: **400** para UUID, filtros o cursores inválidos, campos desconocidos o
+parámetros duplicados; **401** para token ausente, inválido, vencido o revocado;
+**403** para falta de permisos o servidor suspendido; **404** para servidor
+inexistente; **405** para métodos distintos de GET.
+
 ### Reportes de un servidor
 
 ```http
@@ -624,8 +838,11 @@ Un reporte de mensaje lo busca en discordia-messaging
 `INTERNAL_SERVICE_TOKEN` está definido; URL en `MESSAGING_SERVICE_URL`). Si no
 existe, está borrado, es de otro servidor o de un canal que quien reporta no
 puede ver, responde **404** sin distinguir los casos. Si messaging no responde,
-**503**. Guarda una copia del texto (`messageContent`): el moderador ve lo que se
-reportó aunque después se edite o se borre.
+**503**. Guarda una copia del texto (`messageContent`) y de los adjuntos
+(`messageAttachments`: imágenes, videos, archivos y GIFs, con la forma del
+contrato de messaging): el moderador ve lo que se reportó aunque después se edite
+o se borre. Un adjunto mal formado se descarta; si messaging no manda
+`attachments`, queda `[]`.
 
 **CA 2:** a lo sumo un reporte `PENDING` por miembro y contenido (índice único
 parcial `ServerReport_one_pending_per_reporter_target`). Repetirlo responde
@@ -646,6 +863,14 @@ En la misma transacción `Serializable` crea el `ServerReport` y registra
   "messageId": "uuid",
   "channelId": "uuid",
   "messageContent": "texto al momento de reportar",
+  "messageAttachments": [
+    {
+      "url": "https://.../attachment/uuid.png",
+      "name": "foto.png",
+      "contentType": "image/png",
+      "sizeBytes": 2048
+    }
+  ],
   "reason": "Insultos",
   "status": "PENDING",
   "createdAt": "2026-10-31T12:00:00.000Z",
@@ -655,7 +880,10 @@ En la misma transacción `Serializable` crea el `ServerReport` y registra
 ```
 
 `targetUserId` es el usuario reportado o el autor del mensaje. En un reporte de
-usuario `messageId`, `channelId` y `messageContent` son `null`.
+usuario `messageId`, `channelId`, `messageContent` y `messageAttachments` son
+`null`. Los reportes de mensaje creados antes de guardar adjuntos devuelven
+`messageAttachments: []`. Un GIF trae además `kind: "gif"`, `stillUrl`, `gifUrl`,
+`width` y `height` cuando messaging los informa.
 
 #### Listar reportes
 
@@ -679,6 +907,163 @@ reporte cerrado (`resolvedBy`, `resolvedAt`).
 Borrar el servidor borra sus reportes (`onDelete: Cascade`).
 
 ---
+
+### Palabras prohibidas de un servidor
+
+```http
+GET /servers/{serverId}/word-filter
+PUT /servers/{serverId}/word-filter
+Content-Type: application/json
+X-User-Id: <UUID del actor>
+
+{ "words": ["spoiler", "troll"] }
+```
+
+Filtro automático de mensajes: `Server.blockedWords` es la lista de palabras
+prohibidas del servidor. Messaging la recibe en check-membership
+(`blockedWords`, ver [Endpoint interno de membresía](#endpoint-interno-de-membresía))
+y rechaza con `422 blocked_words` los mensajes que contengan alguna.
+
+Los dos métodos responden `200 { serverId, words, canManage: true }` con
+`Cache-Control: private, no-store`. Quién modera lo decide
+`WordFilterPermissionChecker`; la implementación por defecto,
+`RoleWordFilterPermissionChecker`, autoriza al owner (aun sin Membership) y a los
+miembros con un rol que tenga alguno de `WORD_FILTER_MANAGE_PERMISSIONS` (hoy
+solo `ADMINISTRATOR`). Para sumar un permiso de moderación alcanza con agregarlo
+a esa lista. El resto, incluidos los miembros comunes, recibe `403` también en el
+`GET`: la lista no se les revela.
+
+`PUT` reemplaza la lista completa (`[]` apaga el filtro). Reglas del body:
+
+- Solo el campo `words`, un array de strings; no se aceptan campos desconocidos.
+- Cada palabra se guarda sin espacios externos, en minúsculas y en NFC.
+- Una palabra es **un único token de letras o números** (con tildes), de 1 a
+  `MAX_BLOCKED_WORD_LENGTH` (32) caracteres. Sin espacios, guiones ni signos:
+  messaging bloquea por palabra completa y una frase nunca coincidiría.
+- Se deduplica sin distinguir mayúsculas ni tildes ("camión" y "camion" son la
+  misma; queda la primera) conservando el orden de carga.
+- Hasta `MAX_BLOCKED_WORDS` (100) palabras después de deduplicar. La migración
+  agrega el CHECK `Server_blockedWords_max`, que lo exige también ante SQL directo.
+- Si alguna palabra es inválida no se guarda ninguna.
+
+Autorización, lectura y escritura ocurren en la misma transacción serializable.
+Guardar la misma lista responde `200` sin escribir. No se publican eventos ni se
+invalidan sesiones: check-membership lee la lista sin caché, así que el cambio se
+aplica a todo mensaje enviado después del commit (CA2).
+
+Errores Problem Details: UUID/body/palabra inválida o lista demasiado larga
+`400`, identidad ausente `401`, sin autoridad `403`
+(`only the server owner or an administrator can manage the blocked words`),
+servidor suspendido `403` (`server is suspended`), servidor inexistente `404`,
+método incorrecto `405` (`Allow: GET, PUT`), body demasiado grande `413`,
+content-type incorrecto `415`.
+
+### Emojis personalizados de un servidor
+
+```http
+GET    /servers/{serverId}/emojis
+POST   /servers/{serverId}/emojis
+DELETE /servers/{serverId}/emojis/{emojiId}
+GET    /servers/emojis?ids=<uuid>,<uuid>
+GET    /internal/emojis?ids=<uuid>,<uuid>&userId=<uuid>
+Content-Type: application/json
+X-User-Id: <UUID del actor>
+
+{ "name": "party_blob", "objectKey": "emoji/<uuid>.png" }
+```
+
+Tabla `ServerEmoji`. Carga y elimina el owner (aun sin Membership) o un miembro
+con un rol que tenga `MANAGE_EMOJIS` o `ADMINISTRATOR`
+(`EMOJI_MANAGE_PERMISSIONS`, en `RoleEmojiPermissionChecker`). `MANAGE_EMOJIS`
+es un permiso de rol: como `ADMINISTRATOR` y `MANAGE_ROLES`, no se acepta en
+`defaultPermissions` ni en los overrides de canal. El resto recibe `403`
+(`only the server owner or a member with MANAGE_EMOJIS or ADMINISTRATOR can manage emojis`).
+
+**Listar** (`GET`, cualquier miembro y el owner): `200 { serverId, emojis, capacity, canManage }`
+con los activos en orden de carga. `capacity` depende del nivel de boost (50, 100,
+150 o 250, estáticos y animados juntos; ver [Boosts](#boosts-de-un-servidor)); `canManage` le dice a la UI si muestra la gestión.
+Quien no es miembro recibe `403`.
+
+**Cargar** (`POST`) en dos pasos:
+
+1. El cliente pide `POST /media/presign` con `purpose: "emoji"`. Media ya
+   rechaza con `422` un formato que no sea PNG, WebP o GIF o un archivo de más
+   de 5 MB, **antes** de subir nada. Después sube el archivo con el `PUT` firmado.
+2. Manda `{ name, objectKey }` acá. Servers:
+   - exige que `objectKey` tenga la forma `emoji/<uuid>.<png|webp|gif>` (`400`);
+   - autoriza (existencia `404` → permiso `403` → suspensión `403`);
+   - valida el nombre: 2 a 32 letras sin tildes, números o `_` (`400`);
+   - consulta el archivo **real** en media (`GET /media/objects/{key}`): si no
+     existe, no es PNG/WebP/GIF o pesa más de 5 MB → `422 emoji_invalid_file`;
+   - en una transacción Serializable vuelve a autorizar, cuenta los activos
+     (`422 emoji_capacity_reached` si ya hay 50) y mira que no haya otro activo
+     con el mismo nombre sin distinguir mayúsculas (`409 emoji_name_taken`).
+     El índice parcial `ServerEmoji_active_name_per_server` lo garantiza
+     también ante dos cargas simultáneas.
+   - Responde `201` con el emoji. Un GIF queda `animated: true`.
+
+Si la carga se rechaza **después** del permiso, servers borra el archivo del
+storage (`DELETE /media/{key}`), salvo que ya sea la imagen de otro emoji: no
+queda nada persistido (CA2). Sin permiso no se toca el archivo. Si media no
+responde: `503`, y el archivo se conserva para reintentar.
+
+**Eliminar** (`DELETE`): baja lógica (`deletedAt`, `deletedBy`), `204`. Libera
+el lugar y el nombre. La imagen **queda** en el storage: los mensajes y
+reacciones anteriores la siguen mostrando (CA3). Emoji inexistente, de otro
+servidor o ya eliminado → `404`.
+
+**Resolver** (`GET /servers/emojis?ids=`, cualquier usuario autenticado, hasta
+100 ids): `200 { emojis: [{ id, serverId, name, url, animated, available }] }`,
+incluidos los eliminados (`available: false`). Los clientes lo usan para
+dibujar emojis de otros servidores o ya eliminados que aparecen en mensajes y
+reacciones. `Cache-Control: private, max-age=60`.
+
+**Interno** (`GET /internal/emojis?ids=&userId=`, messaging): devuelve solo los
+que ese usuario puede usar ahora: activos, de un servidor no suspendido del que
+es owner o miembro. Messaging lo llama al enviar, editar y reaccionar, solo si
+el contenido trae emojis personalizados.
+
+Formato en mensajes y reacciones (lo valida messaging): `<:nombre:id>` para un
+emoji estático y `<a:nombre:id>` para uno animado.
+
+No se publican eventos: los clientes vuelven a pedir la lista al abrir el
+selector o el panel.
+
+### Boosts de un servidor
+
+Un miembro gasta puntos de su saldo para boostear el servidor. Servers guarda los
+boosts (`ServerBoost`) y calcula el nivel; discordia-billing es dueño del saldo y
+descuenta el precio (`BOOST_PURCHASE`, origen `server.boost` / id del boost).
+
+| Nivel | Boosts activos | Cupo de emojis | Banner personalizado |
+| ----- | -------------- | -------------- | -------------------- |
+| 0     | 0 a 4          | 50             | no                   |
+| 1     | 5              | 100            | no                   |
+| 2     | 15             | 150            | sí                   |
+| 3     | 30             | 250            | sí                   |
+
+- `GET /servers/{serverId}/boosts`: cualquier miembro (y el owner). Devuelve
+  `boostCount`, `level`, `benefits`, `nextLevel` (con `missingBoosts`, `null` en el
+  nivel 3), `levels` y `myBoosts` (los boosts activos del actor).
+- `POST /servers/{serverId}/boosts` (sin body): **201** con el mismo resumen más
+  `boostId` y `levelChanged` (el boost alcanzó un umbral). Un miembro puede poner
+  varios boosts. El precio lo decide billing (`BOOST_PRICE_POINTS`, 100 por defecto);
+  el cliente lo consulta en `GET /billing/me/boost-quote`.
+  - Sin saldo suficiente: **402** `BOOST_INSUFFICIENT_POINTS`, con `pricePoints`,
+    `balance` y `missingPoints` en el Problem Details. No se registra nada.
+  - Billing no responde: **503** `BOOST_CHARGE_UNAVAILABLE`. El boost queda
+    `PENDING` (no cuenta) y el próximo `GET`/`POST` del mismo miembro repite el
+    cobro con el mismo id: billing no cobra dos veces.
+- `DELETE /servers/{serverId}/boosts/{boostId}`: retira un boost propio
+  (**403** si es de otro, **404** si no está activo). No hay reembolso. Si el
+  servidor cae por debajo de un umbral pierde el nivel; al perder el nivel 2 se
+  quita el banner y se publica `server.updated` con `changedFields: ["bannerUrl"]`.
+  Los emojis que ya superan el cupo nuevo se conservan, pero no se pueden cargar más.
+- Los boosts son permanentes: no vencen ni se pierden al salir del servidor.
+- Servidor suspendido: **403**, como el resto de las operaciones.
+
+Configuración: `BILLING_SERVICE_URL` (por defecto `http://localhost:4060`) y, si
+está definido, `INTERNAL_SERVICE_TOKEN` (se envía como `x-internal-token`).
 
 ### Listar servidores de la plataforma (staff)
 
@@ -761,7 +1146,19 @@ rechazar; el owner que la inició puede cancelarla mientras siga siendo el
 owner actual. Aceptar cambia `Server.ownerId`, marca la transferencia como
 `ACCEPTED` y persiste `ownership.transferred` en una sola transacción
 `Serializable`. El owner anterior conserva su Membership. Rechazar o cancelar
-solo resuelve la transferencia y no cambia el ownership ni genera ese evento.
+solo resuelve la transferencia y no cambia el ownership.
+
+Eventos de outbox (para los avisos de notifications), en la misma transacción:
+
+- crear: `ownership.transfer.requested`, solo cuando se crea de verdad (`201`);
+  el `200` idempotente no lo repite;
+- aceptar: `ownership.transferred` (ahora también con `requestedAt`);
+- rechazar: `ownership.transfer.rejected`;
+- cancelar (el owner): `ownership.transfer.cancelled` con `reason: "OWNER"`. Las
+  cancelaciones porque el destinatario se fue, fue expulsado o vetado publican
+  el mismo evento con `RECIPIENT_LEFT`, `RECIPIENT_KICKED` o `RECIPIENT_BANNED`.
+
+Repetir una resolución ya aplicada no genera otro evento.
 
 Aceptar, rechazar y cancelar son idempotentes al repetir la misma resolución
 autorizada. Intentar resolver una transferencia ya resuelta con un resultado
@@ -1361,6 +1758,16 @@ defecto cualquier miembro puede ver y enviar en los canales y mencionar roles.
 `MENTION_EVERYONE` (CA3) es **opt-in**: no viene en el default; se concede
 agregándolo a `defaultPermissions` con este mismo `PUT` o asignándolo a un rol.
 Owner y `ADMINISTRATOR` siempre pueden mencionar a todo el servidor.
+`PIN_MESSAGES` (fijar y desfijar mensajes de un canal de texto, como en Discord)
+también es **opt-in** y funciona igual: se concede en el default, a un rol o
+como override de un canal de texto. Messaging lo exige para fijar y desfijar.
+`MANAGE_EMOJIS` (cargar y eliminar emojis personalizados) y `MANAGE_MESSAGES`
+(eliminar mensajes de cualquier miembro) **no** se aceptan acá (`400`), igual que
+`ADMINISTRATOR` y `MANAGE_ROLES`: nunca se conceden a todos los miembros.
+`MANAGE_MESSAGES` se da con un rol y se puede permitir o denegar por rol como override
+de un canal de texto; owner y `ADMINISTRATOR` lo tienen implícito y ningún rol existente
+lo recibe al desplegar. Messaging lo exige para eliminar mensajes ajenos; no permite
+editarlos. En el chat de un canal de voz vale el permiso del rol, sin override por canal.
 Sin `VIEW_CHANNEL` en esta base, un miembro sin roles no puede abrir canales
 (check-membership responde `allowed: false`).
 
@@ -1513,9 +1920,22 @@ Respuesta permitida:
   "allowed": true,
   "serverId": "11111111-1111-4111-8111-111111111111",
   "channelType": "VOICE",
-  "permissions": ["VIEW_CHANNEL", "SEND_MESSAGES", "CONNECT_VOICE"]
+  "permissions": ["VIEW_CHANNEL", "SEND_MESSAGES", "CONNECT_VOICE"],
+  "blockedWords": ["spoiler"]
 }
 ```
+
+`blockedWords` son las [palabras prohibidas](#palabras-prohibidas-de-un-servidor)
+del servidor del canal, tal como están guardadas. Viaja acá porque Messaging ya
+consulta este endpoint en cada envío: no hace falta otra llamada ni caché para
+que un cambio de la lista aplique al siguiente mensaje. Es `[]` cuando `allowed`
+es `false` (no miembro, sin `VIEW_CHANNEL` o servidor suspendido) y cuando el
+servidor no tiene palabras cargadas. Es un campo aditivo: Voice lo ignora.
+
+En un hilo (`channelType: "THREAD"`) la respuesta suma `parentChannelId`, el canal
+del que salió (también aditivo: no aparece fuera de un hilo). Messaging lo reenvía en
+`message.created` para que Notifications le aplique al hilo las preferencias de
+notificación de su canal.
 
 Devuelve permisos efectivos reales leyendo ownership, Membership, MembershipRole
 y Role.permissions, más ChannelRolePermission de los roles asignados para el
@@ -1570,6 +1990,19 @@ Además, cada consumidor deberá exigir el permiso de su operación: SEND_MESSAG
 para enviar; para voz, allowed=true, channelType=VOICE y CONNECT_VOICE. Esta US
 no modifica Messaging ni Voice ni confirma que ya hagan esas comprobaciones.
 
+**Aislamiento temporal (timeout).** Mientras el usuario esté aislado, la respuesta
+deja de traer `SEND_MESSAGES`, `MENTION_ROLES`, `MENTION_EVERYONE` y
+`PIN_MESSAGES`, y agrega
+`timedOutUntil`, el fin del aislamiento en ISO 8601 UTC. El campo es aditivo y
+solo aparece si hay un aislamiento vigente; ausente quiere decir "no aislado".
+Para el owner nunca aparece.
+
+- `VIEW_CHANNEL`, `CONNECT_VOICE` y `MANAGE_MESSAGES` se conservan.
+- Voice no debe dejar publicar audio si viene `timedOutUntil`, porque el
+  catálogo no tiene un permiso de "hablar".
+- Messaging ya rechaza el envío por la falta de `SEND_MESSAGES` y puede usar
+  `timedOutUntil` para un error específico.
+
 ## Endpoint interno de visibilidad en lote
 
 Para Notifications (preferencias de notificación, #64/#65): antes de avisar de un
@@ -1617,6 +2050,43 @@ en `discordia-docs` con los consumidores.
 
 La llamada es síncrona porque se necesita una respuesta inmediata antes de habilitar la conexión realtime.
 
+## Endpoint interno de canales visibles de un usuario
+
+Para Notifications (H-06): los no leídos (`GET /read-states`) y el historial de
+menciones no tienen que incluir canales que el usuario no puede ver. Es el endpoint
+de visibilidad al revés: un usuario y muchos canales, en una sola llamada.
+
+```http
+POST /internal/users/{userId}/visible-channels
+Content-Type: application/json
+
+{ "channelIds": ["33333333-3333-4333-8333-333333333333", "66666666-6666-4666-8666-666666666666"] }
+```
+
+```json
+{
+  "userId": "44444444-4444-4444-8444-444444444444",
+  "visibleChannelIds": ["33333333-3333-4333-8333-333333333333"]
+}
+```
+
+Mismas reglas que `/internal/channels/{channelId}/visibility`, por canal: owner y
+ADMINISTRATOR ven todo, sin Membership no se ve, con el servidor suspendido no se ve,
+y **un hilo se ve si se ve su canal padre** (hereda sus overrides). Los canales pueden
+ser de varios servidores. `visibleChannelIds` es el subconjunto de los pedidos con
+VIEW_CHANNEL, deduplicado, en minúscula y en el orden pedido; un canal que no existe
+no aparece (no es un error). Lee los canales (y los padres de los hilos) en bloque y,
+por servidor, la membership con sus roles y los overrides de esos canales.
+
+`channelIds` admite hasta 400 UUID; el caller parte en lotes. Como el resto de
+`/internal/*`, exige `x-internal-token` si `INTERNAL_SERVICE_TOKEN` está definido, y
+no se expone en el Gateway.
+
+- `400`: `userId` o body inválidos (campos desconocidos, ids no UUID, más de 400).
+- `401`: `x-internal-token` ausente o inválido.
+- `405`: método distinto de POST, con `Allow: POST`.
+- `413` / `415`: body mayor a 16 KiB o sin `application/json`.
+
 ## Channel permissions por rol
 
 ```http
@@ -1642,7 +2112,8 @@ PUT reemplaza completamente ambos arrays, que son obligatorios:
 
 Acepta [] y strings exactos del catálogo central aplicables al tipo de canal:
 
-- TEXT: VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE.
+- TEXT: VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE, PIN_MESSAGES,
+  MANAGE_MESSAGES.
 - VOICE: VIEW_CHANNEL, CONNECT_VOICE.
 - ADMINISTRATOR no es configurable en ningún canal.
 
@@ -1713,7 +2184,14 @@ autoridad owner/administrador por rol y devuelve `200`:
   "channelId": "uuid",
   "channelType": "TEXT",
   "version": 0,
-  "availablePermissions": ["VIEW_CHANNEL", "SEND_MESSAGES", "MENTION_ROLES", "MENTION_EVERYONE"],
+  "availablePermissions": [
+    "VIEW_CHANNEL",
+    "SEND_MESSAGES",
+    "MENTION_ROLES",
+    "MENTION_EVERYONE",
+    "PIN_MESSAGES",
+    "MANAGE_MESSAGES"
+  ],
   "data": [
     {
       "channelId": "uuid",
@@ -1948,10 +2426,51 @@ retry sobre una transferencia ya `ACCEPTED` no genera otro evento.
     "serverId": "uuid",
     "previousOwnerId": "uuid",
     "newOwnerId": "uuid",
-    "transferredAt": "2026-09-25T00:00:00.000Z"
+    "transferredAt": "2026-09-25T00:00:00.000Z",
+    "requestedAt": "2026-09-24T00:00:00.000Z"
   }
 }
 ```
+
+`requestedAt` (cuándo se pidió) es nuevo: los eventos anteriores no lo traen.
+
+### `ownership.transfer.requested`, `.rejected` y `.cancelled`
+
+Todos llevan la transferencia completa (`transferId`, `serverId`,
+`fromOwnerId`, `toUserId`, `requestedAt`), así un consumidor puede aplicarlos
+fuera de orden. `occurredAt` es `requestedAt` en `requested` y `resolvedAt` en
+los otros dos.
+
+- `ownership.transfer.requested`: solo cuando la solicitud se crea de verdad.
+- `ownership.transfer.rejected`: el destinatario la rechazó. Agrega `resolvedAt`.
+- `ownership.transfer.cancelled`: agrega `resolvedAt` y `reason`: `OWNER` (la
+  canceló el owner), `RECIPIENT_LEFT` (el destinatario abandonó el servidor),
+  `RECIPIENT_KICKED` (fue expulsado) o `RECIPIENT_BANNED` (fue vetado). Uno por
+  transferencia cancelada. Los consumidores deben tolerar valores nuevos de
+  `reason`.
+
+Borrar el servidor no publica `cancelled`: las transferencias se borran en
+cascada y `server.deleted` alcanza para resolverlas.
+
+```json
+{
+  "eventId": "uuid",
+  "type": "ownership.transfer.cancelled",
+  "occurredAt": "2026-09-25T00:05:00.000Z",
+  "payload": {
+    "transferId": "uuid",
+    "serverId": "uuid",
+    "fromOwnerId": "uuid",
+    "toUserId": "uuid",
+    "requestedAt": "2026-09-25T00:00:00.000Z",
+    "resolvedAt": "2026-09-25T00:05:00.000Z",
+    "reason": "OWNER | RECIPIENT_LEFT | RECIPIENT_KICKED | RECIPIENT_BANNED"
+  }
+}
+```
+
+Los consume discordia-notifications (cola `discordia-notifications.servers`), que
+también bindea `ownership.transferred`.
 
 ### `invitation.created`
 
@@ -2028,6 +2547,46 @@ de su lista.
   "resolvedAt": "2026-10-31T13:00:00.000Z"
 }
 ```
+
+### `member.timeout.updated`
+
+Se registra al aislar a un miembro, al reemplazar su aislamiento y al levantar
+uno vigente (`until: null`). Levantar un aislamiento inexistente o vencido no
+registra nada. Es un aviso de que algo cambió: voice, notifications y los
+clientes vuelven a consultar los permisos (check-membership o la lista de
+miembros) en vez de aplicar `until` a ciegas. `reason` nunca sale de Servers.
+
+```json
+{
+  "serverId": "uuid",
+  "userId": "uuid",
+  "until": "2026-11-14T12:10:00.000Z"
+}
+```
+
+### `member.timeout.expired`
+
+Es diferido: se escribe al aislar con `nextRetryAt = until`. El relay solo toma
+filas con `nextRetryAt` nulo o vencido, así que no se publica antes de tiempo
+ni bloquea a los demás eventos. Tampoco cuenta como reintento, porque
+`attempts` queda en 0 y el relay no tiene un tope de intentos. `occurredAt`
+es `until`.
+
+Puede llegar "viejo", por ejemplo de un aislamiento que se levantó o que se
+reemplazó por uno más largo. Por eso no lleva `until`, y los consumidores tienen
+que volver a consultar los permisos en vez de devolver capacidades a ciegas.
+
+```json
+{
+  "serverId": "uuid",
+  "userId": "uuid"
+}
+```
+
+Como el publisher usa `mandatory`, hasta que voice o notifications bindeen
+estas routing keys al exchange `discordia.servers`, los dos eventos quedan
+reintentándose con backoff (como cualquier evento sin ruta), sin bloquear al
+resto de la outbox.
 
 ## Consistencia e idempotencia
 

@@ -113,13 +113,17 @@ test('channel permissions HTTP contract', async (t) => {
         const valid =
           type === 'TEXT'
             ? ['VIEW_CHANNEL', 'SEND_MESSAGES', 'MENTION_ROLES', 'MENTION_EVERYONE']
-            : ['VIEW_CHANNEL', 'CONNECT_VOICE'];
+            : [
+                'VIEW_CHANNEL',
+                'CONNECT_VOICE',
+                'SEND_MESSAGES',
+                'MENTION_ROLES',
+                'MENTION_EVERYONE',
+              ];
         assert.equal((await request('PUT', { allow: valid, deny: [] })).status, 200);
         const before = structuredClone(row);
         const invalid =
-          type === 'TEXT'
-            ? ['ADMINISTRATOR', 'CONNECT_VOICE']
-            : ['ADMINISTRATOR', 'SEND_MESSAGES', 'MENTION_ROLES', 'MENTION_EVERYONE'];
+          type === 'TEXT' ? ['ADMINISTRATOR', 'CONNECT_VOICE'] : ['ADMINISTRATOR', 'PIN_MESSAGES'];
         for (const permission of invalid) {
           for (const field of ['allow', 'deny']) {
             await assertProblemDetails(
@@ -151,6 +155,8 @@ test('channel permissions HTTP contract', async (t) => {
             'SEND_MESSAGES',
             'MENTION_ROLES',
             'MENTION_EVERYONE',
+            'PIN_MESSAGES',
+            'MANAGE_MESSAGES',
           ],
           data: [
             { channelId, roleId, name: 'Member', position: 0, configured, allow: [], deny: [] },

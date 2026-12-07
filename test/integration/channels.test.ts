@@ -128,6 +128,8 @@ test('channel creation against PostgreSQL', async (t) => {
           serverId: channelServerId,
           channelType: channel.type,
           permissions: user === ownerId ? [...ALL_PERMISSIONS] : [],
+          blockedWords: [],
+          ...(allowed ? { serverName: 'API integration fixture', channelName: channel.name } : {}),
         });
       };
       assert.deepEqual(

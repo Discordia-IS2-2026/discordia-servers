@@ -39,8 +39,9 @@ test('POST servers HTTP contract', async (t) => {
     name: string;
     type: 'TEXT' | 'VOICE';
     position: number;
-    categoryId: null;
+    categoryId: string | null;
   }> = [];
+  const categories: Array<{ id: string; serverId: string; name: string; position: number }> = [];
   const outboxEvents: OutboxEventRecord[] = [];
   const tx = {
     server: {
@@ -75,6 +76,13 @@ test('POST servers HTTP contract', async (t) => {
       create: async ({ data }: { data: { serverId: string; userId: string } }) => {
         memberships.push(data);
         return { id: '33333333-3333-4333-8333-333333333333', ...data, joinedAt: createdAt };
+      },
+    },
+    category: {
+      create: async ({ data }: { data: { serverId: string; name: string; position: number } }) => {
+        const category = { id: `category-${categories.length}`, ...data };
+        categories.push(category);
+        return { id: category.id };
       },
     },
     channel: {
@@ -207,7 +215,7 @@ test('POST servers HTTP contract', async (t) => {
   });
 
   await t.test('persists, returns and emits an optional icon URL', async () => {
-    const iconUrl = mediaUrl('server_icon/server-icon.png');
+    const iconUrl = mediaUrl('server_icon/b8f6a7f5-0804-4826-a1f1-682133fc9526.png');
     const response = await request({ name: 'Icon server', iconUrl: ` ${iconUrl} ` });
     assert.equal(response.status, 201);
     assert.equal((await response.json()).iconUrl, iconUrl);
@@ -215,6 +223,33 @@ test('POST servers HTTP contract', async (t) => {
     const event = outboxEvents.findLast((entry) => entry.type === 'server.created');
     assert.ok(event);
     assert.equal(event.payload.iconUrl, iconUrl);
+  });
+
+  await t.test('creates the categories and channels of the chosen template', async () => {
+    const response = await request({ name: 'Club', template: 'school' });
+    assert.equal(response.status, 201);
+    const { id } = await response.json();
+    const created = categories.filter((category) => category.serverId === id);
+    assert.deepEqual(
+      created.map(({ name, position }) => ({ name, position })),
+      [
+        { name: 'Información', position: 0 },
+        { name: 'Canales de texto', position: 1 },
+        { name: 'Canales de voz', position: 2 },
+      ],
+    );
+    const serverChannels = channels.filter((channel) => channel.serverId === id);
+    assert.equal(serverChannels.length, 8);
+    assert.ok(serverChannels.every((channel) => created.some((c) => c.id === channel.categoryId)));
+    assert.deepEqual(
+      serverChannels
+        .filter((channel) => channel.type === 'VOICE')
+        .map(({ name, position }) => ({ name, position })),
+      [
+        { name: 'Salón', position: 0 },
+        { name: 'Sala de reuniones', position: 1 },
+      ],
+    );
   });
 
   await t.test(
@@ -246,6 +281,8 @@ test('POST servers HTTP contract', async (t) => {
       { name: 'ok', iconUrl: 1 },
       { name: 'ok', iconUrl: 'https://evil.example/server_icon/x.png' },
       { name: 'ok', id: 'x' },
+      { name: 'ok', template: 'unknown' },
+      { name: 'ok', template: null },
     ]) {
       assert.equal((await request(body)).status, 400);
     }
@@ -332,4 +369,64 @@ test('POST servers HTTP contract', async (t) => {
     assert.deepEqual(channels, before.channels);
     assert.deepEqual(outboxEvents, before.outboxEvents);
   });
+});
+
+test('GET /servers/templates returns the fixed catalog without touching the database', async (t) => {
+  let databaseCalls = 0;
+  const db = new Proxy(
+    {},
+    {
+      get: () => {
+        databaseCalls++;
+        throw new Error('the template catalog must not read the database');
+      },
+    },
+  ) as unknown as PrismaClient;
+  const app = createApp(db);
+  app.listen(0, '127.0.0.1');
+  await once(app, 'listening');
+  t.after(
+    () =>
+      new Promise<void>((resolve, reject) =>
+        app.close((error) => (error ? reject(error) : resolve())),
+      ),
+  );
+  const url = `http://127.0.0.1:${(app.address() as AddressInfo).port}/servers/templates`;
+
+  const response = await fetch(url, { headers: { 'x-user-id': userId } });
+  assert.equal(response.status, 200);
+  const body = (await response.json()) as {
+    data: Array<{
+      id: string;
+      title: string;
+      emoji: string;
+      description: string;
+      uncategorized: unknown[];
+      categories: Array<{ name: string; channels: Array<{ name: string; type: string }> }>;
+    }>;
+  };
+  assert.deepEqual(
+    body.data.map((template) => template.id),
+    ['custom', 'gaming', 'friends', 'study', 'school'],
+  );
+  assert.deepEqual(
+    body.data.map((template) => template.title),
+    ['Crear mi plantilla', 'Juegos', 'A mis amigos', 'Grupo de estudio', 'Club escolar'],
+  );
+  const study = body.data.find((template) => template.id === 'study');
+  assert.deepEqual(study?.categories[0], {
+    name: 'Información',
+    channels: [
+      { name: 'bienvenida-y-reglas', type: 'TEXT' },
+      { name: 'notas-y-recursos', type: 'TEXT' },
+    ],
+  });
+  assert.equal(databaseCalls, 0);
+
+  // Con barra final también, y "templates" nunca se toma como serverId.
+  assert.equal((await fetch(`${url}/`, { headers: { 'x-user-id': userId } })).status, 200);
+  assert.equal((await fetch(url)).status, 401);
+  const post = await fetch(url, { method: 'POST', headers: { 'x-user-id': userId } });
+  assert.equal(post.status, 405);
+  assert.equal(post.headers.get('allow'), 'GET');
 });

@@ -24,9 +24,12 @@ test('server default permissions HTTP contract (CA2)', async (t) => {
     'ADMINISTRATOR',
     'CONNECT_VOICE',
     'CREATE_INVITES',
+    'MANAGE_EMOJIS',
+    'MANAGE_MESSAGES',
     'MANAGE_ROLES',
     'MENTION_EVERYONE',
     'MENTION_ROLES',
+    'PIN_MESSAGES',
     'SEND_MESSAGES',
     'VIEW_CHANNEL',
   ];
@@ -158,15 +161,21 @@ test('server default permissions HTTP contract (CA2)', async (t) => {
   });
 
   await t.test(
-    'rejects ADMINISTRATOR without opening a transaction or changing defaults',
+    'rejects role-only permissions without opening a transaction or changing defaults',
     async () => {
       const before = [...defaultPermissions];
       const count = transactions;
       for (const user of [ownerId, adminId])
-        await assertProblemDetails(
-          await request({ permissions: ['VIEW_CHANNEL', 'ADMINISTRATOR'] }, user),
-          { status: 400 },
-        );
+        for (const permission of [
+          'ADMINISTRATOR',
+          'MANAGE_ROLES',
+          'MANAGE_MESSAGES',
+          'MANAGE_EMOJIS',
+        ])
+          await assertProblemDetails(
+            await request({ permissions: ['VIEW_CHANNEL', permission] }, user),
+            { status: 400 },
+          );
       assert.deepEqual(defaultPermissions, before);
       assert.equal(transactions, count);
     },

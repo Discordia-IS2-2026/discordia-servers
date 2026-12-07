@@ -9,25 +9,31 @@ datasource db {
 
 model Server {
   // Database UUID generation also works when id participates in defaultRole's optional FK.
-  id        String   @id @default(dbgenerated("(gen_random_uuid())::text"))
-  name      String   @db.VarChar(100)
-  iconUrl   String?
-  bannerUrl String?
-  ownerId   String
+  id                 String    @id @default(dbgenerated("(gen_random_uuid())::text"))
+  name               String    @db.VarChar(100)
+  iconUrl            String?
+  bannerUrl          String?
+  ownerId            String
   // Optional automatic assignment on future joins, separate from defaultPermissions.
-  defaultRoleId String?
-  defaultRole Role? @relation("ServerDefaultRole", fields: [defaultRoleId, id], references: [id, serverId], onDelete: NoAction, onUpdate: NoAction, map: "Server_defaultRoleId_id_fkey")
+  defaultRoleId      String?
+  defaultRole        Role?     @relation("ServerDefaultRole", fields: [defaultRoleId, id], references: [id, serverId], onDelete: NoAction, onUpdate: NoAction, map: "Server_defaultRoleId_id_fkey")
   /**
    * Permisos base de todo miembro, independientes del rol predeterminado.
    * El owner/ADMINISTRATOR los edita con
    * `PUT /servers/{serverId}/permissions`; quitarlos revoca esa capacidad a
    * quien no la tenga además por un rol. Ver `DEFAULT_MEMBER_PERMISSIONS`.
    */
-  defaultPermissions String[] @default(["VIEW_CHANNEL", "SEND_MESSAGES", "CONNECT_VOICE", "MENTION_ROLES"])
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  defaultPermissions String[]  @default(["VIEW_CHANNEL", "SEND_MESSAGES", "CONNECT_VOICE", "MENTION_ROLES"])
+  /**
+   * Palabras prohibidas del servidor (filtro automático). Messaging las recibe en
+   * check-membership y rechaza los mensajes que las contengan como palabra
+   * completa. Las edita el owner/ADMINISTRATOR con `PUT /servers/{serverId}/word-filter`.
+   */
+  blockedWords       String[]  @default([])
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
   // Estado vigente: no nulo = suspendido. El detalle y el historial viven en ServerSuspension.
-  suspendedAt DateTime?
+  suspendedAt        DateTime?
 
   memberships        Membership[]
   membershipJoins    MembershipJoin[]
@@ -35,10 +41,49 @@ model Server {
   channels           Channel[]
   categories         Category[]
   ownershipTransfers OwnershipTransfer[]
-  roles              Role[] @relation("ServerRoles")
+  roles              Role[]              @relation("ServerRoles")
   bans               ServerBan[]
   suspensions        ServerSuspension[]
   reports            ServerReport[]
+  memberTimeouts     MemberTimeout[]
+  emojis             ServerEmoji[]
+  boosts             ServerBoost[]
+}
+
+// Aislamiento temporal ("timeout") de un usuario en un servidor: mientras
+// `until` sea futuro no puede escribir ni hablar por voz. Una fila por
+// (servidor, usuario): volver a aislar la reemplaza y levantarlo la borra. Una
+// fila vencida equivale a "no aislado", así que no hace falta un job que limpie.
+// Va por userId y sin relación con Membership a propósito: irse y volver al
+// servidor no lo levanta.
+model MemberTimeout {
+  id          String   @id @default(uuid())
+  serverId    String
+  userId      String
+  until       DateTime
+  moderatorId String
+  reason      String?  @db.VarChar(512)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@unique([serverId, userId])
+}
+
+// Audit survives removal of the ban, membership, timeout or server.
+model UserModerationAction {
+  id         String    @id @default(uuid())
+  userId     String
+  serverId   String
+  action     String    @db.VarChar(32)
+  actorId    String?
+  reason     String?   @db.VarChar(512)
+  occurredAt DateTime  @default(now())
+  until      DateTime?
+
+  @@index([userId, occurredAt, id])
+  @@index([serverId, occurredAt, id])
 }
 
 // Minimal creation history without a foreign key: server deletion must not
@@ -92,9 +137,9 @@ model Role {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  server Server @relation("ServerRoles", fields: [serverId], references: [id], onDelete: Cascade)
-  defaultForServers Server[] @relation("ServerDefaultRole")
-  memberships MembershipRole[]
+  server             Server                  @relation("ServerRoles", fields: [serverId], references: [id], onDelete: Cascade)
+  defaultForServers  Server[]                @relation("ServerDefaultRole")
+  memberships        MembershipRole[]
   channelPermissions ChannelRolePermission[]
 
   // DEFERRABLE INITIALLY DEFERRED in the role_hierarchy SQL migration.
@@ -131,8 +176,8 @@ model Membership {
   userId   String
   joinedAt DateTime @default(now())
 
-  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
-  roles MembershipRole[]
+  server Server           @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  roles  MembershipRole[]
 
   @@unique([serverId, userId])
   @@index([userId])
@@ -140,7 +185,7 @@ model Membership {
 
 // Append-only join history survives leave and ban; removed with its server.
 model MembershipJoin {
-  id       String   @id
+  id       String    @id
   serverId String
   userId   String
   joinedAt DateTime
@@ -149,6 +194,7 @@ model MembershipJoin {
   server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
 
   @@index([serverId, joinedAt])
+  @@index([userId, joinedAt, id])
 }
 
 model MembershipRole {
@@ -156,7 +202,7 @@ model MembershipRole {
   roleId       String
 
   membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
-  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
 
   @@id([membershipId, roleId])
   @@index([roleId])
@@ -176,26 +222,83 @@ enum ServerReportStatus {
 // Reportes de miembros sobre un mensaje o un usuario del servidor, para que los
 // moderadores los revisen. A lo sumo uno PENDING por (reporter, contenido): índice
 // parcial en la migración. Un reporte de mensaje guarda una copia del texto para
-// que el moderador lo vea aunque el autor lo edite o lo borre después.
+// que el moderador lo vea aunque el autor lo edite o lo borre después, y de sus
+// adjuntos (imágenes, videos, archivos y GIFs; JSON como lo devuelve messaging).
 model ServerReport {
-  id             String                 @id @default(uuid())
-  serverId       String
-  reporterId     String
-  targetType     ServerReportTargetType
+  id                 String                 @id @default(uuid())
+  serverId           String
+  reporterId         String
+  targetType         ServerReportTargetType
   // Usuario reportado, o autor del mensaje reportado.
-  targetUserId   String
-  messageId      String?
-  channelId      String?
-  messageContent String?                @db.VarChar(2000)
-  reason         String                 @db.VarChar(512)
-  status         ServerReportStatus     @default(PENDING)
-  createdAt      DateTime               @default(now())
-  resolvedBy     String?
-  resolvedAt     DateTime?
+  targetUserId       String
+  messageId          String?
+  channelId          String?
+  messageContent     String?                @db.VarChar(2000)
+  messageAttachments Json?
+  reason             String                 @db.VarChar(512)
+  status             ServerReportStatus     @default(PENDING)
+  createdAt          DateTime               @default(now())
+  resolvedBy         String?
+  resolvedAt         DateTime?
 
   server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
 
   @@index([serverId, status, createdAt, id])
+  @@index([targetUserId, createdAt, id])
+}
+
+// Emojis personalizados de un servidor. Los carga y elimina el owner o quien tenga
+// MANAGE_EMOJIS/ADMINISTRATOR. Eliminar es una baja lógica (deletedAt): la imagen
+// sigue en el storage para que los mensajes y reacciones viejos se sigan viendo,
+// pero deja de contar para la capacidad y de poder usarse. El nombre es único
+// (sin distinguir mayúsculas) entre los activos: índice parcial en la migración.
+model ServerEmoji {
+  id          String    @id @default(uuid())
+  serverId    String
+  name        String    @db.VarChar(32)
+  // Clave del archivo en discordia-media (`emoji/<uuid>.<ext>`) y su URL pública.
+  objectKey   String    @unique
+  url         String
+  contentType String
+  sizeBytes   Int
+  animated    Boolean   @default(false)
+  createdBy   String
+  createdAt   DateTime  @default(now())
+  deletedAt   DateTime?
+  deletedBy   String?
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@index([serverId, createdAt, id])
+}
+
+enum ServerBoostStatus {
+  // Registrado, todavía sin confirmación del cobro en billing: no cuenta.
+  PENDING
+  ACTIVE
+  // Retirado por quien lo puso. No hay reembolso: los puntos ya se gastaron.
+  WITHDRAWN
+}
+
+// Boost de un miembro a un servidor. Cada fila es un boost (un miembro puede
+// poner varios). El contador del servidor son sus filas ACTIVE; el nivel sale de
+// ese contador (ver modules/boosts/boost-levels.ts). El id es el origen del
+// débito BOOST_PURCHASE en billing, así que reintentar el cobro no cobra dos veces.
+model ServerBoost {
+  id          String            @id @default(uuid())
+  serverId    String
+  userId      String
+  status      ServerBoostStatus @default(PENDING)
+  // Precio cobrado por billing; null mientras está PENDING.
+  pricePoints Int?
+  createdAt   DateTime          @default(now())
+  activatedAt DateTime?
+  withdrawnAt DateTime?
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@index([serverId, status])
+  @@index([userId, status])
 }
 
 model ServerBan {
@@ -229,38 +332,89 @@ model Invitation {
 }
 
 model Channel {
-  id         String      @id @default(uuid())
-  serverId   String
-  name       String
-  type       ChannelType
-  topic      String?
-  categoryId String?
-  position   Int
-  createdAt  DateTime    @default(now())
-  permissionsVersion Int @default(0)
+  id                 String      @id @default(uuid())
+  serverId           String
+  name               String
+  type               ChannelType
+  topic              String?
+  categoryId         String?
+  position           Int
+  createdAt          DateTime    @default(now())
+  permissionsVersion Int         @default(0)
+  // Hilos: un canal THREAD cuelga de un canal TEXT y hereda sus overrides.
+  parentChannelId    String?
+  ownerId            String?
+  archived           Boolean     @default(false)
+  archivedAt         DateTime?
+  sourceMessageId    String?
+  // Hilo resuelto: lo marca quien lo inició y puede destacar la respuesta.
+  resolved           Boolean     @default(false)
+  resolvedAt         DateTime?
+  acceptedMessageId  String?
 
-  server   Server    @relation(fields: [serverId], references: [id])
-  category Category? @relation(fields: [categoryId], references: [id])
-  rolePermissions ChannelRolePermission[]
+  server                 Server                  @relation(fields: [serverId], references: [id])
+  category               Category?               @relation(fields: [categoryId], references: [id])
+  parentChannel          Channel?                @relation("ChannelThreads", fields: [parentChannelId], references: [id], onDelete: Cascade)
+  threads                Channel[]               @relation("ChannelThreads")
+  threadRenames          ThreadRename[]
+  threadResolutionEvents ThreadResolutionEvent[]
+  rolePermissions        ChannelRolePermission[]
 
   @@unique([id, serverId]) // Legacy, retained because of compatibility with the old schema
   @@unique([id, serverId, type])
   // Sin este índice, borrar un servidor (deleteMany y el chequeo de la FK) recorre
   // toda la tabla y en Serializable bloquea toda la tabla para otros servidores.
   @@index([serverId])
+  @@index([parentChannelId, archived])
+}
+
+// Historial de renombres de un hilo: los clientes lo muestran como avisos del
+// sistema dentro del hilo ("X cambió el nombre del hilo: Y"), igual que Discord.
+model ThreadRename {
+  id        String   @id @default(uuid())
+  threadId  String
+  actorId   String
+  name      String
+  createdAt DateTime @default(now())
+
+  thread Channel @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@index([threadId, createdAt])
+}
+
+enum ThreadResolutionKind {
+  RESOLVED
+  ANSWER_ACCEPTED
+  REOPENED
+}
+
+// Historial de resoluciones de un hilo: los clientes lo muestran como avisos del
+// sistema dentro del hilo ("X marcó el hilo como resuelto", "X destacó una
+// respuesta", "X reabrió el hilo"). messageId solo en ANSWER_ACCEPTED.
+model ThreadResolutionEvent {
+  id        String               @id @default(uuid())
+  threadId  String
+  actorId   String
+  kind      ThreadResolutionKind
+  messageId String?
+  createdAt DateTime             @default(now())
+
+  thread Channel @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@index([threadId, createdAt])
 }
 
 model ChannelRolePermission {
-  channelId String
-  roleId    String
-  serverId  String
+  channelId   String
+  roleId      String
+  serverId    String
   // Internal FK discriminator; never supplied by the HTTP client.
   channelType ChannelType
-  allow     String[] @default([])
-  deny      String[] @default([])
+  allow       String[]    @default([])
+  deny        String[]    @default([])
 
   channel Channel @relation(fields: [channelId, serverId, channelType], references: [id, serverId, type], onDelete: Cascade, onUpdate: Cascade)
-  role Role @relation(fields: [roleId, serverId], references: [id, serverId], onDelete: Cascade)
+  role    Role    @relation(fields: [roleId, serverId], references: [id, serverId], onDelete: Cascade)
 
   @@id([channelId, roleId])
   @@index([roleId, serverId])
@@ -295,4 +449,5 @@ model OutboxEvent {
 enum ChannelType {
   TEXT
   VOICE
+  THREAD
 }

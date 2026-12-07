@@ -25,8 +25,15 @@ test('permission scopes preserve mentions globally and limit channel overrides',
   for (const type of ['TEXT', 'VOICE'] as const) {
     const expected =
       type === 'TEXT'
-        ? ['VIEW_CHANNEL', 'SEND_MESSAGES', 'MENTION_ROLES', 'MENTION_EVERYONE']
-        : ['VIEW_CHANNEL', 'CONNECT_VOICE'];
+        ? [
+            'VIEW_CHANNEL',
+            'SEND_MESSAGES',
+            'MENTION_ROLES',
+            'MENTION_EVERYONE',
+            'PIN_MESSAGES',
+            'MANAGE_MESSAGES',
+          ]
+        : ['VIEW_CHANNEL', 'CONNECT_VOICE', 'SEND_MESSAGES', 'MENTION_ROLES', 'MENTION_EVERYONE'];
     assert.deepEqual(permissionsForChannelType(type), expected);
     assert.equal(areChannelPermissionsCompatible(type, expected), true);
     assert.equal(areChannelPermissionsCompatible(type, []), true);

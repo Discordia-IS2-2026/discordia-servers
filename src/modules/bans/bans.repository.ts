@@ -38,11 +38,29 @@ export class BansTransactionRepository implements BanAuthorityReader {
       where: { serverId_userId: { serverId, userId: input.userId } },
     });
 
+    if (result.count === 1) {
+      await this.tx.userModerationAction.create({
+        data: {
+          userId: input.userId,
+          serverId,
+          action: 'SERVER_BANNED',
+          actorId: bannedBy,
+          reason: input.reason,
+          occurredAt: ban.createdAt,
+        },
+      });
+    }
     return { ban, created: result.count === 1 };
   }
 
-  deleteBan(serverId: string, userId: string) {
-    return this.tx.serverBan.deleteMany({ where: { serverId, userId } });
+  async deleteBan(serverId: string, userId: string, actorId: string) {
+    const result = await this.tx.serverBan.deleteMany({ where: { serverId, userId } });
+    if (result.count > 0) {
+      await this.tx.userModerationAction.create({
+        data: { userId, serverId, action: 'SERVER_UNBANNED', actorId },
+      });
+    }
+    return result;
   }
 
   findMembership(serverId: string, userId: string) {
@@ -56,10 +74,22 @@ export class BansTransactionRepository implements BanAuthorityReader {
     return this.tx.membership.deleteMany({ where: { id: membershipId } });
   }
 
+  /**
+   * Cancela la transferencia pendiente hacia userId (si hay) y devuelve las filas
+   * canceladas, en la misma transacción, para publicar un evento por cada una.
+   */
   cancelPendingRecipientTransfer(serverId: string, userId: string, resolvedAt: Date) {
-    return this.tx.ownershipTransfer.updateMany({
+    return this.tx.ownershipTransfer.updateManyAndReturn({
       where: { serverId, toUserId: userId, status: 'PENDING' },
       data: { status: 'CANCELLED', resolvedAt },
+      select: {
+        id: true,
+        serverId: true,
+        fromOwnerId: true,
+        toUserId: true,
+        createdAt: true,
+        resolvedAt: true,
+      },
     });
   }
 }

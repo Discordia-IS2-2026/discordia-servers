@@ -10,6 +10,13 @@ interface ChannelGroup {
   categoryId: string | null;
 }
 
+const THREAD_RENAMES = {
+  threadRenames: { orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }] },
+  threadResolutionEvents: {
+    orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }],
+  },
+};
+
 export class ChannelsTransactionRepository {
   constructor(private readonly tx: Prisma.TransactionClient) {}
 
@@ -23,6 +30,11 @@ export class ChannelsTransactionRepository {
 
   findChannel(channelId: string) {
     return this.tx.channel.findUnique({ where: { id: channelId } });
+  }
+
+  /** Varios canales de una vez (los que no existen no vuelven). */
+  findChannels(channelIds: readonly string[]) {
+    return this.tx.channel.findMany({ where: { id: { in: [...channelIds] } } });
   }
 
   findRole(roleId: string) {
@@ -68,6 +80,25 @@ export class ChannelsTransactionRepository {
     return overrides.map(({ role, ...override }) => ({ ...override, position: role.position }));
   }
 
+  /** Como findChannelRolePermissions, para varios canales del mismo servidor a la vez. */
+  async findChannelsRolePermissions(
+    channelIds: readonly string[],
+    serverId: string,
+    roleIds: readonly string[],
+  ) {
+    const overrides = await this.tx.channelRolePermission.findMany({
+      where: { channelId: { in: [...channelIds] }, serverId, roleId: { in: [...roleIds] } },
+      select: {
+        channelId: true,
+        roleId: true,
+        allow: true,
+        deny: true,
+        role: { select: { position: true } },
+      },
+    });
+    return overrides.map(({ role, ...override }) => ({ ...override, position: role.position }));
+  }
+
   findRolePermissionOverride(channelId: string, roleId: string) {
     return this.tx.channelRolePermission.findUnique({
       where: { channelId_roleId: { channelId, roleId } },
@@ -93,7 +124,7 @@ export class ChannelsTransactionRepository {
     roleId: string,
     serverId: string,
     input: { allow: string[]; deny: string[] },
-    channelType: 'TEXT' | 'VOICE',
+    channelType: 'TEXT' | 'VOICE' | 'THREAD',
   ) {
     return this.tx.channelRolePermission.upsert({
       where: { channelId_roleId: { channelId, roleId } },
@@ -122,6 +153,14 @@ export class ChannelsTransactionRepository {
     });
   }
 
+  /** Aislamiento del usuario en el servidor (vigente o vencido; lo compara el servicio). */
+  findMemberTimeout(serverId: string, userId: string) {
+    return this.tx.memberTimeout.findUnique({
+      where: { serverId_userId: { serverId, userId } },
+      select: { until: true },
+    });
+  }
+
   findMembershipsWithRoles(serverId: string, userIds: readonly string[]) {
     return this.tx.membership.findMany({
       where: { serverId, userId: { in: [...userIds] } },
@@ -137,12 +176,103 @@ export class ChannelsTransactionRepository {
 
   list(serverId: string) {
     return this.tx.channel.findMany({
-      where: { serverId },
+      // Los hilos no forman parte de la navegación normal del servidor.
+      where: { serverId, parentChannelId: null },
       orderBy: [
         { categoryId: { sort: 'asc', nulls: 'first' } },
         { position: 'asc' },
         { id: 'asc' },
       ],
+    });
+  }
+
+  listThreads(serverId: string, parentChannelId: string, includeArchived: boolean) {
+    return this.tx.channel.findMany({
+      where: {
+        serverId,
+        parentChannelId,
+        ...(includeArchived ? {} : { archived: false }),
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      include: THREAD_RENAMES,
+    });
+  }
+
+  listThreadRenames(threadId: string) {
+    return this.tx.threadRename.findMany({
+      where: { threadId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  createThreadRename(input: { threadId: string; actorId: string; name: string }) {
+    return this.tx.threadRename.create({ data: input });
+  }
+
+  listThreadResolutionEvents(threadId: string) {
+    return this.tx.threadResolutionEvent.findMany({
+      where: { threadId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  createThreadResolutionEvents(
+    events: {
+      threadId: string;
+      actorId: string;
+      kind: 'RESOLVED' | 'ANSWER_ACCEPTED' | 'REOPENED';
+      messageId: string | null;
+    }[],
+  ) {
+    return this.tx.threadResolutionEvent.createMany({ data: events });
+  }
+
+  listThreadIds(parentChannelId: string) {
+    return this.tx.channel.findMany({
+      where: { parentChannelId },
+      select: { id: true, createdAt: true },
+    });
+  }
+
+  createThread(
+    serverId: string,
+    input: {
+      name: string;
+      parentChannelId: string;
+      ownerId: string;
+      sourceMessageId: string | null;
+    },
+  ) {
+    return this.tx.channel.create({
+      data: {
+        serverId,
+        name: input.name,
+        type: 'THREAD',
+        categoryId: null,
+        position: 0,
+        parentChannelId: input.parentChannelId,
+        ownerId: input.ownerId,
+        sourceMessageId: input.sourceMessageId,
+      },
+      include: THREAD_RENAMES,
+    });
+  }
+
+  updateThread(
+    threadId: string,
+    input: {
+      name?: string;
+      archived?: boolean;
+      archivedAt?: Date | null;
+      resolved?: boolean;
+      resolvedAt?: Date | null;
+      acceptedMessageId?: string | null;
+    },
+  ) {
+    return this.tx.channel.update({
+      where: { id: threadId },
+      data: input,
+      include: THREAD_RENAMES,
     });
   }
 

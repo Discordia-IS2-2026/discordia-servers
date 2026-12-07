@@ -6,6 +6,11 @@ import {
   NotFoundError,
 } from '../../http/errors.js';
 import type { OwnershipTransferredEvent } from '../outbox/domain-event.js';
+import {
+  ownershipTransferCancelledEvents,
+  ownershipTransferRejectedEvent,
+  ownershipTransferRequestedEvent,
+} from './ownership-events.js';
 import { assertServerNotSuspended } from '../servers/server-suspension.js';
 import type { CreateOwnershipTransferDto } from './dtos/create-ownership-transfer.dto.js';
 import {
@@ -76,7 +81,7 @@ export class OwnershipService {
     input: CreateOwnershipTransferDto,
   ): Promise<CreateOwnershipTransferResult> {
     try {
-      return await this.repository.transaction(async (repository) => {
+      return await this.repository.transaction(async (repository, outbox) => {
         const pending = await this.validateRequest(
           repository,
           serverId,
@@ -87,6 +92,8 @@ export class OwnershipService {
         if (existing) return existing;
 
         const transfer = await repository.createPending(serverId, ownerId, input.recipientId);
+        // Solo si se creó de verdad: la repetida (200) no vuelve a avisar.
+        await outbox.append([ownershipTransferRequestedEvent(transfer)]);
         return { created: true, transfer: toOwnershipTransferResponse(transfer) };
       });
     } catch (error) {
@@ -161,6 +168,7 @@ export class OwnershipService {
           previousOwnerId: transfer.fromOwnerId,
           newOwnerId: transfer.toUserId,
           transferredAt: now.toISOString(),
+          requestedAt: transfer.createdAt.toISOString(),
         },
       };
 
@@ -175,7 +183,7 @@ export class OwnershipService {
     transferId: string,
     currentUserId: string,
   ): Promise<OwnershipTransferResponseDto> {
-    return this.repository.transaction(async (repository) => {
+    return this.repository.transaction(async (repository, outbox) => {
       const transfer = await repository.findTransfer(transferId);
       if (!transfer || transfer.serverId !== serverId) {
         throw new NotFoundError('ownership transfer not found');
@@ -201,6 +209,7 @@ export class OwnershipService {
 
       const now = new Date();
       const updatedTransfer = await repository.updateTransferStatus(transferId, 'REJECTED', now);
+      await outbox.append([ownershipTransferRejectedEvent(updatedTransfer)]);
       return toOwnershipTransferResponse(updatedTransfer);
     });
   }
@@ -210,7 +219,7 @@ export class OwnershipService {
     transferId: string,
     currentUserId: string,
   ): Promise<OwnershipTransferResponseDto> {
-    return this.repository.transaction(async (repository) => {
+    return this.repository.transaction(async (repository, outbox) => {
       const transfer = await repository.findTransfer(transferId);
       if (!transfer || transfer.serverId !== serverId) {
         throw new NotFoundError('ownership transfer not found');
@@ -239,6 +248,7 @@ export class OwnershipService {
 
       const now = new Date();
       const updatedTransfer = await repository.updateTransferStatus(transferId, 'CANCELLED', now);
+      await outbox.append(ownershipTransferCancelledEvents([updatedTransfer], 'OWNER'));
       return toOwnershipTransferResponse(updatedTransfer);
     });
   }

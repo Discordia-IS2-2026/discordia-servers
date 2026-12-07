@@ -9,6 +9,7 @@ import type { BanPermissionChecker } from '../bans/ban-permission-checker.js';
 import { RoleBanPermissionChecker } from '../bans/role-ban-permission-checker.js';
 import { BAN_TARGET_ROLE_TOO_HIGH_DETAIL } from '../bans/bans.service.js';
 import type { MembershipRevokedEvent } from '../outbox/domain-event.js';
+import { ownershipTransferCancelledEvents } from '../ownership/ownership-events.js';
 import { effectivePermissions } from '../roles/effective-permissions.js';
 import { PERMISSION_MENTION_EVERYONE, PERMISSION_MENTION_ROLES } from '../roles/permissions.js';
 import type { LeaveServerResponseDto } from './dtos/leave-server-response.dto.js';
@@ -31,6 +32,8 @@ export class MembershipsService {
     private readonly repository: MembershipsRepository,
     // Kick shares the existing moderation policy, never the ban persistence.
     private readonly moderation: BanPermissionChecker = new RoleBanPermissionChecker(),
+    /** Reloj para decidir si un aislamiento sigue vigente; inyectable en tests. */
+    private readonly now: () => Date = () => new Date(),
   ) {}
 
   kick(serverId: string, actorId: string, membershipId: string): Promise<void> {
@@ -52,10 +55,17 @@ export class MembershipsService {
             ? BAN_TARGET_ROLE_TOO_HIGH_DETAIL
             : 'missing permission to kick members of this server',
         );
-      if ((await repository.deleteMembership(target.id)).count === 0)
+      if (
+        (await repository.deleteMembership(target.id, { serverId, userId: target.userId, actorId }))
+          .count === 0
+      )
         throw new NotFoundError('membership not found');
       const revokedAt = new Date();
-      await repository.cancelPendingRecipientTransfer(serverId, target.userId, revokedAt);
+      const cancelled = await repository.cancelPendingRecipientTransfer(
+        serverId,
+        target.userId,
+        revokedAt,
+      );
       const event: MembershipRevokedEvent = {
         eventId: randomUUID(),
         type: 'membership.revoked',
@@ -68,7 +78,10 @@ export class MembershipsService {
           reason: 'KICKED',
         },
       };
-      await outbox.append([event]);
+      await outbox.append([
+        event,
+        ...ownershipTransferCancelledEvents(cancelled, 'RECIPIENT_KICKED'),
+      ]);
     });
   }
 
@@ -93,9 +106,22 @@ export class MembershipsService {
     const hasMore = rows.length > input.limit;
     const page = hasMore ? rows.slice(0, input.limit) : rows;
     const last = page.at(-1);
+    // El owner nunca figura aislado (no se lo puede aislar; ver timeouts).
+    const timeouts =
+      page.length > 0
+        ? await this.repository.listActiveTimeouts(
+            serverId,
+            page.map((row) => row.userId).filter((userId) => userId !== server.ownerId),
+            this.now(),
+          )
+        : [];
+    const timedOutUntil = new Map(timeouts.map(({ userId, until }) => [userId, until]));
 
     return {
-      data: page.map(toMemberResponse),
+      data: page.map((row) => ({
+        ...toMemberResponse(row),
+        timedOutUntil: timedOutUntil.get(row.userId)?.toISOString() ?? null,
+      })),
       nextCursor: hasMore && last ? encodeMembershipCursor(last) : null,
     };
   }
@@ -223,7 +249,11 @@ export class MembershipsService {
       const revokedAt = new Date();
       const deletion = await repository.deleteMembership(membership.id);
       if (deletion.count === 0) return { serverId, leftNow: false };
-      await repository.cancelPendingRecipientTransfer(serverId, userId, revokedAt);
+      const cancelled = await repository.cancelPendingRecipientTransfer(
+        serverId,
+        userId,
+        revokedAt,
+      );
 
       const event: MembershipRevokedEvent = {
         eventId: randomUUID(),
@@ -237,7 +267,10 @@ export class MembershipsService {
           reason: 'LEFT',
         },
       };
-      await outbox.append([event]);
+      await outbox.append([
+        event,
+        ...ownershipTransferCancelledEvents(cancelled, 'RECIPIENT_LEFT'),
+      ]);
 
       return { serverId, leftNow: true };
     });

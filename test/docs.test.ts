@@ -41,7 +41,9 @@ test('Swagger documentation is available without database access', async (t) => 
   assert.deepEqual(Object.keys(spec.paths).sort(), [
     '/internal/channels/{channelId}/membership',
     '/internal/channels/{channelId}/visibility',
+    '/internal/emojis',
     '/internal/servers/{serverId}/mentions',
+    '/internal/users/{userId}/visible-channels',
     '/invites/{code}',
     '/invites/{code}/join',
     '/livez',
@@ -49,10 +51,16 @@ test('Swagger documentation is available without database access', async (t) => 
     '/readyz',
     '/servers',
     '/servers/common/{userId}',
+    '/servers/emojis',
     '/servers/me',
+    '/servers/templates',
     '/servers/{serverId}',
+    '/servers/{serverId}/audit-log',
+    '/servers/{serverId}/audit-log/participants',
     '/servers/{serverId}/bans',
     '/servers/{serverId}/bans/{userId}',
+    '/servers/{serverId}/boosts',
+    '/servers/{serverId}/boosts/{boostId}',
     '/servers/{serverId}/categories',
     '/servers/{serverId}/categories/{categoryId}',
     '/servers/{serverId}/channels',
@@ -60,14 +68,19 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/channels/{channelId}/permissions',
     '/servers/{serverId}/channels/{channelId}/permissions/batch',
     '/servers/{serverId}/channels/{channelId}/permissions/roles/{roleId}',
+    '/servers/{serverId}/channels/{channelId}/threads',
     '/servers/{serverId}/default-role',
+    '/servers/{serverId}/emojis',
+    '/servers/{serverId}/emojis/{emojiId}',
     '/servers/{serverId}/invites',
     '/servers/{serverId}/invites/{invitationId}',
     '/servers/{serverId}/members',
     '/servers/{serverId}/members/me',
+    '/servers/{serverId}/members/me/timeout',
     '/servers/{serverId}/members/{membershipId}',
     '/servers/{serverId}/members/{membershipId}/roles',
     '/servers/{serverId}/members/{membershipId}/roles/{roleId}',
+    '/servers/{serverId}/members/{membershipId}/timeout',
     '/servers/{serverId}/ownership-transfers',
     '/servers/{serverId}/ownership-transfers/{transferId}/accept',
     '/servers/{serverId}/ownership-transfers/{transferId}/cancel',
@@ -81,11 +94,29 @@ test('Swagger documentation is available without database access', async (t) => 
     '/servers/{serverId}/roles/{roleId}',
     '/servers/{serverId}/roles/{roleId}/members',
     '/servers/{serverId}/roles/{roleId}/permissions',
+    '/servers/{serverId}/threads/{threadId}',
+    '/servers/{serverId}/word-filter',
     '/staff/servers',
     '/staff/servers/{serverId}',
+    '/staff/servers/{serverId}/activity-metrics',
+    '/staff/servers/{serverId}/dossier',
     '/staff/servers/{serverId}/reactivate',
     '/staff/servers/{serverId}/suspend',
     '/staff/servers/{serverId}/suspensions',
+    '/staff/users/{userId}/dossier',
+  ]);
+  assert.deepEqual(spec.paths['/staff/users/{userId}/dossier'].get.security, [{ StaffBearer: [] }]);
+  assert.deepEqual(spec.paths['/servers/{serverId}/audit-log'].get.security, [
+    { AccessBearer: [] },
+  ]);
+  assert.deepEqual(spec.paths['/servers/{serverId}/audit-log/participants'].get.security, [
+    { AccessBearer: [] },
+  ]);
+  assert.deepEqual(spec.paths['/staff/servers/{serverId}/dossier'].get.security, [
+    { StaffBearer: [] },
+  ]);
+  assert.deepEqual(spec.paths['/staff/servers/{serverId}/activity-metrics'].get.security, [
+    { StaffBearer: [] },
   ]);
   assert.deepEqual(spec.components.schemas.CreateServer.required, ['name']);
   const updateServer = spec.paths['/servers/{serverId}'].patch;
@@ -233,7 +264,15 @@ test('Swagger documentation is available without database access', async (t) => 
   assert.equal(spec.components.schemas.ChannelRolePermissionsInput.additionalProperties, false);
   assert.deepEqual(
     spec.components.schemas.ChannelRolePermissionsInput.properties.allow.items.enum,
-    ['VIEW_CHANNEL', 'SEND_MESSAGES', 'MENTION_ROLES', 'MENTION_EVERYONE', 'CONNECT_VOICE'],
+    [
+      'VIEW_CHANNEL',
+      'SEND_MESSAGES',
+      'MENTION_ROLES',
+      'MENTION_EVERYONE',
+      'PIN_MESSAGES',
+      'MANAGE_MESSAGES',
+      'CONNECT_VOICE',
+    ],
   );
   const aggregate = spec.paths['/servers/{serverId}/channels/{channelId}/permissions'].get;
   assert.equal(aggregate.operationId, 'listChannelRolePermissions');
@@ -284,6 +323,7 @@ test('Swagger documentation is available without database access', async (t) => 
   for (const schema of ['UpdateDefaultPermissions', 'DefaultPermissions']) {
     const permissions = spec.components.schemas[schema].properties.permissions.items.enum;
     assert.equal(permissions.includes('MANAGE_ROLES'), false);
+    assert.equal(permissions.includes('MANAGE_MESSAGES'), false);
     assert.equal(permissions.includes('CREATE_INVITES'), true);
   }
   const channelPermissionCatalog =
@@ -308,6 +348,9 @@ test('Swagger documentation is available without database access', async (t) => 
       'CONNECT_VOICE',
       'MENTION_ROLES',
       'MENTION_EVERYONE',
+      'PIN_MESSAGES',
+      'MANAGE_MESSAGES',
+      'MANAGE_EMOJIS',
     ],
   );
   for (const status of ['400', '401', '403', '404', '405', '500'])
@@ -378,6 +421,7 @@ test('Swagger documentation is available without database access', async (t) => 
     'serverId',
     'channelType',
     'permissions',
+    'blockedWords',
   ]);
   assert.deepEqual(membershipSchema.properties.serverId, {
     type: 'string',
@@ -433,6 +477,34 @@ test('Swagger documentation is available without database access', async (t) => 
     assert.ok(kick.responses[status].content['application/problem+json']);
   assert.match(kick.description, /ADMINISTRATOR/);
   assert.match(kick.description, /KICKED/);
+  const timeout = (spec as typeof openapi).paths[
+    '/servers/{serverId}/members/{membershipId}/timeout'
+  ];
+  assert.equal(timeout.put.operationId, 'timeOutServerMember');
+  assert.equal(timeout.delete.operationId, 'liftServerMemberTimeout');
+  assert.ok(timeout.put.responses['200'].content['application/json']);
+  assert.deepEqual(timeout.delete.responses['204'], {
+    description: 'El miembro no queda aislado. Sin cuerpo.',
+  });
+  for (const status of ['400', '401', '403', '404', '409'] as const) {
+    assert.ok(timeout.put.responses[status].content['application/problem+json']);
+    assert.ok(timeout.delete.responses[status].content['application/problem+json']);
+  }
+  assert.deepEqual(
+    spec.components.schemas.SetMemberTimeout.properties.durationSeconds.enum,
+    [60, 300, 600, 3600, 86400, 604800],
+  );
+  assert.deepEqual(spec.components.schemas.MemberTimeout.required, ['userId', 'until']);
+  const myTimeout = (spec as typeof openapi).paths['/servers/{serverId}/members/me/timeout'].get;
+  assert.equal(myTimeout.operationId, 'getMyMemberTimeout');
+  assert.ok(myTimeout.responses['200'].content['application/json']);
+  assert.deepEqual(spec.components.schemas.MyMemberTimeout.required, ['timedOutUntil']);
+  assert.deepEqual(spec.components.schemas.MemberTimeoutUpdatedEvent.properties.type.enum, [
+    'member.timeout.updated',
+  ]);
+  assert.deepEqual(spec.components.schemas.MemberTimeoutExpiredEvent.properties.type.enum, [
+    'member.timeout.expired',
+  ]);
   assert.deepEqual(spec.components.schemas.LeaveServerResponse.required, ['serverId', 'leftNow']);
   assert.deepEqual(spec.components.schemas.MembershipRevokedPayload.required, [
     'membershipId',

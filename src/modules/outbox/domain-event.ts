@@ -99,10 +99,51 @@ export type OwnershipTransferredPayload = {
   previousOwnerId: string;
   newOwnerId: string;
   transferredAt: string;
+  /** Cuándo se pidió la transferencia (para el aviso en notifications). */
+  requestedAt: string;
 };
 
 export type OwnershipTransferredEvent = DomainEvent<OwnershipTransferredPayload> & {
   type: 'ownership.transferred';
+};
+
+/**
+ * Transferencia de propiedad completa en cada evento: notifications tolera que
+ * lleguen fuera de orden (una resolución antes que su requested).
+ */
+export type OwnershipTransferRequestedPayload = {
+  transferId: string;
+  serverId: string;
+  fromOwnerId: string;
+  toUserId: string;
+  requestedAt: string;
+};
+
+export type OwnershipTransferRequestedEvent = DomainEvent<OwnershipTransferRequestedPayload> & {
+  type: 'ownership.transfer.requested';
+};
+
+export type OwnershipTransferRejectedPayload = OwnershipTransferRequestedPayload & {
+  resolvedAt: string;
+};
+
+export type OwnershipTransferRejectedEvent = DomainEvent<OwnershipTransferRejectedPayload> & {
+  type: 'ownership.transfer.rejected';
+};
+
+/**
+ * OWNER: la canceló el dueño. RECIPIENT_*: el destinatario dejó de ser miembro
+ * (se fue, lo expulsaron o lo vetaron).
+ */
+export type OwnershipTransferCancelReason =
+  'OWNER' | 'RECIPIENT_LEFT' | 'RECIPIENT_KICKED' | 'RECIPIENT_BANNED';
+
+export type OwnershipTransferCancelledPayload = OwnershipTransferRejectedPayload & {
+  reason: OwnershipTransferCancelReason;
+};
+
+export type OwnershipTransferCancelledEvent = DomainEvent<OwnershipTransferCancelledPayload> & {
+  type: 'ownership.transfer.cancelled';
 };
 
 export type ServerSuspendedPayload = {
@@ -158,4 +199,35 @@ export type ReportResolvedPayload = {
 
 export type ReportResolvedEvent = DomainEvent<ReportResolvedPayload> & {
   type: 'report.resolved';
+};
+
+/**
+ * Aislamiento temporal de un miembro: se aplicó, se reemplazó (`until` nuevo) o
+ * se levantó (`until: null`). Es solo un aviso de que algo cambió: los
+ * consumidores (voice, notifications y clientes) vuelven a consultar el estado
+ * real (check-membership o la lista de miembros) en vez de confiar en `until`.
+ */
+export type MemberTimeoutUpdatedPayload = {
+  serverId: string;
+  userId: string;
+  until: string | null;
+};
+
+export type MemberTimeoutUpdatedEvent = DomainEvent<MemberTimeoutUpdatedPayload> & {
+  type: 'member.timeout.updated';
+};
+
+/**
+ * Evento diferido: se guarda en el outbox al aislar, con `nextRetryAt = until`, y
+ * el relay lo publica cuando vence (CA2). Puede llegar "viejo" (el aislamiento se
+ * levantó o se reemplazó por otro más largo): por eso no lleva `until` y los
+ * consumidores lo tratan solo como "volvé a consultar los permisos".
+ */
+export type MemberTimeoutExpiredPayload = {
+  serverId: string;
+  userId: string;
+};
+
+export type MemberTimeoutExpiredEvent = DomainEvent<MemberTimeoutExpiredPayload> & {
+  type: 'member.timeout.expired';
 };

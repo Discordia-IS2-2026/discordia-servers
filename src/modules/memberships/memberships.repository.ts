@@ -43,14 +43,35 @@ export class MembershipsTransactionRepository {
     return membership ? membership.roles.map(({ role }) => role) : null;
   }
 
-  deleteMembership(membershipId: string) {
-    return this.tx.membership.deleteMany({ where: { id: membershipId } });
+  async deleteMembership(
+    membershipId: string,
+    moderation?: { serverId: string; userId: string; actorId: string },
+  ) {
+    const result = await this.tx.membership.deleteMany({ where: { id: membershipId } });
+    if (result.count > 0 && moderation) {
+      await this.tx.userModerationAction.create({
+        data: { ...moderation, action: 'SERVER_KICKED' },
+      });
+    }
+    return result;
   }
 
+  /**
+   * Cancela la transferencia pendiente hacia userId (si hay) y devuelve las filas
+   * canceladas, en la misma transacción, para publicar un evento por cada una.
+   */
   cancelPendingRecipientTransfer(serverId: string, userId: string, resolvedAt: Date) {
-    return this.tx.ownershipTransfer.updateMany({
+    return this.tx.ownershipTransfer.updateManyAndReturn({
       where: { serverId, toUserId: userId, status: 'PENDING' },
       data: { status: 'CANCELLED', resolvedAt },
+      select: {
+        id: true,
+        serverId: true,
+        fromOwnerId: true,
+        toUserId: true,
+        createdAt: true,
+        resolvedAt: true,
+      },
     });
   }
 }
@@ -117,6 +138,14 @@ export class MembershipsRepository {
       orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
       take: input.limit + 1,
       select: { id: true, userId: true, joinedAt: true },
+    });
+  }
+
+  /** Aislamientos vigentes (`until` posterior a `now`) de esos usuarios en el servidor. */
+  listActiveTimeouts(serverId: string, userIds: string[], now: Date) {
+    return this.db.memberTimeout.findMany({
+      where: { serverId, userId: { in: userIds }, until: { gt: now } },
+      select: { userId: true, until: true },
     });
   }
 

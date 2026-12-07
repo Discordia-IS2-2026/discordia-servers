@@ -26,8 +26,18 @@ test(
     });
 
     const server = await prisma.server.create({ data: { ownerId, name: 'Settings fixture' } });
+    // Nivel 2 de boost: habilita el banner personalizado.
+    await prisma.serverBoost.createMany({
+      data: Array.from({ length: 15 }, () => ({
+        serverId: server.id,
+        userId: randomUUID(),
+        status: 'ACTIVE' as const,
+        pricePoints: 100,
+      })),
+    });
     const service = new ServersService(new ServersRepository(prisma));
-    const banner = 'https://media.discordia.test/server_banner/b.png';
+    const banner =
+      'https://media.discordia.test/server_banner/ded7b316-261d-4549-ad41-953f977e5a03.png';
     const updated = await service.update(server.id, ownerId, {
       name: 'Renamed',
       bannerUrl: banner,

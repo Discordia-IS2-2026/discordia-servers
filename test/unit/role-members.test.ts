@@ -86,8 +86,8 @@ test('role auditing permits owner and assigned-role administrators/managers rega
   }
 });
 
-test('role auditing rejects unauthorized actors before reading assignments; missing/cross-server roles are 404', async () => {
-  for (const scenario of ['no-server', 'outsider', 'member', 'missing-role', 'foreign-role']) {
+test('role member listing rejects outsiders before reading assignments; missing/cross-server roles are 404', async () => {
+  for (const scenario of ['no-server', 'outsider', 'missing-role', 'foreign-role']) {
     const repository = {
       transaction: async <T>(work: (tx: object) => Promise<T>) =>
         work({
@@ -96,10 +96,8 @@ test('role auditing rejects unauthorized actors before reading assignments; miss
               ? null
               : {
                   ownerId: scenario.endsWith('role') ? 'actor' : 'other',
-                  // Even corrupted defaults must not confer role management authority.
-                  defaultPermissions: ['ADMINISTRATOR', 'MANAGE_ROLES'],
                 },
-          findMemberRoles: async () => (scenario === 'member' ? { id: 'member', roles: [] } : null),
+          findMemberRoles: async () => null,
           findRole: async () => (scenario === 'missing-role' ? null : { serverId: 'elsewhere' }),
           listRoleMembers: async () => assert.fail('must authorize and validate the role first'),
         }),
@@ -109,7 +107,7 @@ test('role auditing rejects unauthorized actors before reading assignments; miss
         limit: 50,
         cursor: null,
       }),
-      scenario === 'member' || scenario === 'outsider' ? ForbiddenError : NotFoundError,
+      scenario === 'outsider' ? ForbiddenError : NotFoundError,
     );
   }
 });

@@ -14,10 +14,18 @@ const memberId = '44444444-4444-4444-8444-444444444444';
 const strangerId = '55555555-5555-4555-8555-555555555555';
 const createdAt = new Date('2026-09-17T12:00:00.000Z');
 const editedAt = new Date('2026-10-29T15:30:00.000Z');
-const icon = 'https://media.discordia.test/server_icon/old.png';
-const banner = 'https://media.discordia.test/server_banner/old.png';
+const icon = 'https://media.discordia.test/server_icon/fc4e6614-e133-46bd-ac70-ca081edf43b1.png';
+const banner =
+  'https://media.discordia.test/server_banner/95c44705-2673-40fd-a49a-5bbc32d49850.png';
 
-const fixture = (options: { exists?: boolean; suspended?: boolean; failOutbox?: boolean } = {}) => {
+const fixture = (
+  options: {
+    exists?: boolean;
+    suspended?: boolean;
+    failOutbox?: boolean;
+    activeBoosts?: number;
+  } = {},
+) => {
   const stored = {
     id: serverId,
     name: 'Study',
@@ -36,6 +44,7 @@ const fixture = (options: { exists?: boolean; suspended?: boolean; failOutbox?: 
   const events: DomainEvent[] = [];
   const logs: { fields: unknown; message: string }[] = [];
   const tx = {
+    countActiveBoosts: async () => options.activeBoosts ?? 15,
     findServer: async () => (options.exists === false ? null : { ...stored }),
     findMembershipWithRoles: async (_serverId: string, userId: string) =>
       roles[userId]
@@ -67,15 +76,17 @@ test('the owner edits name, icon and banner; the event carries the saved snapsho
   const { service, updates, events, logs } = fixture();
   const response = await service.update(serverId, ownerId, {
     name: 'Renamed',
-    iconUrl: 'https://media.discordia.test/server_icon/new.png',
-    bannerUrl: 'https://media.discordia.test/server_banner/new.webp',
+    iconUrl: 'https://media.discordia.test/server_icon/dc4b5647-6ff3-46fd-a143-8913c4c8abb3.png',
+    bannerUrl:
+      'https://media.discordia.test/server_banner/d6714ade-61b0-4433-a056-4003cac85a7f.webp',
   });
 
   assert.deepEqual(response, {
     id: serverId,
     name: 'Renamed',
-    iconUrl: 'https://media.discordia.test/server_icon/new.png',
-    bannerUrl: 'https://media.discordia.test/server_banner/new.webp',
+    iconUrl: 'https://media.discordia.test/server_icon/dc4b5647-6ff3-46fd-a143-8913c4c8abb3.png',
+    bannerUrl:
+      'https://media.discordia.test/server_banner/d6714ade-61b0-4433-a056-4003cac85a7f.webp',
     ownerId,
     createdAt: createdAt.toISOString(),
     updatedAt: editedAt.toISOString(),
@@ -83,8 +94,9 @@ test('the owner edits name, icon and banner; the event carries the saved snapsho
   assert.deepEqual(updates, [
     {
       name: 'Renamed',
-      iconUrl: 'https://media.discordia.test/server_icon/new.png',
-      bannerUrl: 'https://media.discordia.test/server_banner/new.webp',
+      iconUrl: 'https://media.discordia.test/server_icon/dc4b5647-6ff3-46fd-a143-8913c4c8abb3.png',
+      bannerUrl:
+        'https://media.discordia.test/server_banner/d6714ade-61b0-4433-a056-4003cac85a7f.webp',
     },
   ]);
   assert.equal(events.length, 1);
@@ -95,8 +107,9 @@ test('the owner edits name, icon and banner; the event carries the saved snapsho
   assert.deepEqual(event!.payload, {
     serverId,
     name: 'Renamed',
-    iconUrl: 'https://media.discordia.test/server_icon/new.png',
-    bannerUrl: 'https://media.discordia.test/server_banner/new.webp',
+    iconUrl: 'https://media.discordia.test/server_icon/dc4b5647-6ff3-46fd-a143-8913c4c8abb3.png',
+    bannerUrl:
+      'https://media.discordia.test/server_banner/d6714ade-61b0-4433-a056-4003cac85a7f.webp',
     changedFields: ['name', 'iconUrl', 'bannerUrl'],
     updatedBy: ownerId,
     updatedAt: editedAt.toISOString(),

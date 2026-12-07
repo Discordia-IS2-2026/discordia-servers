@@ -28,7 +28,9 @@ test('GET current user servers HTTP contract', async (t) => {
         id: '11111111-1111-4111-8111-222222222222',
         name: 'Second',
         iconUrl: 'https://media.discordia.test/second.png',
-        bannerUrl: 'https://media.discordia.test/server_banner/second.png' as string | null,
+        bannerUrl:
+          'https://media.discordia.test/server_banner/66c25175-e967-43c6-a452-88364d95dd33.png' as
+            string | null,
         ownerId: '33333333-3333-4333-8333-333333333333',
         suspendedAt: new Date('2026-10-16T12:00:00.000Z') as Date | null,
       },

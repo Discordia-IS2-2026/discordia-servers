@@ -23,6 +23,7 @@ test('GET /servers/{serverId}/members HTTP contract', async (t) => {
   const authorizedMembers = new Set([memberId]);
   const membershipQueries: unknown[] = [];
   const db = {
+    memberTimeout: { findMany: async () => [] },
     server: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         serverExists && where.id === serverId ? { id: serverId, ownerId } : null,
@@ -66,6 +67,7 @@ test('GET /servers/{serverId}/members HTTP contract', async (t) => {
         membershipId: row.id,
         userId: row.userId,
         joinedAt: row.joinedAt.toISOString(),
+        timedOutUntil: null,
       })),
       nextCursor: null,
     });

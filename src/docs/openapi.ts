@@ -1,4 +1,5 @@
 import { SERVER_NAME_MAX_LENGTH } from '../modules/servers/servers.constants.js';
+import { SERVER_TEMPLATE_IDS } from '../modules/servers/servers.templates.js';
 import {
   MAX_CHANNEL_PERMISSION_CHANGES,
   MAX_PERMISSIONS_VERSION,
@@ -6,6 +7,14 @@ import {
 import { MAX_BAN_REASON_LENGTH } from '../modules/bans/dtos/create-ban.dto.js';
 import { DEFAULT_BANS_LIMIT, MAX_BANS_LIMIT } from '../modules/bans/dtos/list-bans.dto.js';
 import { MAX_REPORT_REASON_LENGTH } from '../modules/reports/dtos/create-report.dto.js';
+import {
+  MAX_BLOCKED_WORD_LENGTH,
+  MAX_BLOCKED_WORDS,
+} from '../modules/word-filter/blocked-words.js';
+import {
+  MAX_MEMBER_TIMEOUT_REASON_LENGTH,
+  MEMBER_TIMEOUT_DURATIONS_SECONDS,
+} from '../modules/timeouts/member-timeout.js';
 import {
   DEFAULT_REPORTS_LIMIT,
   MAX_REPORTS_LIMIT,
@@ -21,6 +30,7 @@ import {
 } from '../modules/memberships/dtos/list-members.dto.js';
 import { MAX_MENTION_IDS } from '../modules/memberships/dtos/resolve-mentions.dto.js';
 import { MAX_VISIBILITY_USER_IDS } from '../modules/channels/dtos/channel-visibility.dto.js';
+import { MAX_VISIBLE_CHANNEL_IDS } from '../modules/channels/dtos/user-visible-channels.dto.js';
 import {
   DEFAULT_STAFF_SERVERS_LIMIT,
   MAX_STAFF_SERVERS_LIMIT,
@@ -79,7 +89,10 @@ export const openapi = {
     { name: 'Servidores' },
     { name: 'Membresías' },
     { name: 'Baneos' },
+    { name: 'Auditoría' },
     { name: 'Reportes' },
+    { name: 'Palabras prohibidas' },
+    { name: 'Emojis personalizados' },
     { name: 'Canales' },
     { name: 'Roles' },
     { name: 'Invitaciones' },
@@ -87,6 +100,115 @@ export const openapi = {
     { name: 'Staff' },
   ],
   paths: {
+    '/staff/servers/{serverId}/dossier': {
+      get: {
+        tags: ['Staff'],
+        operationId: 'getStaffServerDossier',
+        summary: 'Expediente consolidado de servidor para staff',
+        description:
+          'Incluye creación, cantidad actual de miembros, reportes de usuario y mensaje en todos sus estados, suspensiones y reactivaciones de plataforma y medidas sobre miembros. Permite investigar servidores suspendidos sin pertenecer a ellos. La actividad se consulta por separado para conservar el expediente si messaging no está disponible.',
+        security: [{ StaffBearer: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Expediente del servidor',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/StaffServerDossier' } },
+            },
+          },
+          '400': errorResponse('serverId inválido'),
+          '401': errorResponse('JWT ausente, inválido o revocado'),
+          '403': errorResponse('Requiere rol staff'),
+          '404': errorResponse('El servidor no existe'),
+          '405': errorResponse('Método no permitido'),
+        },
+      },
+    },
+    '/staff/servers/{serverId}/activity-metrics': {
+      get: {
+        tags: ['Staff'],
+        operationId: 'getStaffServerActivity',
+        summary: 'Actividad reciente de mensajería del servidor para staff',
+        description:
+          'Métricas agregadas por día UTC de canales de texto e hilos, incluido el archivo de actividad conservado. No expone contenidos de mensajes. No exige membresía y permite servidores suspendidos. Se consulta messaging con el token interno; una falla responde 503, nunca actividad cero inventada.',
+        security: [{ StaffBearer: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'period',
+            in: 'query',
+            required: true,
+            schema: { type: 'string', enum: ['7d', '30d', '90d'] },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Actividad del período [from, to)',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/StaffServerActivity' } },
+            },
+          },
+          '400': errorResponse('UUID o período inválido'),
+          '401': errorResponse('JWT ausente, inválido o revocado'),
+          '403': errorResponse('Requiere rol staff'),
+          '404': errorResponse('El servidor no existe'),
+          '405': errorResponse('Método no permitido'),
+          '503': errorResponse('Mensajería no disponible o no configurada'),
+        },
+      },
+    },
+    '/staff/users/{userId}/dossier': {
+      get: {
+        tags: ['Staff'],
+        operationId: 'getStaffUserDossier',
+        summary: 'Membresías, reportes y medidas de un usuario para el expediente de staff',
+        description:
+          'Requiere JWT de staff verificado y no revocado. Incluye servidores suspendidos, reportes de usuario y de mensajes del autor en todos sus estados, los últimos 20 ingresos y el historial de medidas. Las medidas sobreviven al borrado de servidor. No consulta la cuenta en users: un UUID sin contexto devuelve listas vacías; el backoffice comprueba la cuenta con GET /admin/users/{userId}/dossier.',
+        security: [{ StaffBearer: [] }],
+        parameters: [
+          {
+            name: 'userId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description:
+              'Contexto del expediente; listas completas salvo recentJoins (20 más recientes)',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/StaffUserDossier' } },
+            },
+          },
+          '400': errorResponse('userId inválido'),
+          '401': errorResponse('JWT ausente, inválido o revocado'),
+          '403': errorResponse('Requiere rol staff'),
+          '405': errorResponse('Método no permitido'),
+        },
+      },
+    },
     '/servers/{serverId}/channels/{channelId}/permissions/batch': {
       put: {
         tags: ['Canales'],
@@ -189,7 +311,7 @@ export const openapi = {
         operationId: 'putChannelRolePermissions',
         summary: 'Reemplazar override de rol en un canal',
         description:
-          'Owner o miembro real con ADMINISTRATOR por rol asignado. TEXT admite VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES y MENTION_EVERYONE; VOICE admite VIEW_CHANNEL y CONNECT_VOICE. ADMINISTRATOR nunca es un override. Requests incompatibles devuelven 400, sin conversión. Reemplaza ambos arrays, acepta vacío, normaliza duplicados y rechaza intersección. Para cada permiso gana la primera regla explícita del rol de mayor position; INHERIT continúa con roles inferiores. Owner/ADMINISTRATOR por rol hacen bypass.',
+          'Owner o miembro real con ADMINISTRATOR por rol asignado. TEXT admite VIEW_CHANNEL, SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE, PIN_MESSAGES y MANAGE_MESSAGES; VOICE admite VIEW_CHANNEL, CONNECT_VOICE, SEND_MESSAGES, MENTION_ROLES y MENTION_EVERYONE (el chat de texto del canal de voz). ADMINISTRATOR nunca es un override. Requests incompatibles devuelven 400, sin conversión. Reemplaza ambos arrays, acepta vacío, normaliza duplicados y rechaza intersección. Para cada permiso gana la primera regla explícita del rol de mayor position; INHERIT continúa con roles inferiores. Owner/ADMINISTRATOR por rol hacen bypass.',
         security: [{ MockUserId: [] }],
         requestBody: {
           required: true,
@@ -393,7 +515,7 @@ export const openapi = {
         operationId: 'listRoleMembers',
         summary: 'Listar miembros asignados directamente a un rol',
         description:
-          'Owner o miembro real con ADMINISTRATOR/MANAGE_ROLES por rol asignado. No exige poder modificar el rol ni una jerarquía superior. Solo MembershipRole directas del servidor, nunca permisos efectivos/defaults. Orden joinedAt ASC, membershipId ASC. Cursor opaco; limit 50 por defecto, máximo 100. total cuenta todas las asignaciones, no solo las posteriores al cursor. Página y total comparten un snapshot transaccional; entre páginas pueden cambiar las asignaciones y el total. No incluye perfiles de Users ni escribe eventos.',
+          'Owner o cualquier miembro real del servidor (lectura; modificar roles sigue exigiendo ADMINISTRATOR/MANAGE_ROLES). Solo MembershipRole directas del servidor, nunca permisos efectivos/defaults. Orden joinedAt ASC, membershipId ASC. Cursor opaco; limit 50 por defecto, máximo 100. total cuenta todas las asignaciones, no solo las posteriores al cursor. Página y total comparten un snapshot transaccional; entre páginas pueden cambiar las asignaciones y el total. No incluye perfiles de Users ni escribe eventos.',
         security: [{ MockUserId: [] }],
         parameters: [
           ...['serverId', 'roleId'].map((name) => ({
@@ -944,6 +1066,310 @@ export const openapi = {
         },
       },
     },
+    '/servers/{serverId}/emojis': {
+      parameters: [
+        {
+          name: 'serverId',
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        },
+      ],
+      get: {
+        tags: ['Emojis personalizados'],
+        operationId: 'listServerEmojis',
+        summary: 'Listar los emojis personalizados del servidor',
+        description:
+          'Emojis activos (sin los eliminados), en orden de carga, con la capacidad según el nivel de boost (50 / 100 / 150 / 250 en los niveles 0 a 3) y canManage: si el actor puede cargar y eliminar (owner, MANAGE_EMOJIS o ADMINISTRATOR). Lo ve cualquier miembro y el owner.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '200': {
+            description: 'Emojis del servidor',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/ServerEmojiList' } },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('No es miembro, o el servidor está suspendido'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': errorResponse('Método no permitido'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+      post: {
+        tags: ['Emojis personalizados'],
+        operationId: 'createServerEmoji',
+        summary: 'Cargar un emoji personalizado',
+        description:
+          'Owner o miembro con MANAGE_EMOJIS o ADMINISTRATOR. El archivo se sube antes con POST /media/presign (purpose emoji: PNG, WebP o GIF de hasta 5 MB) y acá se manda su objectKey. Servers valida el archivo real contra media (no lo que declara el cliente), la capacidad y que el nombre no se repita entre los activos sin distinguir mayúsculas, todo en una transacción Serializable. Si la carga se rechaza después del permiso, el archivo se borra del storage. Un GIF queda animated: true.',
+        security: [{ MockUserId: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/CreateServerEmoji' } },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Emoji cargado',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/ServerEmoji' } },
+            },
+          },
+          '400': errorResponse('UUID, body, nombre u objectKey inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse(
+            'Requiere owner, MANAGE_EMOJIS o ADMINISTRATOR, o el servidor está suspendido',
+          ),
+          '404': errorResponse('Servidor inexistente'),
+          '405': errorResponse('Método no permitido'),
+          '409': errorResponse('Ya hay un emoji activo con ese nombre (code emoji_name_taken)'),
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '422': errorResponse(
+            'Archivo inexistente, de otro formato o mayor a 5 MB (code emoji_invalid_file), o servidor sin lugar (code emoji_capacity_reached)',
+          ),
+          '500': errorResponse('Error interno'),
+          '503': errorResponse('Media no responde'),
+        },
+      },
+    },
+    '/servers/{serverId}/emojis/{emojiId}': {
+      parameters: [
+        {
+          name: 'serverId',
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        },
+        { name: 'emojiId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+      ],
+      delete: {
+        tags: ['Emojis personalizados'],
+        operationId: 'deleteServerEmoji',
+        summary: 'Eliminar un emoji personalizado',
+        description:
+          'Owner o miembro con MANAGE_EMOJIS o ADMINISTRATOR. Baja lógica: deja de listarse, libera el lugar y el nombre, y messaging deja de aceptarlo en mensajes y reacciones nuevos. La imagen queda en el storage para que los mensajes y reacciones anteriores se sigan viendo.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '204': { description: 'Emoji eliminado' },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse(
+            'Requiere owner, MANAGE_EMOJIS o ADMINISTRATOR, o el servidor está suspendido',
+          ),
+          '404': errorResponse('Servidor o emoji inexistente (o ya eliminado)'),
+          '405': errorResponse('Método no permitido'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/emojis': {
+      get: {
+        tags: ['Emojis personalizados'],
+        operationId: 'resolveEmojis',
+        summary: 'Resolver emojis por id para dibujarlos',
+        description:
+          'Cualquier usuario autenticado. Devuelve nombre, imagen y servidor de hasta 100 ids, incluidos los eliminados (available: false), para que los clientes dibujen mensajes y reacciones con emojis de otros servidores o ya eliminados. Ids inexistentes se omiten.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'ids',
+            in: 'query',
+            required: true,
+            schema: { type: 'string' },
+            description: 'UUIDs separados por coma (hasta 100)',
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Emojis encontrados',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['emojis'],
+                  properties: {
+                    emojis: {
+                      type: 'array',
+                      items: { $ref: '#/components/schemas/ResolvedEmoji' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '400': errorResponse('ids ausente, inválido o más de 100'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '405': errorResponse('Método no permitido'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/boosts': {
+      parameters: [
+        {
+          name: 'serverId',
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        },
+      ],
+      get: {
+        tags: ['Boosts'],
+        operationId: 'getServerBoosts',
+        summary: 'Contador de boosts, nivel y beneficios del servidor',
+        description:
+          'Lo ve cualquier miembro (y el owner). Niveles: 1 con 5 boosts, 2 con 15 y 3 con 30. Beneficios: cupo de emojis (50 / 100 / 150 / 250) y banner personalizado desde el nivel 2. Incluye los boosts activos del actor (para retirarlos). Antes de responder reintenta los cobros pendientes del actor.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '200': {
+            description: 'Estado de boosts',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/ServerBoosts' } },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('No es miembro, o el servidor está suspendido'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': errorResponse('Método no permitido'),
+        },
+      },
+      post: {
+        tags: ['Boosts'],
+        operationId: 'boostServer',
+        summary: 'Boostear el servidor gastando puntos del saldo',
+        description:
+          'Sin body. Billing descuenta el precio de un boost (BOOST_PURCHASE) y el boost se suma al contador de forma permanente. El boost que alcanza un umbral sube el nivel (levelChanged). Sin saldo suficiente responde 402 BOOST_INSUFFICIENT_POINTS con pricePoints, balance y missingPoints. Si billing no responde, 503 BOOST_CHARGE_UNAVAILABLE: el boost queda pendiente (no cuenta) y se reintenta con el mismo id en la próxima consulta, sin cobrar dos veces.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '201': {
+            description: 'Boost registrado',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/ServerBoostMutation' } },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '402': errorResponse(
+            'BOOST_INSUFFICIENT_POINTS: saldo insuficiente; incluye pricePoints, balance y missingPoints',
+          ),
+          '403': errorResponse('No es miembro, o el servidor está suspendido'),
+          '404': errorResponse('Servidor inexistente'),
+          '503': errorResponse('BOOST_CHARGE_UNAVAILABLE: billing no confirmó el cobro'),
+        },
+      },
+    },
+    '/servers/{serverId}/boosts/{boostId}': {
+      parameters: [
+        {
+          name: 'serverId',
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        },
+        { name: 'boostId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+      ],
+      delete: {
+        tags: ['Boosts'],
+        operationId: 'withdrawServerBoost',
+        summary: 'Retirar un boost propio',
+        description:
+          'Resta el boost del contador sin reembolsar los puntos. Si el servidor cae por debajo de un umbral pierde el nivel; al perder el nivel 2 se quita el banner personalizado y se publica server.updated.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '200': {
+            description: 'Boost retirado',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/ServerBoostMutation' } },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('El boost es de otro miembro, o el servidor está suspendido'),
+          '404': errorResponse('Servidor o boost activo inexistente'),
+          '405': errorResponse('Método no permitido'),
+        },
+      },
+    },
+    '/servers/{serverId}/word-filter': {
+      parameters: [
+        {
+          name: 'serverId',
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        },
+      ],
+      get: {
+        tags: ['Palabras prohibidas'],
+        operationId: 'getWordFilter',
+        summary: 'Consultar las palabras prohibidas del servidor',
+        description:
+          'Lista de palabras prohibidas (`Server.blockedWords`). Solo el owner o un miembro con un rol ADMINISTRATOR: a los demás miembros no se les revela la lista. Messaging la recibe en check-membership y bloquea los mensajes que contengan alguna como palabra completa, sin distinguir mayúsculas ni tildes.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '200': {
+            description: 'Lista vigente',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/WordFilter' } },
+            },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Requiere owner o ADMINISTRATOR, o el servidor está suspendido'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, PUT'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+      put: {
+        tags: ['Palabras prohibidas'],
+        operationId: 'updateWordFilter',
+        summary: 'Reemplazar las palabras prohibidas del servidor',
+        description:
+          'Owner o miembro con un rol ADMINISTRATOR. Reemplaza la lista completa; [] apaga el filtro. Cada palabra se guarda sin espacios externos y en minúsculas, y se deduplica sin distinguir tildes. Si alguna es inválida no se guarda ninguna. La lista nueva se aplica a los mensajes enviados después del commit: check-membership no usa caché. No publica eventos.',
+        security: [{ MockUserId: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/UpdateWordFilter' } },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Lista actualizada',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/WordFilter' } },
+            },
+          },
+          '400': errorResponse(
+            'UUID o body inválido, palabra inválida o más palabras que el máximo',
+          ),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Requiere owner o ADMINISTRATOR, o el servidor está suspendido'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, PUT'] } } },
+          },
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/servers/{serverId}': {
       patch: {
         tags: ['Servidores'],
@@ -984,7 +1410,7 @@ export const openapi = {
             content: { 'application/json': { schema: { $ref: '#/components/schemas/Server' } } },
           },
           '400': errorResponse(
-            `UUID, JSON o campos inválidos: cuerpo vacío o con campos desconocidos, name fuera de 1 a ${SERVER_NAME_MAX_LENGTH} caracteres, o iconUrl/bannerUrl que no son null ni una URL bajo MEDIA_PUBLIC_BASE_URL`,
+            `UUID, JSON o campos inválidos: cuerpo vacío o con campos desconocidos, name fuera de 1 a ${SERVER_NAME_MAX_LENGTH} caracteres, o iconUrl/bannerUrl que no son null ni una imagen de media con su propio purpose (server_icon o server_banner)`,
           ),
           '401': errorResponse('Identidad ausente o inválida'),
           '403': errorResponse(
@@ -1168,6 +1594,61 @@ export const openapi = {
         },
       },
     },
+    '/internal/emojis': {
+      get: {
+        tags: ['Emojis personalizados'],
+        operationId: 'usableEmojis',
+        summary: 'Emojis que un usuario puede usar (interno, messaging)',
+        description:
+          'Messaging lo llama al enviar o editar un mensaje y al reaccionar, solo si hay emojis personalizados. Devuelve, de los ids pedidos, los activos de un servidor no suspendido del que userId es owner o miembro. Los demás (eliminados, de servidores ajenos) no vienen: messaging los deja como texto en el mensaje y rechaza la reacción.',
+        parameters: [
+          {
+            name: 'ids',
+            in: 'query',
+            required: true,
+            schema: { type: 'string' },
+            description: 'UUIDs separados por coma (hasta 100)',
+          },
+          {
+            name: 'userId',
+            in: 'query',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Emojis utilizables',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['emojis'],
+                  properties: {
+                    emojis: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        required: ['id', 'serverId', 'name', 'animated'],
+                        properties: {
+                          id: { type: 'string', format: 'uuid' },
+                          serverId: { type: 'string', format: 'uuid' },
+                          name: { type: 'string' },
+                          animated: { type: 'boolean' },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '400': errorResponse('ids o userId inválido'),
+          '405': errorResponse('Método no permitido'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/internal/channels/{channelId}/membership': {
       get: {
         tags: ['Canales'],
@@ -1203,11 +1684,17 @@ export const openapi = {
                 schema: {
                   type: 'object',
                   additionalProperties: false,
-                  required: ['allowed', 'serverId', 'channelType', 'permissions'],
+                  required: ['allowed', 'serverId', 'channelType', 'permissions', 'blockedWords'],
                   properties: {
                     allowed: {
                       type: 'boolean',
                       description: 'True si y solo si permissions incluye VIEW_CHANNEL.',
+                    },
+                    blockedWords: {
+                      type: 'array',
+                      items: { type: 'string' },
+                      description:
+                        'Palabras prohibidas del servidor (filtro automático). Messaging rechaza con 422 los mensajes que las contengan como palabra completa. Siempre [] si allowed es false.',
                     },
                     serverId: {
                       type: 'string',
@@ -1216,14 +1703,37 @@ export const openapi = {
                     },
                     channelType: {
                       type: 'string',
-                      enum: ['TEXT', 'VOICE'],
-                      description: 'Tipo del canal (v2). Voice exige VOICE.',
+                      enum: ['TEXT', 'VOICE', 'THREAD'],
+                      description:
+                        'Tipo del canal (v2). Voice exige VOICE. THREAD hereda los overrides y defaults del canal padre.',
                     },
                     permissions: {
                       type: 'array',
                       items: { type: 'string', enum: [...VALID_PERMISSIONS] },
                       description:
-                        'Base de defaults y roles; para cada permiso prevalece el override explícito de mayor jerarquía. Owner o ADMINISTRATOR por rol recibe todo el catálogo. Puede ser no vacío con allowed=false.',
+                        'Base de defaults y roles; para cada permiso prevalece el override explícito de mayor jerarquía. Owner o ADMINISTRATOR por rol recibe todo el catálogo. Puede ser no vacío con allowed=false. Con un aislamiento vigente no trae SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE ni PIN_MESSAGES; MANAGE_MESSAGES se conserva. Messaging exige MANAGE_MESSAGES (o ADMINISTRATOR) para eliminar mensajes ajenos.',
+                    },
+                    timedOutUntil: {
+                      type: 'string',
+                      format: 'date-time',
+                      description:
+                        'Solo presente mientras el usuario está aislado temporalmente (campo aditivo: ausente = no aislado). Voice no lo deja publicar audio; messaging rechaza el envío. El owner nunca lo trae.',
+                    },
+                    serverName: {
+                      type: 'string',
+                      description:
+                        'Nombre del servidor. Solo si allowed (campo aditivo). Messaging lo guarda al reenviar un mensaje mostrando su origen.',
+                    },
+                    channelName: {
+                      type: 'string',
+                      description:
+                        'Nombre del canal (o del hilo). Solo si allowed (campo aditivo). Messaging lo guarda al reenviar un mensaje mostrando su origen.',
+                    },
+                    parentChannelId: {
+                      type: 'string',
+                      format: 'uuid',
+                      description:
+                        'Solo en hilos (channelType THREAD): el canal del que salió (campo aditivo; ausente fuera de un hilo). Messaging lo reenvía en message.created para que Notifications le aplique al hilo las preferencias de notificación de ese canal.',
                     },
                   },
                 },
@@ -1234,6 +1744,9 @@ export const openapi = {
                       serverId: '11111111-1111-4111-8111-111111111111',
                       channelType: 'VOICE',
                       permissions: ['VIEW_CHANNEL', 'SEND_MESSAGES', 'CONNECT_VOICE'],
+                      blockedWords: ['spoiler'],
+                      serverName: 'Discordia',
+                      channelName: 'general',
                     },
                   },
                   outsider: {
@@ -1242,6 +1755,7 @@ export const openapi = {
                       serverId: '11111111-1111-4111-8111-111111111111',
                       channelType: 'VOICE',
                       permissions: [],
+                      blockedWords: [],
                     },
                   },
                   noViewPermission: {
@@ -1250,6 +1764,7 @@ export const openapi = {
                       serverId: '11111111-1111-4111-8111-111111111111',
                       channelType: 'TEXT',
                       permissions: ['SEND_MESSAGES'],
+                      blockedWords: [],
                     },
                   },
                 },
@@ -1262,6 +1777,96 @@ export const openapi = {
             ...errorResponse('Método no permitido'),
             headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
           },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/internal/users/{userId}/visible-channels': {
+      post: {
+        tags: ['Canales'],
+        operationId: 'listUserVisibleChannels',
+        summary: 'Comprobar qué canales de una lista puede ver un usuario',
+        description:
+          'Consulta interna en lote para Notifications (no leídos e historial sin canales privados): devuelve los `channelIds` pedidos en los que el usuario tiene VIEW_CHANNEL, con las mismas reglas que /internal/channels/{channelId}/visibility (owner y ADMINISTRATOR por rol ven todo; sin Membership no se ve; con el servidor suspendido no se ve; un hilo se ve si se ve su canal padre). Los canales pueden ser de varios servidores. Los ids se deduplican y se devuelven en minúscula, en el orden pedido; los que no existen no aparecen. Si INTERNAL_SERVICE_TOKEN está configurado exige x-internal-token, como el resto de /internal/*.',
+        security: [],
+        parameters: [
+          {
+            name: 'userId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['channelIds'],
+                properties: {
+                  channelIds: {
+                    type: 'array',
+                    maxItems: MAX_VISIBLE_CHANNEL_IDS,
+                    items: { type: 'string', format: 'uuid' },
+                    description: `Hasta ${MAX_VISIBLE_CHANNEL_IDS} ids distintos por request (cabe en el límite de 16 KiB del body).`,
+                  },
+                },
+              },
+              examples: {
+                batch: {
+                  value: {
+                    channelIds: [
+                      '33333333-3333-4333-8333-333333333333',
+                      '66666666-6666-4666-8666-666666666666',
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Los canales pedidos que el usuario puede ver.',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['userId', 'visibleChannelIds'],
+                  properties: {
+                    userId: { type: 'string', format: 'uuid' },
+                    visibleChannelIds: {
+                      type: 'array',
+                      items: { type: 'string', format: 'uuid' },
+                      description: 'Subconjunto de channelIds con VIEW_CHANNEL.',
+                    },
+                  },
+                },
+                examples: {
+                  batch: {
+                    value: {
+                      userId: '44444444-4444-4444-8444-444444444444',
+                      visibleChannelIds: ['33333333-3333-4333-8333-333333333333'],
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '400': errorResponse('UUID o body inválidos'),
+          '401': errorResponse('x-internal-token ausente o inválido'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['POST'] } } },
+          },
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Se requiere application/json'),
           '500': errorResponse('Error interno'),
         },
       },
@@ -1502,7 +2107,7 @@ export const openapi = {
         tags: ['Servidores'],
         operationId: 'createServer',
         summary: 'Crear un servidor',
-        description: `Crea atómicamente el servidor, la membresía del owner y los canales iniciales general (TEXT) y general-voice (VOICE). El nombre se guarda sin espacios externos y admite hasta ${SERVER_NAME_MAX_LENGTH} caracteres por decisión del equipo. iconUrl es una referencia opcional ya obtenida desde el servicio de media: tiene que empezar con MEDIA_PUBLIC_BASE_URL (la base pública de discordia-media). El cuerpo admite hasta 16 KiB.`,
+        description: `Crea atómicamente el servidor, la membresía del owner y la estructura inicial de la plantilla elegida (template). Sin template (o custom) crea general (TEXT) y general-voice (VOICE) sin categoría; gaming, friends, study y school crean categorías con sus canales. El nombre se guarda sin espacios externos y admite hasta ${SERVER_NAME_MAX_LENGTH} caracteres por decisión del equipo. iconUrl es una referencia opcional ya obtenida desde el servicio de media con el purpose server_icon (MEDIA_PUBLIC_BASE_URL/server_icon/<uuid>.<jpeg|png|webp>, JPEG, PNG o WebP de hasta 5 MB); una URL de otro purpose da 400. El cuerpo admite hasta 16 KiB.`,
         security: [{ MockUserId: [] }],
         requestBody: {
           required: true,
@@ -1514,7 +2119,8 @@ export const openapi = {
                 withIcon: {
                   value: {
                     name: 'Mi servidor',
-                    iconUrl: 'http://localhost:9000/discordia-media/server-icon.png',
+                    iconUrl:
+                      'http://localhost:9000/discordia-media/server_icon/0f8fad5b-d9cb-469f-a165-70867728950e.png',
                   },
                 },
               },
@@ -1527,7 +2133,7 @@ export const openapi = {
             content: { 'application/json': { schema: { $ref: '#/components/schemas/Server' } } },
           },
           '400': errorResponse(
-            `JSON o campos inválidos; el nombre debe contener entre 1 y ${SERVER_NAME_MAX_LENGTH} caracteres e iconUrl debe ser null o una URL bajo MEDIA_PUBLIC_BASE_URL`,
+            `JSON o campos inválidos; el nombre debe contener entre 1 y ${SERVER_NAME_MAX_LENGTH} caracteres e iconUrl debe ser null o una imagen de media con el purpose server_icon`,
           ),
           '401': errorResponse('X-User-Id ausente o inválido'),
           '405': {
@@ -1572,6 +2178,29 @@ export const openapi = {
             headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
           },
           '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/templates': {
+      get: {
+        tags: ['Servidores'],
+        operationId: 'listServerTemplates',
+        summary: 'Listar las plantillas para crear un servidor',
+        description:
+          'Catálogo fijo de plantillas que acepta POST /servers en template: textos de la tarjeta y las categorías y canales que crea cada una. Orden de presentación: custom primero. No depende del usuario ni de la base, pero requiere identidad como el resto de /servers.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '200': {
+            description: 'Plantillas disponibles',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/ServerTemplateList' } },
+            },
+          },
+          '401': errorResponse('X-User-Id ausente o inválido'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
         },
       },
     },
@@ -1687,6 +2316,136 @@ export const openapi = {
         },
       },
     },
+    '/servers/{serverId}/members/me/timeout': {
+      get: {
+        tags: ['Membresías'],
+        operationId: 'getMyMemberTimeout',
+        summary: 'Consultar mi aislamiento temporal en un servidor',
+        description:
+          'Para cualquier miembro del servidor (el owner también tiene Membership), igual que la lista de miembros. Devuelve el fin del aislamiento vigente del usuario autenticado, o null si no está aislado o ya venció. El owner nunca figura aislado. Sirve para que el cliente muestre "Aislado hasta …" sin paginar miembros ni deducirlo de la falta de SEND_MESSAGES (que también ocurre en canales de solo lectura).',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Aislamiento propio vigente, o null.',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/MyMemberTimeout' } },
+            },
+          },
+          '400': errorResponse('serverId inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse(
+            'El usuario no es miembro del servidor, o el servidor está suspendido (detail "server is suspended")',
+          ),
+          '404': errorResponse('Servidor inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/members/{membershipId}/timeout': {
+      put: {
+        tags: ['Membresías'],
+        operationId: 'timeOutServerMember',
+        summary: 'Aislar temporalmente a un miembro',
+        description:
+          'Owner o miembro con un rol ADMINISTRATOR (misma política que kick y ban). El administrador solo puede aislar miembros de jerarquía estrictamente inferior. No permite aislarse, aislar al owner ni aislar a un miembro con ADMINISTRATOR. Mientras dure, check-membership y el listado de canales quitan SEND_MESSAGES, MENTION_ROLES, MENTION_EVERYONE y PIN_MESSAGES (MANAGE_MESSAGES se conserva) y check-membership agrega timedOutUntil (voice no deja publicar audio). Volver a aislar reemplaza until (upsert). El aislamiento va por usuario: irse y volver al servidor no lo levanta. Registra member.timeout.updated y un member.timeout.expired diferido hasta until, todo en una transacción Serializable.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'membershipId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/SetMemberTimeout' } },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Miembro aislado hasta until.',
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/MemberTimeout' } },
+            },
+          },
+          '400': errorResponse(
+            'UUID inválido, body inválido, durationSeconds fuera de la lista o intento de aislarse',
+          ),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse(
+            'Sin autoridad de moderación, jerarquía igual o superior, o servidor suspendido (detail "server is suspended")',
+          ),
+          '404': errorResponse('Servidor o Membership inexistente o ajena al servidor'),
+          '409': errorResponse('OWNER_CANNOT_BE_TIMED_OUT o ADMINISTRATOR_CANNOT_BE_TIMED_OUT'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PUT, DELETE'] } } },
+          },
+          '415': errorResponse('Content-Type distinto de application/json'),
+          '500': errorResponse('Error interno; todos los cambios se revierten'),
+        },
+      },
+      delete: {
+        tags: ['Membresías'],
+        operationId: 'liftServerMemberTimeout',
+        summary: 'Levantar el aislamiento temporal de un miembro',
+        description:
+          'Misma autoridad que para aislar (se permite levantárselo a un ADMINISTRATOR que recibió el rol después de que lo aislaran). Idempotente: responde 204 aunque no estuviera aislado o ya hubiera vencido. Los permisos vuelven en el acto. Solo registra member.timeout.updated (until null) si había un aislamiento vigente.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'membershipId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '204': { description: 'El miembro no queda aislado. Sin cuerpo.' },
+          '400': errorResponse('UUID inválido o intento sobre uno mismo'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse(
+            'Sin autoridad de moderación, jerarquía igual o superior, o servidor suspendido (detail "server is suspended")',
+          ),
+          '404': errorResponse('Servidor o Membership inexistente o ajena al servidor'),
+          '409': errorResponse('OWNER_CANNOT_BE_TIMED_OUT'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['PUT, DELETE'] } } },
+          },
+          '500': errorResponse('Error interno; todos los cambios se revierten'),
+        },
+      },
+    },
     '/servers/{serverId}/members': {
       get: {
         tags: ['Membresías'],
@@ -1738,6 +2497,175 @@ export const openapi = {
             headers: { Allow: { schema: { type: 'string', enum: ['GET'] } } },
           },
           '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/audit-log': {
+      get: {
+        tags: ['Auditoría'],
+        operationId: 'listServerAuditLog',
+        summary: 'Consultar el registro de auditoría de moderación del servidor',
+        description:
+          'Requiere propietario o miembro con ADMINISTRATOR. Incluye baneos, expulsiones, aislamientos y sus levantamientos, también de antiguos miembros. Filtra por action, actorId y userId. Orden estable por occurredAt e id, descendente por defecto o ascendente con order=asc. Reutiliza el historial de expedientes; no registra inicios de sesión ni reportes como sanciones.',
+        security: [{ AccessBearer: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+          {
+            name: 'limit',
+            in: 'query',
+            schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 },
+          },
+          {
+            name: 'cursor',
+            in: 'query',
+            schema: { type: 'string', minLength: 1 },
+            description: 'nextCursor de la página anterior.',
+          },
+          {
+            name: 'action',
+            in: 'query',
+            schema: {
+              type: 'string',
+              enum: [
+                'SERVER_BANNED',
+                'SERVER_UNBANNED',
+                'SERVER_KICKED',
+                'TIMEOUT_APPLIED',
+                'TIMEOUT_REMOVED',
+              ],
+            },
+          },
+          {
+            name: 'actorId',
+            in: 'query',
+            schema: { type: 'string' },
+            description:
+              'UUID del responsable; none selecciona acciones sin responsable registrado.',
+          },
+          {
+            name: 'userId',
+            in: 'query',
+            schema: { type: 'string', format: 'uuid' },
+            description: 'Usuario afectado.',
+          },
+          {
+            name: 'order',
+            in: 'query',
+            schema: { type: 'string', enum: ['asc', 'desc'], default: 'desc' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Acciones de moderación con responsable, destinatario y fecha.',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['data', 'nextCursor'],
+                  properties: {
+                    nextCursor: { type: 'string', nullable: true },
+                    data: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        required: [
+                          'id',
+                          'action',
+                          'actorId',
+                          'userId',
+                          'occurredAt',
+                          'reason',
+                          'until',
+                        ],
+                        properties: {
+                          id: { type: 'string', format: 'uuid' },
+                          action: {
+                            type: 'string',
+                            enum: [
+                              'SERVER_BANNED',
+                              'SERVER_UNBANNED',
+                              'SERVER_KICKED',
+                              'TIMEOUT_APPLIED',
+                              'TIMEOUT_REMOVED',
+                            ],
+                          },
+                          actorId: { type: 'string', format: 'uuid', nullable: true },
+                          userId: { type: 'string', format: 'uuid' },
+                          occurredAt: { type: 'string', format: 'date-time' },
+                          reason: { type: 'string', nullable: true },
+                          until: { type: 'string', format: 'date-time', nullable: true },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '400': errorResponse('UUID, limit, cursor o query inválidos'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Sin permiso de moderación o servidor suspendido'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': errorResponse('Método no permitido; solo GET'),
+        },
+      },
+    },
+    '/servers/{serverId}/audit-log/participants': {
+      get: {
+        tags: ['Auditoría'],
+        operationId: 'getAuditLogParticipants',
+        summary: 'Listar responsables y afectados de todo el historial',
+        description:
+          'Mismos permisos que el registro. Devuelve IDs únicos de todas las acciones del servidor, independientemente de la página y de los filtros. Incluye antiguos miembros y responsables no registrados (null).',
+        security: [{ AccessBearer: [] }],
+        parameters: [
+          {
+            name: 'serverId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'IDs para los selectores de responsable y afectado.',
+            headers: {
+              'Cache-Control': { schema: { type: 'string', enum: ['private, no-store'] } },
+            },
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['actorIds', 'userIds'],
+                  properties: {
+                    actorIds: {
+                      type: 'array',
+                      uniqueItems: true,
+                      items: { type: 'string', format: 'uuid', nullable: true },
+                    },
+                    userIds: {
+                      type: 'array',
+                      uniqueItems: true,
+                      items: { type: 'string', format: 'uuid' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '400': errorResponse('UUID o query inválidos'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Sin permiso de moderación o servidor suspendido'),
+          '404': errorResponse('Servidor inexistente'),
+          '405': errorResponse('Solo GET'),
         },
       },
     },
@@ -2073,7 +3001,7 @@ export const openapi = {
         operationId: 'listChannels',
         summary: 'Consultar los canales visibles y permisos efectivos del actor',
         description:
-          'Disponible para el propietario y los miembros. Solo incluye canales con VIEW_CHANNEL efectivo para la identidad autenticada, nunca un userId elegido por query. Conserva los campos de Channel y agrega effectivePermissions (incluye SEND_MESSAGES solo si está concedido). Resuelve defaults, roles y overrides jerárquicos igual que check-membership. Owner y ADMINISTRATOR por rol tienen bypass. Orden por categoryId (sin categoría primero), posición e ID; no renumera posiciones al filtrar. Cache-Control: private, no-store.',
+          'Disponible para el propietario y los miembros. Solo incluye canales con VIEW_CHANNEL efectivo para la identidad autenticada, nunca un userId elegido por query. Conserva los campos de Channel y agrega effectivePermissions (incluye SEND_MESSAGES solo si está concedido). Resuelve defaults, roles y overrides jerárquicos igual que check-membership. Owner y ADMINISTRATOR por rol tienen bypass. Excluye los hilos (type=THREAD), que se consultan por canal padre. Orden por categoryId (sin categoría primero), posición e ID; no renumera posiciones al filtrar. Cache-Control: private, no-store.',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -2262,6 +3190,195 @@ export const openapi = {
         },
       },
     },
+    '/servers/{serverId}/channels/{channelId}/threads': {
+      get: {
+        tags: ['Canales'],
+        operationId: 'listChannelThreads',
+        summary: 'Listar los hilos de un canal de texto',
+        description:
+          'Requiere VIEW_CHANNEL efectivo sobre el canal padre; los permisos de los hilos se heredan de él. Solo admite canales TEXT. Devuelve los hilos ordenados por creación descendente. Los archivados se omiten salvo includeArchived=true. Los hilos no aparecen en GET /servers/{serverId}/channels.',
+        security: [{ MockUserId: [] }],
+        parameters: [
+          ...['serverId', 'channelId'].map((name) => ({
+            name,
+            in: 'path' as const,
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          })),
+          {
+            name: 'includeArchived',
+            in: 'query' as const,
+            required: false,
+            schema: { type: 'boolean', default: false },
+            description: 'true incluye hilos archivados además de los activos.',
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Hilos visibles del canal, con sus permisos efectivos',
+            content: {
+              'application/json': {
+                schema: { type: 'array', items: { $ref: '#/components/schemas/Thread' } },
+              },
+            },
+          },
+          '400': errorResponse('UUID inválido o includeArchived distinto de true/false'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('El usuario no pertenece al servidor o no puede ver el canal'),
+          '404': errorResponse('Servidor o canal inexistente, o el canal no es de texto'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, POST'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+      post: {
+        tags: ['Canales'],
+        operationId: 'createChannelThread',
+        summary: 'Crear un hilo en un canal de texto',
+        description:
+          'Requiere VIEW_CHANNEL y SEND_MESSAGES efectivos sobre el canal padre. El creador queda como owner. sourceMessageId es opcional y permite vincular el hilo al mensaje del que nace, sea de quien sea (no hace falta ser su autor); messaging no se modifica porque los mensajes usan el UUID del hilo como canal. El nombre se recorta y admite entre 1 y 100 caracteres.',
+        security: [{ MockUserId: [] }],
+        parameters: ['serverId', 'channelId'].map((name) => ({
+          name,
+          in: 'path',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        })),
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/CreateThread' },
+              examples: {
+                fromMessage: {
+                  summary: 'Hilo nacido de un mensaje',
+                  value: {
+                    name: 'Plan de lanzamiento',
+                    sourceMessageId: '44444444-4444-4444-8444-444444444444',
+                  },
+                },
+                plain: { value: { name: 'Dudas del canal' } },
+              },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Hilo creado',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Thread' } } },
+          },
+          '400': errorResponse('JSON o UUID inválido; nombre vacío o mayor a 100 caracteres'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('El usuario no pertenece al servidor o no puede enviar mensajes'),
+          '404': errorResponse('Servidor o canal inexistente, o el canal no es de texto'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, POST'] } } },
+          },
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
+    '/servers/{serverId}/threads/{threadId}': {
+      parameters: ['serverId', 'threadId'].map((name) => ({
+        name,
+        in: 'path',
+        required: true,
+        schema: { type: 'string', format: 'uuid' },
+      })),
+      get: {
+        tags: ['Canales'],
+        operationId: 'getThread',
+        summary: 'Consultar un hilo',
+        description:
+          'Requiere VIEW_CHANNEL efectivo heredado del canal padre. Devuelve el hilo con archived y effectivePermissions. Cache-Control: private, no-store.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '200': {
+            description: 'Hilo visible',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Thread' } } },
+          },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('El usuario no pertenece al servidor o no puede ver el canal'),
+          '404': errorResponse('Servidor o hilo inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, PATCH, DELETE'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+      patch: {
+        tags: ['Canales'],
+        operationId: 'updateThread',
+        summary: 'Renombrar, archivar o resolver un hilo',
+        description:
+          'Solo el owner del hilo (quien lo inició) puede renombrarlo, archivarlo o marcarlo como resuelto; el owner del servidor y ADMINISTRATOR reciben 403. Como en Stack Overflow, acceptedMessageId destaca el mensaje que respondió y deja el hilo resuelto (resolvedAt se conserva si ya lo estaba); resolved false lo reabre y quita la respuesta destacada; acceptedMessageId null solo quita el destacado. Resolver, destacar una respuesta nueva y reabrir agregan una entrada a resolutionEvents (RESOLVED, ANSWER_ACCEPTED con messageId, REOPENED); quitar el destacado no. messaging no se consulta: el mensaje no se valida y los clientes lo resaltan si lo encuentran en el hilo. Al archivar se registra archivedAt; desarchivar lo limpia. Un hilo archivado queda de solo lectura salvo para su owner o un administrador. Cambiar el nombre registra una entrada en renames. Crear y editar un hilo publica server.order.updated para que los clientes recarguen sus hilos. Los campos omitidos se conservan.',
+        security: [{ MockUserId: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/UpdateThread' },
+              examples: {
+                rename: { value: { name: 'Plan de lanzamiento v2' } },
+                archive: { value: { archived: true } },
+                unarchive: { value: { archived: false } },
+                resolve: { value: { resolved: true } },
+                acceptAnswer: {
+                  value: { acceptedMessageId: '44444444-4444-4444-8444-444444444444' },
+                },
+                reopen: { value: { resolved: false } },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Hilo actualizado',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Thread' } } },
+          },
+          '400': errorResponse(
+            'JSON inválido, sin campos, nombre fuera de rango o resolved false con acceptedMessageId',
+          ),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Requiere ser owner del hilo o ADMINISTRATOR'),
+          '404': errorResponse('Servidor o hilo inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, PATCH, DELETE'] } } },
+          },
+          '413': errorResponse('Cuerpo mayor a 16 KiB'),
+          '415': errorResponse('Content-Type debe ser application/json'),
+          '500': errorResponse('Error interno'),
+        },
+      },
+      delete: {
+        tags: ['Canales'],
+        operationId: 'deleteThread',
+        summary: 'Eliminar un hilo',
+        description:
+          'El owner del hilo o un miembro con ADMINISTRATOR por rol asignado puede eliminarlo. Se emite channel.deleted para el hilo y su historial queda inaccesible por el borrado en cascada.',
+        security: [{ MockUserId: [] }],
+        responses: {
+          '204': { description: 'Hilo eliminado; sin cuerpo' },
+          '400': errorResponse('UUID inválido'),
+          '401': errorResponse('Identidad ausente o inválida'),
+          '403': errorResponse('Requiere ser owner del hilo o ADMINISTRATOR'),
+          '404': errorResponse('Servidor o hilo inexistente'),
+          '405': {
+            ...errorResponse('Método no permitido'),
+            headers: { Allow: { schema: { type: 'string', enum: ['GET, PATCH, DELETE'] } } },
+          },
+          '500': errorResponse('Error interno'),
+        },
+      },
+    },
     '/servers/{serverId}/invites': {
       post: {
         tags: ['Invitaciones'],
@@ -2388,7 +3505,7 @@ export const openapi = {
         operationId: 'createOwnershipTransfer',
         summary: 'Solicitar la transferencia de propiedad del servidor',
         description:
-          'Solo el propietario actual puede iniciar una transferencia hacia un miembro del servidor. La solicitud se crea con estado PENDING y no modifica el ownership ni las membresías. El destinatario debe aceptar expresamente para convertirse en el nuevo propietario. Solo puede existir una transferencia pendiente por servidor y no existe expiración automática. Repetir la solicitud al mismo destinatario devuelve 200 con la solicitud existente. Iniciar una solicitud hacia otro destinatario mientras existe una pendiente devuelve 409 Conflict. La creación de la solicitud no genera el evento ownership.transferred.',
+          'Solo el propietario actual puede iniciar una transferencia hacia un miembro del servidor. La solicitud se crea con estado PENDING y no modifica el ownership ni las membresías. El destinatario debe aceptar expresamente para convertirse en el nuevo propietario. Solo puede existir una transferencia pendiente por servidor y no existe expiración automática. Repetir la solicitud al mismo destinatario devuelve 200 con la solicitud existente. Iniciar una solicitud hacia otro destinatario mientras existe una pendiente devuelve 409 Conflict. La creación de la solicitud no genera el evento ownership.transferred: registra ownership.transfer.requested en la outbox, solo cuando la crea (201); el 200 idempotente no lo repite.',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -2488,7 +3605,7 @@ export const openapi = {
         operationId: 'rejectOwnershipTransfer',
         summary: 'Rechazar una transferencia de propiedad',
         description:
-          'Solo el destinatario de la transferencia puede rechazarla. Marca la transferencia como REJECTED sin modificar el ownerId del servidor ni emitir eventos. Es idempotente ante reintentos.',
+          'Solo el destinatario de la transferencia puede rechazarla. Marca la transferencia como REJECTED sin modificar el ownerId del servidor y registra ownership.transfer.rejected en la outbox en la misma transacción. Es idempotente ante reintentos (un reintento no genera otro evento).',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -2530,7 +3647,7 @@ export const openapi = {
         operationId: 'cancelOwnershipTransfer',
         summary: 'Cancelar una transferencia de propiedad',
         description:
-          'Solo el owner actual que inició la transferencia puede cancelarla. Marca la transferencia como CANCELLED, liberando el slot de transferencia pendiente del servidor para poder iniciar otra. Es idempotente ante reintentos autorizados.',
+          'Solo el owner actual que inició la transferencia puede cancelarla. Marca la transferencia como CANCELLED, liberando el slot de transferencia pendiente del servidor para poder iniciar otra, y registra ownership.transfer.cancelled (reason OWNER) en la outbox en la misma transacción. Es idempotente ante reintentos autorizados (un reintento no genera otro evento).',
         security: [{ MockUserId: [] }],
         parameters: [
           {
@@ -2649,6 +3766,13 @@ export const openapi = {
   },
   components: {
     securitySchemes: {
+      AccessBearer: {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+        description:
+          'Access token de discordia-users. Servers verifica firma, vencimiento, revocación y permisos actuales del servidor; ignora X-User-Id y X-User-Role.',
+      },
       MockUserId: {
         type: 'apiKey',
         in: 'header',
@@ -2663,6 +3787,75 @@ export const openapi = {
       },
     },
     schemas: {
+      BoostBenefits: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['emojiCapacity', 'customBanner'],
+        properties: {
+          emojiCapacity: { type: 'integer', example: 100 },
+          customBanner: { type: 'boolean' },
+        },
+      },
+      BoostLevel: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['level', 'requiredBoosts', 'benefits'],
+        properties: {
+          level: { type: 'integer', enum: [1, 2, 3] },
+          requiredBoosts: { type: 'integer', enum: [5, 15, 30] },
+          benefits: { $ref: '#/components/schemas/BoostBenefits' },
+        },
+      },
+      ServerBoosts: {
+        type: 'object',
+        additionalProperties: false,
+        required: [
+          'serverId',
+          'boostCount',
+          'level',
+          'benefits',
+          'nextLevel',
+          'levels',
+          'myBoosts',
+        ],
+        properties: {
+          serverId: { type: 'string', format: 'uuid' },
+          boostCount: { type: 'integer', minimum: 0 },
+          level: { type: 'integer', enum: [0, 1, 2, 3] },
+          benefits: { $ref: '#/components/schemas/BoostBenefits' },
+          nextLevel: {
+            nullable: true,
+            allOf: [{ $ref: '#/components/schemas/BoostLevel' }],
+            description: 'null en el nivel máximo; incluye missingBoosts',
+          },
+          levels: { type: 'array', items: { $ref: '#/components/schemas/BoostLevel' } },
+          myBoosts: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: ['id', 'pricePoints', 'boostedAt'],
+              properties: {
+                id: { type: 'string', format: 'uuid' },
+                pricePoints: { type: 'integer' },
+                boostedAt: { type: 'string', format: 'date-time' },
+              },
+            },
+          },
+        },
+      },
+      ServerBoostMutation: {
+        allOf: [
+          { $ref: '#/components/schemas/ServerBoosts' },
+          {
+            type: 'object',
+            required: ['boostId', 'levelChanged'],
+            properties: {
+              boostId: { type: 'string', format: 'uuid' },
+              levelChanged: { type: 'boolean' },
+            },
+          },
+        ],
+      },
       BatchChannelPermissionsInput: {
         type: 'object',
         additionalProperties: false,
@@ -2712,7 +3905,7 @@ export const openapi = {
         additionalProperties: false,
         required: ['allow', 'deny'],
         description:
-          'TEXT: VIEW_CHANNEL/SEND_MESSAGES/MENTION_ROLES/MENTION_EVERYONE. VOICE: VIEW_CHANNEL/CONNECT_VOICE. ADMINISTRATOR prohibido. Sin intersección; duplicados normalizados. Incompatibles: 400 sin conversión histórica.',
+          'TEXT: VIEW_CHANNEL/SEND_MESSAGES/MENTION_ROLES/MENTION_EVERYONE/PIN_MESSAGES/MANAGE_MESSAGES. VOICE: VIEW_CHANNEL/CONNECT_VOICE/SEND_MESSAGES/MENTION_ROLES/MENTION_EVERYONE. ADMINISTRATOR prohibido. Sin intersección; duplicados normalizados. Incompatibles: 400 sin conversión histórica.',
         properties: {
           allow: { type: 'array', items: { type: 'string', enum: configurableChannelPermissions } },
           deny: { type: 'array', items: { type: 'string', enum: configurableChannelPermissions } },
@@ -2794,6 +3987,82 @@ export const openapi = {
             items: { type: 'string', enum: [...VALID_PERMISSIONS] },
             description:
               'Reemplazo completo. Vacío permitido; duplicados se normalizan y el resultado se ordena.',
+          },
+        },
+      },
+      ServerEmoji: {
+        type: 'object',
+        required: ['id', 'serverId', 'name', 'url', 'animated', 'createdBy', 'createdAt'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          name: { type: 'string', pattern: '^[A-Za-z0-9_]{2,32}$' },
+          url: { type: 'string', format: 'uri' },
+          animated: { type: 'boolean' },
+          createdBy: { type: 'string', format: 'uuid' },
+          createdAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      ServerEmojiList: {
+        type: 'object',
+        required: ['serverId', 'emojis', 'capacity', 'canManage'],
+        properties: {
+          serverId: { type: 'string', format: 'uuid' },
+          emojis: { type: 'array', items: { $ref: '#/components/schemas/ServerEmoji' } },
+          capacity: { type: 'integer', example: 50 },
+          canManage: { type: 'boolean' },
+        },
+      },
+      CreateServerEmoji: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name', 'objectKey'],
+        properties: {
+          name: { type: 'string', pattern: '^[A-Za-z0-9_]{2,32}$', example: 'party_blob' },
+          objectKey: { type: 'string', example: 'emoji/0b0f7c4e-8e57-4b3c-9d8e-2a3c1d9f0a11.png' },
+        },
+      },
+      ResolvedEmoji: {
+        type: 'object',
+        required: ['id', 'serverId', 'name', 'url', 'animated', 'available'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          url: { type: 'string', format: 'uri' },
+          animated: { type: 'boolean' },
+          available: { type: 'boolean', description: 'false si el emoji fue eliminado' },
+        },
+      },
+      UpdateWordFilter: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['words'],
+        properties: {
+          words: {
+            type: 'array',
+            maxItems: MAX_BLOCKED_WORDS,
+            items: {
+              type: 'string',
+              minLength: 1,
+              maxLength: MAX_BLOCKED_WORD_LENGTH,
+              description: 'Una sola palabra, solo letras o números (con tildes).',
+            },
+          },
+        },
+        example: { words: ['spoiler', 'troll'] },
+      },
+      WordFilter: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['serverId', 'words', 'canManage'],
+        properties: {
+          serverId: { type: 'string', format: 'uuid' },
+          words: { type: 'array', items: { type: 'string' } },
+          canManage: {
+            type: 'boolean',
+            enum: [true],
+            description: 'Siempre true: solo quien modera recibe 200.',
           },
         },
       },
@@ -3122,8 +4391,64 @@ export const openapi = {
             minLength: 1,
             nullable: true,
             description:
-              'URL bajo MEDIA_PUBLIC_BASE_URL (almacenamiento de discordia-media) o null. Formato y tamaño los valida media en el presigned upload.',
+              'URL de una imagen subida a discordia-media con el purpose server_icon (MEDIA_PUBLIC_BASE_URL/server_icon/<uuid>.<jpeg|png|webp>) o null. Media solo firma ese purpose para JPEG, PNG o WebP de hasta 5 MB, así que la key garantiza el tipo y el tamaño; una URL de otro purpose (attachment, avatar, emoji, server_banner) da 400.',
           },
+          template: {
+            type: 'string',
+            enum: [...SERVER_TEMPLATE_IDS],
+            default: 'custom',
+            description:
+              'Estructura inicial de categorías y canales. custom = general + general-voice sin categoría.',
+          },
+        },
+      },
+      ServerTemplateChannel: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name', 'type'],
+        properties: {
+          name: { type: 'string' },
+          type: { type: 'string', enum: ['TEXT', 'VOICE'] },
+        },
+      },
+      ServerTemplate: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'title', 'emoji', 'description', 'uncategorized', 'categories'],
+        properties: {
+          id: { type: 'string', enum: [...SERVER_TEMPLATE_IDS] },
+          title: { type: 'string' },
+          emoji: { type: 'string' },
+          description: { type: 'string' },
+          uncategorized: {
+            type: 'array',
+            description: 'Canales sin categoría, en orden (posición 0..n).',
+            items: { $ref: '#/components/schemas/ServerTemplateChannel' },
+          },
+          categories: {
+            type: 'array',
+            description: 'Categorías en orden, cada una con sus canales en orden.',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['name', 'channels'],
+              properties: {
+                name: { type: 'string' },
+                channels: {
+                  type: 'array',
+                  items: { $ref: '#/components/schemas/ServerTemplateChannel' },
+                },
+              },
+            },
+          },
+        },
+      },
+      ServerTemplateList: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['data'],
+        properties: {
+          data: { type: 'array', items: { $ref: '#/components/schemas/ServerTemplate' } },
         },
       },
       UpdateServerRequest: {
@@ -3142,14 +4467,14 @@ export const openapi = {
             minLength: 1,
             nullable: true,
             description:
-              'URL pública del purpose server_icon de media (tiene que empezar con MEDIA_PUBLIC_BASE_URL); null quita el ícono.',
+              'URL de una imagen subida a discordia-media con el purpose server_icon (MEDIA_PUBLIC_BASE_URL/server_icon/<uuid>.<jpeg|png|webp>); null quita el ícono. Media solo firma ese purpose para JPEG, PNG o WebP de hasta 5 MB: una URL de otro purpose (attachment, avatar, emoji, server_banner) da 400 y no se guarda nada.',
           },
           bannerUrl: {
             type: 'string',
             minLength: 1,
             nullable: true,
             description:
-              'URL pública del purpose server_banner de media (tiene que empezar con MEDIA_PUBLIC_BASE_URL); null quita el banner. La consigna lo asocia al nivel 2 de boost: hoy está habilitado para todo servidor (único punto de chequeo: canUseServerBanner).',
+              'URL de una imagen subida a discordia-media con el purpose server_banner (MEDIA_PUBLIC_BASE_URL/server_banner/<uuid>.<jpeg|png|webp>); null quita el banner. Media solo firma ese purpose para JPEG, PNG o WebP de hasta 5 MB: una URL de otro purpose (attachment, avatar, emoji, server_icon) da 400 y no se guarda nada. Requiere el nivel 2 de boost (15 boosts activos); sin él, poner un banner nuevo responde 403 CUSTOM_BANNER_LOCKED (único punto de chequeo: canUseServerBanner). Quitarlo (null) siempre se permite.',
           },
         },
       },
@@ -3321,6 +4646,148 @@ export const openapi = {
           },
         ],
       },
+      CreateThread: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name'],
+        properties: {
+          name: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 100,
+            description: 'Se recortan los espacios externos.',
+          },
+          sourceMessageId: {
+            type: 'string',
+            format: 'uuid',
+            nullable: true,
+            description:
+              'Opcional. Mensaje del canal padre desde el que se crea el hilo; no se valida contra messaging.',
+          },
+        },
+      },
+      UpdateThread: {
+        type: 'object',
+        additionalProperties: false,
+        minProperties: 1,
+        properties: {
+          name: { type: 'string', minLength: 1, maxLength: 100 },
+          archived: {
+            type: 'boolean',
+            description:
+              'true registra archivedAt y deja el hilo de solo lectura; false lo reactiva y limpia archivedAt.',
+          },
+          resolved: {
+            type: 'boolean',
+            description:
+              'true marca el hilo como resuelto; false lo reabre y quita acceptedMessageId.',
+          },
+          acceptedMessageId: {
+            type: 'string',
+            format: 'uuid',
+            nullable: true,
+            description:
+              'Mensaje del hilo destacado como respuesta; un UUID deja el hilo resuelto y null quita el destacado.',
+          },
+        },
+      },
+      Thread: {
+        type: 'object',
+        additionalProperties: false,
+        required: [
+          'id',
+          'serverId',
+          'name',
+          'type',
+          'topic',
+          'categoryId',
+          'position',
+          'createdAt',
+          'parentChannelId',
+          'ownerId',
+          'archived',
+          'archivedAt',
+          'sourceMessageId',
+          'resolved',
+          'resolvedAt',
+          'acceptedMessageId',
+          'effectivePermissions',
+          'renames',
+          'resolutionEvents',
+        ],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          type: { type: 'string', enum: ['THREAD'] },
+          topic: { type: 'string', nullable: true, maxLength: 1024 },
+          categoryId: { type: 'string', format: 'uuid', nullable: true },
+          position: { type: 'integer', minimum: 0 },
+          createdAt: { type: 'string', format: 'date-time' },
+          parentChannelId: {
+            type: 'string',
+            format: 'uuid',
+            description: 'Canal TEXT del que se heredan los permisos.',
+          },
+          ownerId: { type: 'string', format: 'uuid' },
+          archived: { type: 'boolean' },
+          archivedAt: { type: 'string', format: 'date-time', nullable: true },
+          sourceMessageId: { type: 'string', format: 'uuid', nullable: true },
+          resolved: { type: 'boolean' },
+          resolvedAt: { type: 'string', format: 'date-time', nullable: true },
+          acceptedMessageId: {
+            type: 'string',
+            format: 'uuid',
+            nullable: true,
+            description: 'Mensaje del hilo destacado como respuesta.',
+          },
+          renames: {
+            type: 'array',
+            description:
+              'Cambios de nombre en orden cronológico. Los clientes los muestran como avisos del sistema dentro del hilo.',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['id', 'actorId', 'name', 'createdAt'],
+              properties: {
+                id: { type: 'string', format: 'uuid' },
+                actorId: { type: 'string', format: 'uuid' },
+                name: { type: 'string' },
+                createdAt: { type: 'string', format: 'date-time' },
+              },
+            },
+          },
+          resolutionEvents: {
+            type: 'array',
+            description:
+              'Resoluciones en orden cronológico. Los clientes las muestran como avisos del sistema dentro del hilo.',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['id', 'actorId', 'kind', 'messageId', 'createdAt'],
+              properties: {
+                id: { type: 'string', format: 'uuid' },
+                actorId: { type: 'string', format: 'uuid' },
+                kind: { type: 'string', enum: ['RESOLVED', 'ANSWER_ACCEPTED', 'REOPENED'] },
+                messageId: {
+                  type: 'string',
+                  format: 'uuid',
+                  nullable: true,
+                  description: 'Mensaje destacado; solo en ANSWER_ACCEPTED.',
+                },
+                createdAt: { type: 'string', format: 'date-time' },
+              },
+            },
+          },
+          effectivePermissions: {
+            type: 'array',
+            uniqueItems: true,
+            items: { type: 'string', enum: VALID_PERMISSIONS },
+            description:
+              'Permisos efectivos heredados del canal padre. En hilos archivados SEND_MESSAGES solo aparece para el owner o un administrador.',
+          },
+        },
+      },
       CreateInvitation: {
         type: 'object',
         additionalProperties: false,
@@ -3414,6 +4881,13 @@ export const openapi = {
           membershipId: { type: 'string', format: 'uuid' },
           userId: { type: 'string', format: 'uuid' },
           joinedAt: { type: 'string', format: 'date-time' },
+          timedOutUntil: {
+            type: 'string',
+            format: 'date-time',
+            nullable: true,
+            description:
+              'Solo en GET /servers/{serverId}/members: fin del aislamiento temporal vigente, o null si no está aislado o ya venció.',
+          },
         },
       },
       MemberList: {
@@ -3573,6 +5047,228 @@ export const openapi = {
           },
         },
       },
+      DossierServer: {
+        type: 'object',
+        required: ['id', 'name', 'ownerId', 'suspendedAt'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          ownerId: { type: 'string', format: 'uuid' },
+          suspendedAt: { type: 'string', format: 'date-time', nullable: true },
+        },
+      },
+      StaffUserDossier: {
+        type: 'object',
+        required: ['memberships', 'reports', 'recentJoins', 'moderationActions'],
+        properties: {
+          memberships: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: ['id', 'joinedAt', 'server'],
+              properties: {
+                id: { type: 'string', format: 'uuid' },
+                joinedAt: { type: 'string', format: 'date-time' },
+                server: { $ref: '#/components/schemas/DossierServer' },
+              },
+            },
+          },
+          recentJoins: {
+            type: 'array',
+            maxItems: 20,
+            items: {
+              type: 'object',
+              required: ['id', 'joinedAt', 'leftAt', 'server'],
+              properties: {
+                id: { type: 'string', format: 'uuid' },
+                joinedAt: { type: 'string', format: 'date-time' },
+                leftAt: { type: 'string', format: 'date-time', nullable: true },
+                server: { $ref: '#/components/schemas/DossierServer' },
+              },
+            },
+          },
+          reports: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: [
+                'id',
+                'targetType',
+                'reporterId',
+                'messageId',
+                'channelId',
+                'messageContent',
+                'reason',
+                'status',
+                'createdAt',
+                'resolvedAt',
+                'resolvedBy',
+                'server',
+              ],
+              properties: {
+                id: { type: 'string', format: 'uuid' },
+                targetType: { type: 'string', enum: ['USER', 'MESSAGE'] },
+                reporterId: { type: 'string', format: 'uuid' },
+                messageId: { type: 'string', format: 'uuid', nullable: true },
+                channelId: { type: 'string', format: 'uuid', nullable: true },
+                messageContent: { type: 'string', nullable: true },
+                reason: { type: 'string' },
+                status: { type: 'string', enum: ['PENDING', 'RESOLVED', 'DISMISSED'] },
+                createdAt: { type: 'string', format: 'date-time' },
+                resolvedAt: { type: 'string', format: 'date-time', nullable: true },
+                resolvedBy: { type: 'string', format: 'uuid', nullable: true },
+                server: { $ref: '#/components/schemas/DossierServer' },
+              },
+            },
+          },
+          moderationActions: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: [
+                'id',
+                'serverId',
+                'serverName',
+                'action',
+                'actorId',
+                'reason',
+                'occurredAt',
+                'until',
+              ],
+              properties: {
+                id: { type: 'string', format: 'uuid' },
+                serverId: { type: 'string', format: 'uuid' },
+                serverName: { type: 'string', nullable: true },
+                action: {
+                  type: 'string',
+                  enum: [
+                    'SERVER_BANNED',
+                    'SERVER_UNBANNED',
+                    'SERVER_KICKED',
+                    'TIMEOUT_APPLIED',
+                    'TIMEOUT_REMOVED',
+                  ],
+                },
+                actorId: { type: 'string', format: 'uuid', nullable: true },
+                reason: { type: 'string', nullable: true },
+                occurredAt: { type: 'string', format: 'date-time' },
+                until: { type: 'string', format: 'date-time', nullable: true },
+              },
+            },
+          },
+        },
+      },
+      StaffServerDossier: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['server', 'reports', 'suspensions', 'moderationActions'],
+        properties: {
+          server: { $ref: '#/components/schemas/StaffServer' },
+          suspensions: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/StaffServerSuspension' },
+          },
+          reports: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/StaffServerDossierReport' },
+          },
+          moderationActions: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/StaffServerDossierAction' },
+          },
+        },
+      },
+      StaffServerDossierReport: {
+        type: 'object',
+        additionalProperties: false,
+        required: [
+          'id',
+          'targetType',
+          'targetUserId',
+          'reporterId',
+          'messageId',
+          'channelId',
+          'messageContent',
+          'reason',
+          'status',
+          'createdAt',
+          'resolvedAt',
+          'resolvedBy',
+        ],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          targetType: { type: 'string', enum: ['USER', 'MESSAGE'] },
+          targetUserId: { type: 'string', format: 'uuid' },
+          reporterId: { type: 'string', format: 'uuid' },
+          messageId: { type: 'string', format: 'uuid', nullable: true },
+          channelId: { type: 'string', format: 'uuid', nullable: true },
+          messageContent: { type: 'string', nullable: true },
+          reason: { type: 'string' },
+          status: { type: 'string', enum: ['PENDING', 'RESOLVED', 'DISMISSED'] },
+          createdAt: { type: 'string', format: 'date-time' },
+          resolvedAt: { type: 'string', format: 'date-time', nullable: true },
+          resolvedBy: { type: 'string', format: 'uuid', nullable: true },
+        },
+      },
+      StaffServerDossierAction: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'userId', 'action', 'actorId', 'reason', 'occurredAt', 'until'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          userId: { type: 'string', format: 'uuid' },
+          action: {
+            type: 'string',
+            enum: [
+              'SERVER_BANNED',
+              'SERVER_UNBANNED',
+              'SERVER_KICKED',
+              'TIMEOUT_APPLIED',
+              'TIMEOUT_REMOVED',
+            ],
+          },
+          actorId: { type: 'string', format: 'uuid', nullable: true },
+          reason: { type: 'string', nullable: true },
+          occurredAt: { type: 'string', format: 'date-time' },
+          until: { type: 'string', format: 'date-time', nullable: true },
+        },
+      },
+      StaffServerActivity: {
+        type: 'object',
+        required: [
+          'serverId',
+          'period',
+          'from',
+          'to',
+          'messagesSent',
+          'activeMembers',
+          'newMembers',
+          'hasActivity',
+        ],
+        properties: {
+          serverId: { type: 'string', format: 'uuid' },
+          period: { type: 'string', enum: ['7d', '30d', '90d'] },
+          from: { type: 'string', format: 'date-time' },
+          to: { type: 'string', format: 'date-time' },
+          messagesSent: { type: 'integer', minimum: 0 },
+          activeMembers: { type: 'integer', minimum: 0 },
+          newMembers: { type: 'integer', minimum: 0 },
+          hasActivity: { type: 'boolean' },
+          daily: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: ['date', 'messagesSent', 'newMembers'],
+              properties: {
+                date: { type: 'string', format: 'date' },
+                messagesSent: { type: 'integer', minimum: 0 },
+                newMembers: { type: 'integer', minimum: 0 },
+                activeMembers: { type: 'integer', minimum: 0 },
+              },
+            },
+          },
+        },
+      },
       StaffServer: {
         type: 'object',
         additionalProperties: false,
@@ -3671,6 +5367,90 @@ export const openapi = {
           },
         },
       },
+      SetMemberTimeout: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['durationSeconds'],
+        properties: {
+          durationSeconds: {
+            type: 'integer',
+            enum: [...MEMBER_TIMEOUT_DURATIONS_SECONDS],
+            description: '60 s, 5 min, 10 min, 1 h, 1 día o 1 semana. Otro valor devuelve 400.',
+          },
+          reason: {
+            type: 'string',
+            nullable: true,
+            maxLength: MAX_MEMBER_TIMEOUT_REASON_LENGTH,
+            description:
+              'Opcional; se recorta y una cadena vacía cuenta como null. No sale en eventos.',
+          },
+        },
+      },
+      MemberTimeout: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['userId', 'until'],
+        properties: {
+          userId: { type: 'string', format: 'uuid' },
+          until: { type: 'string', format: 'date-time', description: 'Fin del aislamiento (UTC).' },
+        },
+      },
+      MyMemberTimeout: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['timedOutUntil'],
+        properties: {
+          timedOutUntil: {
+            type: 'string',
+            format: 'date-time',
+            nullable: true,
+            description: 'Fin del aislamiento vigente (UTC), o null.',
+          },
+        },
+      },
+      MemberTimeoutUpdatedEvent: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['eventId', 'type', 'occurredAt', 'payload'],
+        description:
+          'Exchange discordia.servers, routing key member.timeout.updated. Al aislar, reemplazar o levantar (until null). Es un aviso: los consumidores vuelven a consultar los permisos.',
+        properties: {
+          eventId: { type: 'string', format: 'uuid' },
+          type: { type: 'string', enum: ['member.timeout.updated'] },
+          occurredAt: { type: 'string', format: 'date-time' },
+          payload: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['serverId', 'userId', 'until'],
+            properties: {
+              serverId: { type: 'string', format: 'uuid' },
+              userId: { type: 'string', format: 'uuid' },
+              until: { type: 'string', format: 'date-time', nullable: true },
+            },
+          },
+        },
+      },
+      MemberTimeoutExpiredEvent: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['eventId', 'type', 'occurredAt', 'payload'],
+        description:
+          'Exchange discordia.servers, routing key member.timeout.expired. Diferido: se publica cuando vence until (occurredAt = until). Puede llegar aunque el aislamiento se haya levantado o reemplazado: los consumidores vuelven a consultar los permisos.',
+        properties: {
+          eventId: { type: 'string', format: 'uuid' },
+          type: { type: 'string', enum: ['member.timeout.expired'] },
+          occurredAt: { type: 'string', format: 'date-time' },
+          payload: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['serverId', 'userId'],
+            properties: {
+              serverId: { type: 'string', format: 'uuid' },
+              userId: { type: 'string', format: 'uuid' },
+            },
+          },
+        },
+      },
       MembershipRevokedEvent: {
         type: 'object',
         additionalProperties: false,
@@ -3720,6 +5500,110 @@ export const openapi = {
           previousOwnerId: { type: 'string', format: 'uuid' },
           newOwnerId: { type: 'string', format: 'uuid' },
           transferredAt: { type: 'string', format: 'date-time' },
+          requestedAt: {
+            type: 'string',
+            format: 'date-time',
+            description:
+              'Cuándo se pidió la transferencia. Siempre presente desde este cambio; los eventos anteriores que sigan en la outbox no lo traen.',
+          },
+        },
+      },
+      OwnershipTransferRequestedEvent: {
+        type: 'object',
+        additionalProperties: false,
+        description:
+          'Exchange discordia.servers, routing key ownership.transfer.requested. Solo cuando la solicitud se crea de verdad. occurredAt = requestedAt.',
+        required: ['eventId', 'type', 'occurredAt', 'payload'],
+        properties: {
+          eventId: { type: 'string', format: 'uuid' },
+          type: { type: 'string', enum: ['ownership.transfer.requested'] },
+          occurredAt: { type: 'string', format: 'date-time' },
+          payload: { $ref: '#/components/schemas/OwnershipTransferRequestedPayload' },
+        },
+      },
+      OwnershipTransferRequestedPayload: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['transferId', 'serverId', 'fromOwnerId', 'toUserId', 'requestedAt'],
+        properties: {
+          transferId: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          fromOwnerId: { type: 'string', format: 'uuid' },
+          toUserId: { type: 'string', format: 'uuid' },
+          requestedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      OwnershipTransferRejectedEvent: {
+        type: 'object',
+        additionalProperties: false,
+        description:
+          'Exchange discordia.servers, routing key ownership.transfer.rejected. occurredAt = resolvedAt.',
+        required: ['eventId', 'type', 'occurredAt', 'payload'],
+        properties: {
+          eventId: { type: 'string', format: 'uuid' },
+          type: { type: 'string', enum: ['ownership.transfer.rejected'] },
+          occurredAt: { type: 'string', format: 'date-time' },
+          payload: { $ref: '#/components/schemas/OwnershipTransferRejectedPayload' },
+        },
+      },
+      OwnershipTransferRejectedPayload: {
+        type: 'object',
+        additionalProperties: false,
+        required: [
+          'transferId',
+          'serverId',
+          'fromOwnerId',
+          'toUserId',
+          'requestedAt',
+          'resolvedAt',
+        ],
+        properties: {
+          transferId: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          fromOwnerId: { type: 'string', format: 'uuid' },
+          toUserId: { type: 'string', format: 'uuid' },
+          requestedAt: { type: 'string', format: 'date-time' },
+          resolvedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      OwnershipTransferCancelledEvent: {
+        type: 'object',
+        additionalProperties: false,
+        description:
+          'Exchange discordia.servers, routing key ownership.transfer.cancelled. Uno por transferencia cancelada: por el owner o porque el destinatario dejó de ser miembro. occurredAt = resolvedAt.',
+        required: ['eventId', 'type', 'occurredAt', 'payload'],
+        properties: {
+          eventId: { type: 'string', format: 'uuid' },
+          type: { type: 'string', enum: ['ownership.transfer.cancelled'] },
+          occurredAt: { type: 'string', format: 'date-time' },
+          payload: { $ref: '#/components/schemas/OwnershipTransferCancelledPayload' },
+        },
+      },
+      OwnershipTransferCancelledPayload: {
+        type: 'object',
+        additionalProperties: false,
+        required: [
+          'transferId',
+          'serverId',
+          'fromOwnerId',
+          'toUserId',
+          'requestedAt',
+          'resolvedAt',
+          'reason',
+        ],
+        properties: {
+          transferId: { type: 'string', format: 'uuid' },
+          serverId: { type: 'string', format: 'uuid' },
+          fromOwnerId: { type: 'string', format: 'uuid' },
+          toUserId: { type: 'string', format: 'uuid' },
+          requestedAt: { type: 'string', format: 'date-time' },
+          resolvedAt: { type: 'string', format: 'date-time' },
+          reason: {
+            type: 'string',
+            enum: ['OWNER', 'RECIPIENT_LEFT', 'RECIPIENT_KICKED', 'RECIPIENT_BANNED'],
+            description:
+              'OWNER: la canceló el owner. RECIPIENT_LEFT / RECIPIENT_KICKED / RECIPIENT_BANNED: el destinatario abandonó, fue expulsado o vetado. Los consumidores deben tolerar valores nuevos.',
+          },
         },
       },
       CreateOwnershipTransfer: {

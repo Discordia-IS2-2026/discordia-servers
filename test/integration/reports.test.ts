@@ -44,7 +44,13 @@ test('server reports against PostgreSQL', async (t) => {
 
   const messages = new Map<string, ReportedMessage>();
   const addMessage = (channelId: string, authorId: string, content: string) => {
-    const message = { messageId: randomUUID(), channelId, authorId, content };
+    const message: ReportedMessage = {
+      messageId: randomUUID(),
+      channelId,
+      authorId,
+      content,
+      attachments: [],
+    };
     messages.set(message.messageId, message);
     return message;
   };
@@ -118,6 +124,13 @@ test('server reports against PostgreSQL', async (t) => {
 
   await t.test('CA 1: a message report keeps a copy of its content', async () => {
     const message = addMessage(channel.id, targetId, 'mensaje ofensivo');
+    const image = {
+      url: 'https://media.test/attachment/foto.png',
+      name: 'foto.png',
+      contentType: 'image/png',
+      sizeBytes: 2048,
+    };
+    message.attachments = [image];
     const response = await report({
       targetType: 'MESSAGE',
       messageId: message.messageId,
@@ -128,12 +141,15 @@ test('server reports against PostgreSQL', async (t) => {
     assert.equal(body.targetUserId, targetId);
     assert.equal(body.channelId, channel.id);
     assert.equal(body.messageContent, 'mensaje ofensivo');
+    assert.deepEqual(body.messageAttachments, [image]);
 
     // El autor lo edita en messaging: el moderador sigue viendo lo reportado.
     message.content = 'editado';
+    message.attachments = [];
     const listed = await (await list(adminId)).json();
     const stored = listed.data.find((item: { id: string }) => item.id === body.id);
     assert.equal(stored.messageContent, 'mensaje ofensivo');
+    assert.deepEqual(stored.messageAttachments, [image]);
   });
 
   await t.test('CA 2: a second pending report on the same content is rejected', async () => {

@@ -12,8 +12,8 @@ test('server settings edit against PostgreSQL (SCRUM-53)', async (t) => {
   const ownerId = randomUUID();
   const administratorId = randomUUID();
   const memberId = randomUUID();
-  const icon = mediaUrl('server_icon/integration.png');
-  const banner = mediaUrl('server_banner/integration.webp');
+  const icon = mediaUrl('server_icon/698f6903-3454-4180-ae86-c0f1da3bcb6d.png');
+  const banner = mediaUrl('server_banner/1d0d9b56-8f46-4f8d-acb2-f466afc3d40a.webp');
   const app = createApp();
   t.after(async () => {
     try {
@@ -31,6 +31,15 @@ test('server settings edit against PostgreSQL (SCRUM-53)', async (t) => {
     }
   });
   await prisma.server.create({ data: { id: serverId, name: 'Settings fixture', ownerId } });
+  // Nivel 2 de boost: habilita el banner personalizado.
+  await prisma.serverBoost.createMany({
+    data: Array.from({ length: 15 }, () => ({
+      serverId,
+      userId: randomUUID(),
+      status: 'ACTIVE' as const,
+      pricePoints: 100,
+    })),
+  });
   await prisma.membership.createMany({
     data: [ownerId, administratorId, memberId].map((userId) => ({ serverId, userId })),
   });
@@ -157,4 +166,41 @@ test('server settings edit against PostgreSQL (SCRUM-53)', async (t) => {
     assert.deepEqual(await stored(), before);
     assert.equal((await events()).length, 2);
   });
+
+  await t.test(
+    'icon and banner must have their own media purpose; null still removes them (CA3)',
+    async () => {
+      const before = await stored();
+      const otherId = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
+      for (const body of [
+        // Un PDF o un MP4 subido como adjunto (hasta 10 o 50 MB) no puede ser el ícono.
+        { iconUrl: mediaUrl(`attachment/${otherId}.pdf`) },
+        { bannerUrl: mediaUrl(`attachment/${otherId}.mp4`) },
+        // El banner como ícono, y al revés.
+        { iconUrl: banner },
+        { bannerUrl: icon },
+        // Un avatar tampoco.
+        { iconUrl: mediaUrl(`avatar/${otherId}.png`) },
+      ]) {
+        const response = await patch(body, ownerId);
+        assert.equal(response.status, 400, JSON.stringify(body));
+        const problem = (await response.json()) as { detail?: string };
+        assert.match(
+          problem.detail ?? '',
+          /tiene que ser una imagen subida a media con el propósito/,
+        );
+      }
+      assert.deepEqual(await stored(), before);
+      assert.equal((await events()).length, 2);
+
+      const valid = await patch({ iconUrl: icon, bannerUrl: banner }, ownerId);
+      assert.equal(valid.status, 200);
+      const removed = await patch({ iconUrl: null, bannerUrl: null }, ownerId);
+      assert.equal(removed.status, 200);
+      assert.deepEqual(
+        { iconUrl: (await stored()).iconUrl, bannerUrl: (await stored()).bannerUrl },
+        { iconUrl: null, bannerUrl: null },
+      );
+    },
+  );
 });

@@ -91,11 +91,34 @@ test('leaving a server is atomic, idempotent and serializable against PostgreSQL
         reason: 'LEFT',
       });
 
+      const [cancelledEvent, ...extra] = await prisma.outboxEvent.findMany({
+        where: {
+          type: 'ownership.transfer.cancelled',
+          payload: { path: ['transferId'], equals: transfer.id },
+        },
+      });
+      assert.equal(extra.length, 0);
+      assert.deepEqual(cancelledEvent?.payload, {
+        transferId: transfer.id,
+        serverId: server.id,
+        fromOwnerId: ownerId,
+        toUserId: memberId,
+        requestedAt: transfer.createdAt.toISOString(),
+        resolvedAt: cancelledEvent?.occurredAt.toISOString(),
+        reason: 'RECIPIENT_LEFT',
+      });
+
       const channels = new ChannelsService(new ChannelsRepository(prisma));
       await assert.rejects(channels.list(server.id, memberId), ForbiddenError);
       assert.deepEqual(
         await channels.checkMembership({ channelId: channel.id, userId: memberId }),
-        { allowed: false, serverId: server.id, channelType: channel.type, permissions: [] },
+        {
+          allowed: false,
+          serverId: server.id,
+          channelType: channel.type,
+          permissions: [],
+          blockedWords: [],
+        },
       );
 
       const replacement = await prisma.ownershipTransfer.create({
