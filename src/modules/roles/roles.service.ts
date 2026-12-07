@@ -112,7 +112,13 @@ export class RolesService {
     input: ListMembersInput,
   ): Promise<ListRoleMembersResponseDto> {
     return this.repository.transaction(async (repository) => {
-      await this.requireAdministration(repository, serverId, userId, 'view role members');
+      // Lectura para cualquier miembro (como en Discord, la lista de miembros se
+      // agrupa por rol para todos); modificar roles sigue exigiendo autoridad.
+      const server = await repository.findServer(serverId);
+      if (!server) throw new NotFoundError('server not found');
+      const isMember =
+        server.ownerId === userId || (await repository.findMemberRoles(serverId, userId)) !== null;
+      if (!isMember) throw new ForbiddenError('only server members can view role members');
       const role = await repository.findRole(roleId);
       if (!role || role.serverId !== serverId) throw new NotFoundError('role not found');
       // Auditing does not require authority to mutate the requested role.

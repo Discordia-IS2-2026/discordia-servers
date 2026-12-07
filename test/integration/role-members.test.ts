@@ -87,9 +87,9 @@ test('role member listing uses real direct assignments, authorized reads and sta
   const rolesBefore = await db.role.findMany({ orderBy: { id: 'asc' } });
 
   await t.test(
-    'owner, ADMINISTRATOR and MANAGE_ROLES audit even higher/out-of-scope roles',
+    'owner, administrators, role managers and ordinary members can list role members',
     async () => {
-      for (const userId of [ownerId, members[0].userId, members[1].userId]) {
+      for (const userId of [ownerId, members[0].userId, members[1].userId, members[2].userId]) {
         const response = await request(userId);
         assert.equal(response.status, 200);
         const body = (await response.json()) as ListRoleMembersResponseDto;
@@ -106,9 +106,9 @@ test('role member listing uses real direct assignments, authorized reads and sta
     },
   );
   await t.test(
-    'ordinary members and outsiders cannot audit; missing/cross-server roles are not empty lists',
+    'outsiders cannot list role members; missing/cross-server roles are not empty lists',
     async () => {
-      for (const userId of [members[2].userId, foreignMember.userId, randomUUID()])
+      for (const userId of [foreignMember.userId, randomUUID()])
         await assertProblemDetails(await request(userId), { status: 403 });
       for (const roleId of [randomUUID(), foreignRole.id])
         await assertProblemDetails(await request(ownerId, path(roleId)), {
