@@ -515,7 +515,7 @@ export const openapi = {
         operationId: 'listRoleMembers',
         summary: 'Listar miembros asignados directamente a un rol',
         description:
-          'Owner o miembro real con ADMINISTRATOR/MANAGE_ROLES por rol asignado. No exige poder modificar el rol ni una jerarquía superior. Solo MembershipRole directas del servidor, nunca permisos efectivos/defaults. Orden joinedAt ASC, membershipId ASC. Cursor opaco; limit 50 por defecto, máximo 100. total cuenta todas las asignaciones, no solo las posteriores al cursor. Página y total comparten un snapshot transaccional; entre páginas pueden cambiar las asignaciones y el total. No incluye perfiles de Users ni escribe eventos.',
+          'Owner o cualquier miembro real del servidor (lectura; modificar roles sigue exigiendo ADMINISTRATOR/MANAGE_ROLES). Solo MembershipRole directas del servidor, nunca permisos efectivos/defaults. Orden joinedAt ASC, membershipId ASC. Cursor opaco; limit 50 por defecto, máximo 100. total cuenta todas las asignaciones, no solo las posteriores al cursor. Página y total comparten un snapshot transaccional; entre páginas pueden cambiar las asignaciones y el total. No incluye perfiles de Users ni escribe eventos.',
         security: [{ MockUserId: [] }],
         parameters: [
           ...['serverId', 'roleId'].map((name) => ({
